@@ -1,21 +1,10 @@
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-dark-950">
-    <!-- Background Decoration -->
-    <div class="pointer-events-none fixed inset-0 bg-mesh-gradient"></div>
-
-    <!-- Sidebar -->
+  <div class="workspace">
     <AppSidebar />
-
-    <!-- Main Content Area -->
-    <div
-      class="relative min-h-screen transition-all duration-300"
-      :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64']"
-    >
-      <!-- Header -->
-      <AppHeader />
-
-      <!-- Main Content -->
-      <main class="p-4 md:p-6 lg:p-8">
+    <div class="workspace-frame" :class="{ 'is-compact': app.sidebarCollapsed }" :inert="app.mobileOpen">
+      <AppHeader :title="title" />
+      <main class="workspace-body" :class="{ 'has-heading': showHeading }">
+        <WorkspaceHeading v-if="showHeading" :title="title" :description="description" class="mb-6" />
         <slot />
       </main>
     </div>
@@ -24,29 +13,58 @@
 
 <script setup lang="ts">
 import '@/styles/onboarding.css'
-import { computed, onMounted } from 'vue'
-import { useAppStore } from '@/stores'
-import { useAuthStore } from '@/stores/auth'
+import { computed, onMounted, watch } from 'vue'
+import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { useAppStore, useAuthStore, useAdminSettingsStore, useOnboardingStore } from '@/stores'
+import { useWorkloadStore, workloadRefresh } from '@/stores/workload'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
-import { useOnboardingStore } from '@/stores/onboarding'
+import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 
-const appStore = useAppStore()
-const authStore = useAuthStore()
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
-const isAdmin = computed(() => authStore.user?.role === 'admin')
+const app = useAppStore()
+const auth = useAuthStore()
+const admin = useAdminSettingsStore()
+const route = useRoute()
+const { t } = useI18n()
+const load = useWorkloadStore()
+const visibility = useDocumentVisibility()
+
+const title = computed(() => {
+  if (route.name === 'CustomPage') {
+    const items = app.cachedPublicSettings?.custom_menu_items ?? []
+    const match = items.find(item => item.id === route.params.id)
+      ?? (auth.isAdmin && admin.customMenuItems.find(item => item.id === route.params.id))
+    if (match && match.label) return match.label
+  }
+  return route.meta.titleKey ? t(String(route.meta.titleKey)) : String(route.meta.title || '')
+})
+const description = computed(() => route.meta.descriptionKey ? t(String(route.meta.descriptionKey)) : '')
+const showHeading = computed(() => Boolean(description.value) &&
+  !route.path.startsWith('/supplier/') && !route.path.startsWith('/supplier-marketplace') &&
+  !['/admin/ops', '/admin/risk-control', '/available-channels-legacy/detail'].includes(route.path)
+)
+
+function refresh() {
+  if (auth.user && visibility.value === 'visible') void load.refresh(auth.user.id)
+}
+const poll = useIntervalFn(refresh, workloadRefresh, { immediate: false })
+watch([() => auth.user?.id, () => auth.hasSupplierProfile && !auth.isAdmin, visibility],
+  ([id, supplier, visible]) => {
+    if (!supplier || !id) load.reset()
+    if (id && supplier && visible === 'visible') {
+      refresh()
+      poll.resume()
+    } else poll.pause()
+  }, { immediate: true })
 
 const { replayTour } = useOnboardingTour({
-  storageKey: isAdmin.value ? 'admin_guide' : 'user_guide',
-  autoStart: true
+  storageKey: auth.isAdmin ? 'admin_guide' : 'user_guide',
+  autoStart: false
 })
-
-const onboardingStore = useOnboardingStore()
-
-onMounted(() => {
-  onboardingStore.setReplayCallback(replayTour)
-})
-
+const onboarding = useOnboardingStore()
+onMounted(() => onboarding.setReplayCallback(replayTour))
 defineExpose({ replayTour })
 </script>

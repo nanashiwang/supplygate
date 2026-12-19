@@ -2443,73 +2443,50 @@
         <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
       </div>
 
-      <div v-if="isSupplierMode" class="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/50 dark:bg-amber-950/20">
+      <div v-if="isSupplierMode" class="workspace-box bg-gray-50 !p-4 dark:bg-dark-900">
         <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <label class="input-label mb-1">支持模型</label>
-            <p class="text-xs text-amber-700 dark:text-amber-300">请选择该上游账号可提供的模型；提交前系统会逐个测试，全部通过后才会进入审核。</p>
+            <label class="input-label mb-1">{{ t('supplierQuote.supported') }}</label>
+            <p class="workspace-caption">{{ t('supplierQuote.selectionHint') }}</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" :disabled="supplierModelsLoading" @click="loadSupplierDefaultModels">
-            {{ supplierModelsLoading ? '加载中' : '刷新模型' }}
+            {{ supplierModelsLoading ? t('common.loading') : t('supplierQuote.refresh') }}
           </button>
         </div>
         <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <label v-for="model in supplierAvailableModels" :key="model" class="flex items-center gap-2 rounded-md border border-amber-200 bg-white px-3 py-2 text-sm dark:border-amber-900/50 dark:bg-dark-800">
-            <input v-model="supplierSupportedModels" type="checkbox" :value="model" class="rounded border-gray-300 text-primary-600" />
+          <label v-for="model in supplierAvailableModels" :key="model" class="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm has-[:checked]:border-gray-600 dark:bg-dark-800 dark:has-[:checked]:border-gray-300">
+            <input v-model="supplierSupportedModels" type="checkbox" :value="model" class="rounded border-gray-300 accent-neutral-900 dark:accent-neutral-100" />
             <span class="truncate">{{ model }}</span>
           </label>
         </div>
         <div class="mt-3 flex gap-2">
-          <input v-model="supplierCustomModel" type="text" class="input" placeholder="手动添加模型 ID，例如 claude-sonnet-4-5" @keydown.enter.prevent="addSupplierCustomModel" />
-          <button type="button" class="btn btn-secondary" @click="addSupplierCustomModel">添加</button>
+          <input v-model="supplierCustomModel" type="text" class="input" :aria-label="t('supplierQuote.addModel')" :placeholder="t('supplierQuote.addModel')" @keydown.enter.prevent="addSupplierCustomModel" />
+          <button type="button" class="btn btn-secondary" @click="addSupplierCustomModel">{{ t('common.add') }}</button>
         </div>
         <div v-if="supplierSupportedModels.length" class="mt-3 flex flex-wrap gap-2">
-          <span v-for="model in supplierSupportedModels" :key="model" class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+          <span v-for="model in supplierSupportedModels" :key="model" class="workspace-chip [overflow-wrap:anywhere]">
             {{ model }}
-            <button type="button" class="font-semibold" @click="removeSupplierModel(model)">×</button>
+            <button type="button" class="font-semibold" :aria-label="t('supplierQuote.remove', { model })" @click="removeSupplierModel(model)">×</button>
           </span>
         </div>
-        <p v-if="supplierLastTestedAt" class="mt-2 text-xs text-green-700 dark:text-green-300">已测试通过：{{ supplierLastTestedAt }}</p>
+        <p v-if="supplierLastTestedAt" class="mt-2 text-xs text-green-700 dark:text-green-300">{{ t('supplierQuote.passed', { time: supplierLastTestedAt }) }}</p>
       </div>
 
-      <div v-if="isSupplierMode" class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+      <div v-if="isSupplierMode" class="workspace-box bg-gray-50 !p-4 dark:bg-dark-900">
         <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <label class="input-label mb-1">结算报价</label>
-            <p class="text-xs text-emerald-700 dark:text-emerald-300">按每百万 Token 填写供应商结算报价。报价只影响供应商结算，不影响用户扣费。</p>
+            <label class="input-label mb-1">{{ t('supplierQuote.heading') }}</label>
+            <p class="workspace-caption">{{ t('supplierQuote.hint') }}</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" :disabled="supplierPricingLoading" @click="() => prefillSupplierPricing()">
-            {{ supplierPricingLoading ? '加载中' : '参考价预填' }}
+            {{ supplierPricingLoading ? t('common.loading') : t('supplierQuote.prefill') }}
           </button>
         </div>
-        <div v-if="supplierPricingRows.length" class="mt-3 overflow-x-auto">
-          <table class="min-w-full text-sm">
-            <thead>
-              <tr class="text-left text-xs font-medium uppercase text-gray-500">
-                <th class="py-2 pr-3">模型</th>
-                <th class="py-2 px-2">输入 $/MTok</th>
-                <th class="py-2 px-2">输出 $/MTok</th>
-                <th class="py-2 px-2">缓存写 $/MTok</th>
-                <th class="py-2 px-2">缓存读 $/MTok</th>
-                <th class="py-2 pl-2">图片输出 $/MTok</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-emerald-100 dark:divide-emerald-900/40">
-              <tr v-for="row in supplierPricingRows" :key="row.model">
-                <td class="py-2 pr-3 font-medium text-gray-900 dark:text-white">{{ row.model }}</td>
-                <td class="py-2 px-2"><input v-model.number="row.input_mtok" type="number" min="0" step="0.0001" class="input" /></td>
-                <td class="py-2 px-2"><input v-model.number="row.output_mtok" type="number" min="0" step="0.0001" class="input" /></td>
-                <td class="py-2 px-2"><input v-model.number="row.cache_write_mtok" type="number" min="0" step="0.0001" class="input" /></td>
-                <td class="py-2 px-2"><input v-model.number="row.cache_read_mtok" type="number" min="0" step="0.0001" class="input" /></td>
-                <td class="py-2 pl-2"><input v-model.number="row.image_output_mtok" type="number" min="0" step="0.0001" class="input" /></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">请先选择支持模型，系统会为每个模型生成报价行。</p>
+        <SupplierPricingEditor v-if="supplierPricingRows.length" v-model="supplierPricingRows" class="mt-3" />
+        <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">{{ t('supplierQuote.choose') }}</p>
         <div class="mt-3">
-          <label class="input-label text-xs">提交说明</label>
-          <textarea v-model="supplierPricingSubmitNote" class="input min-h-[72px]" placeholder="可填写报价依据、套餐说明或补充备注" />
+          <label class="input-label text-xs">{{ t('supplierQuote.note') }}</label>
+          <textarea v-model="supplierPricingSubmitNote" class="input min-h-[72px]" :aria-label="t('supplierQuote.noteHint')" :placeholder="t('supplierQuote.noteHint')" />
         </div>
       </div>
 
@@ -2884,9 +2861,9 @@
             isOAuthFlow
               ? t('common.next')
               : submitting
-                ? (isSupplierMode ? '测试并提交中' : t('admin.accounts.creating'))
+                ? (isSupplierMode ? t('supplierQuote.testing') : t('admin.accounts.creating'))
                 : isEditing
-                  ? '重新提交'
+                  ? t('supplierQuote.resubmit')
                   : t('common.create')
           }}
         </button>
@@ -2937,7 +2914,7 @@
     :show="showGeminiHelpDialog"
     :title="t('admin.accounts.gemini.helpDialog.title')"
     @close="showGeminiHelpDialog = false"
-    max-width="max-w-3xl"
+    width="wide"
   >
     <div class="space-y-6">
       <!-- Setup Guide Section -->
@@ -3199,6 +3176,8 @@ import type {
   CodexSessionImportMessage,
   OpenAICompactMode
 } from '@/types'
+import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
+import { settlementPricing, perTokenToMTok, type SupplierPricingRow } from '@/utils/supplierPricing'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -3266,6 +3245,7 @@ interface Props {
   createAccount?: (payload: CreateAccountRequest) => Promise<unknown>
   updateAccount?: (id: number, payload: CreateAccountRequest) => Promise<unknown>
   initialAccount?: Account | null
+  initialPlatform?: AccountPlatform | ''
   title?: string
   successMessage?: string
 }
@@ -3345,15 +3325,6 @@ interface TempUnschedRuleForm {
   keywords: string
   duration_minutes: number | null
   description: string
-}
-
-interface SupplierPricingRow {
-  model: string
-  input_mtok: number | null
-  output_mtok: number | null
-  cache_write_mtok: number | null
-  cache_read_mtok: number | null
-  image_output_mtok: number | null
 }
 
 // State
@@ -3667,6 +3638,8 @@ watch(
       resetForm()
       if (props.initialAccount) {
         applyInitialAccount(props.initialAccount)
+      } else if (props.initialPlatform) {
+        form.platform = props.initialPlatform
       }
       // Load TLS fingerprint profiles only for admin mode.
       if (!isSupplierMode.value) {
@@ -3680,7 +3653,7 @@ watch(
       // Modal opened - fill related models
       allowedModels.value = [...getModelsByPlatform(form.platform)]
       // Antigravity: 默认使用映射模式并填充默认映射
-      if (form.platform === 'antigravity') {
+      if (!isSupplierMode.value && form.platform === 'antigravity') {
         antigravityModelRestrictionMode.value = 'mapping'
         fetchAntigravityDefaultMappings().then(mappings => {
           antigravityModelMappings.value = [...mappings]
@@ -3779,9 +3752,11 @@ watch(
     // Antigravity: 默认使用映射模式并填充默认映射
     if (newPlatform === 'antigravity') {
       antigravityModelRestrictionMode.value = 'mapping'
-      fetchAntigravityDefaultMappings().then(mappings => {
-        antigravityModelMappings.value = [...mappings]
-      })
+      if (!isSupplierMode.value) {
+        fetchAntigravityDefaultMappings().then(mappings => {
+          antigravityModelMappings.value = [...mappings]
+        })
+      }
       antigravityWhitelistModels.value = []
       accountCategory.value = 'oauth-based'
       antigravityAccountType.value = 'oauth'
@@ -4149,7 +4124,7 @@ const loadSupplierDefaultModels = async () => {
       supplierSupportedModels.value = supplierAvailableModels.value.slice(0, 1)
     }
   } catch (error: any) {
-    appStore.showError(error.message || '加载模型列表失败')
+    appStore.showError(error.message || t('supplierQuote.loadFailed'))
   } finally {
     supplierModelsLoading.value = false
   }
@@ -4165,16 +4140,6 @@ const addSupplierCustomModel = () => {
 
 const removeSupplierModel = (model: string) => {
   supplierSupportedModels.value = supplierSupportedModels.value.filter(item => item !== model)
-}
-
-const mtokToPerToken = (value: number | null | undefined) => {
-  if (value == null || !Number.isFinite(Number(value)) || Number(value) <= 0) return null
-  return Number(value) / 1_000_000
-}
-
-const perTokenToMTok = (value: number | null | undefined) => {
-  if (value == null || !Number.isFinite(Number(value)) || Number(value) <= 0) return null
-  return Number((Number(value) * 1_000_000).toFixed(6))
 }
 
 const syncSupplierPricingRows = () => {
@@ -4209,7 +4174,7 @@ const prefillSupplierPricing = async (options?: { silent?: boolean }) => {
   syncSupplierPricingRows()
   if (supplierPricingRows.value.length === 0) {
     if (!options?.silent) {
-      appStore.showError('请先选择支持模型')
+      appStore.showError(t('supplierQuote.required'))
     }
     return
   }
@@ -4218,10 +4183,10 @@ const prefillSupplierPricing = async (options?: { silent?: boolean }) => {
     const defaults = await Promise.all(supplierPricingRows.value.map(row => supplierAPI.modelPricing(row.model)))
     fillSupplierPricingRows(defaults)
     if (!options?.silent) {
-      appStore.showSuccess('参考价已预填')
+      appStore.showSuccess(t('supplierQuote.prefilled'))
     }
   } catch (error: any) {
-    const msg = error?.response?.data?.message || error?.message || '加载模型参考价失败'
+    const msg = error?.response?.data?.message || error?.message || t('supplierQuote.pricesFailed')
     if (!options?.silent) {
       appStore.showError(msg)
     }
@@ -4234,42 +4199,16 @@ const buildSupplierSettlementPricing = () => {
   syncSupplierPricingRows()
   const supportedModels = normalizeSupplierModels(supplierSupportedModels.value)
   if (supplierPricingRows.value.length !== supportedModels.length) {
-    throw new Error('结算报价必须覆盖全部支持模型')
+    throw new Error(t('supplierQuote.incomplete'))
   }
-  return supplierPricingRows.value.map(row => {
-    const prices = [
-      row.input_mtok,
-      row.output_mtok,
-      row.cache_write_mtok,
-      row.cache_read_mtok,
-      row.image_output_mtok
-    ].map(value => Number(value || 0))
-    if (prices.some(value => value < 0)) {
-      throw new Error('结算报价不能为负数')
-    }
-    if (!prices.some(value => value > 0)) {
-      throw new Error(`模型 ${row.model} 至少需要填写一个有效报价`)
-    }
-    return {
-      platform: form.platform,
-      models: [row.model],
-      billing_mode: 'token' as const,
-      input_price: mtokToPerToken(row.input_mtok),
-      output_price: mtokToPerToken(row.output_mtok),
-      cache_write_price: mtokToPerToken(row.cache_write_mtok),
-      cache_read_price: mtokToPerToken(row.cache_read_mtok),
-      image_output_price: mtokToPerToken(row.image_output_mtok),
-      per_request_price: null,
-      intervals: []
-    }
-  })
+  return settlementPricing(supplierPricingRows.value, form.platform, t)
 }
 
 const ensureSupplierPretestPayload = async (payload: CreateAccountRequest): Promise<CreateAccountRequest> => {
   if (!isSupplierMode.value) return payload
   const supportedModels = normalizeSupplierModels(supplierSupportedModels.value)
   if (supportedModels.length === 0) {
-    throw new Error('请至少选择一个支持模型')
+    throw new Error(t('supplierQuote.required'))
   }
   const basePayload = stripSupplierRestrictedAccountFields({
     ...payload,
@@ -4426,9 +4365,7 @@ const resetForm = () => {
 
   antigravityModelRestrictionMode.value = 'mapping'
   antigravityWhitelistModels.value = []
-  fetchAntigravityDefaultMappings().then(mappings => {
-    antigravityModelMappings.value = [...mappings]
-  })
+  antigravityModelMappings.value = []
   poolModeEnabled.value = false
   poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
   customErrorCodesEnabled.value = false

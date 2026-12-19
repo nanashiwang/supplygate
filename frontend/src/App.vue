@@ -6,6 +6,7 @@ import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import { resolveDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/common/AnnouncementPopup.vue'
 import { useAppStore, useAuthStore, useSubscriptionStore, useAnnouncementStore } from '@/stores'
+import { useWorkloadStore } from '@/stores/workload'
 import { getSetupStatus } from '@/api/setup'
 
 const router = useRouter()
@@ -14,6 +15,8 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const subscriptionStore = useSubscriptionStore()
 const announcementStore = useAnnouncementStore()
+const workloadStore = useWorkloadStore()
+watch(() => authStore.user?.id, () => workloadStore.reset(), { flush: 'sync' })
 
 /**
  * Update favicon dynamically

@@ -1,366 +1,174 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <!-- Loading State -->
-      <div v-if="loading" class="flex justify-center py-12">
-        <div
-          class="h-8 w-8 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
-        ></div>
-      </div>
-
-      <!-- Empty State -->
-      <div v-else-if="subscriptions.length === 0" class="card p-12 text-center">
-        <div
-          class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-dark-700"
-        >
-          <Icon name="creditCard" size="xl" class="text-gray-400" />
+      <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
+      <EmptyState v-else-if="failed" :title="t('userSubscriptions.failedToLoad')" :action-text="t('workspace.retry')" @action="loadSubscriptions" />
+      <EmptyState
+        v-else-if="!subscriptions.length" :icon="CreditCard" :title="t('userSubscriptions.noActiveSubscriptions')"
+        :description="t(canPurchase ? 'userSubscriptions.exploreHint' : 'userSubscriptions.noActiveSubscriptionsDesc')"
+        :action-text="canPurchase ? t('userSubscriptions.explore') : undefined" action-to="/purchase?tab=subscription"
+      />
+      <template v-else>
+        <div class="workspace-grid three">
+          <MetricCard compact :label="t('userSubscriptions.activeCount')" :value="active.length"
+            :hint="t('workspace.allPlans') + ' · ' + subscriptions.length" />
+          <MetricCard compact :label="t('userSubscriptions.ending')" :value="ending.length"
+            :hint="ending[0]?.group?.name || t('userSubscriptions.noUpcoming')" />
+          <MetricCard compact :label="t('userSubscriptions.next')" :value="firstExpiry ? formatDateOnly(new Date(firstExpiry)) : '—'"
+            :hint="t('userSubscriptions.activeUntil')" />
         </div>
-        <h3 class="mb-2 text-lg font-semibold text-gray-900 dark:text-white">
-          {{ t('userSubscriptions.noActiveSubscriptions') }}
-        </h3>
-        <p class="text-gray-500 dark:text-dark-400">
-          {{ t('userSubscriptions.noActiveSubscriptionsDesc') }}
-        </p>
-      </div>
-
-      <!-- Subscriptions Grid -->
-      <div v-else class="grid gap-6 lg:grid-cols-2">
-        <div
-          v-for="subscription in subscriptions"
-          :key="subscription.id"
-          class="overflow-hidden rounded-2xl border bg-white dark:bg-dark-800"
-          :class="platformBorderClass(subscription.group?.platform || '')"
-        >
-          <!-- Header -->
-          <div
-            class="flex items-center justify-between border-b border-gray-100 p-4 dark:border-dark-700"
-          >
-            <div class="flex items-center gap-3">
-              <div :class="['h-1.5 w-1.5 shrink-0 rounded-full', platformAccentDotClass(subscription.group?.platform || '')]" />
+        <div class="workspace-tools">
+          <div class="tabs">
+            <button v-for="item in filters" :key="item" class="tab" :class="{ 'tab-active': filter === item }"
+              :aria-pressed="filter === item" @click="filter = item">
+              {{ t(item ? 'userSubscriptions.status.' + item : 'common.all') }}
+            </button>
+          </div>
+          <label class="workspace-search">
+            <Search />
+            <input v-model.trim="search" class="input" type="search" :aria-label="t('userSubscriptions.find')" :placeholder="t('userSubscriptions.find')">
+          </label>
+          <button class="workspace-icon ml-auto" :aria-label="t('common.refresh')" @click="loadSubscriptions"><RefreshCw /></button>
+          <RouterLink v-if="canPurchase" class="btn btn-primary" to="/purchase?tab=subscription">
+            <Plus />{{ t('userSubscriptions.explore') }}
+          </RouterLink>
+        </div>
+        <EmptyState v-if="!visible.length" :title="t('userSubscriptions.missing')" :icon="Search" />
+        <div v-else class="grid gap-4 xl:grid-cols-2">
+          <article v-for="sub in visible" :key="sub.id" class="workspace-panel space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <h2 class="flex items-center gap-2 [overflow-wrap:anywhere]">
+                  <PlatformIcon v-if="sub.group?.platform" :platform="sub.group.platform" class="shrink-0" />
+                  {{ sub.group?.name || 'Group #' + sub.group_id }}
+                </h2>
+                <p v-if="sub.group?.description" class="workspace-description mt-1 [overflow-wrap:anywhere]">{{ sub.group.description }}</p>
+              </div>
+              <div class="workspace-tools">
+                <span class="workspace-chip">
+                  <span class="workspace-dot" :class="sub.status === 'active' ? 'bg-emerald-500' : sub.status === 'revoked' ? 'bg-red-500' : 'bg-gray-400'" />
+                  {{ t('userSubscriptions.status.' + sub.status) }}
+                </span>
+                <RouterLink v-if="canPurchase && sub.status === 'active'" class="btn btn-secondary btn-sm"
+                  :to="{ path: '/purchase', query: { tab: 'subscription', group: String(sub.group_id) } }">
+                  {{ t('payment.renewNow') }}
+                </RouterLink>
+              </div>
+            </div>
+            <div class="flex flex-wrap justify-between gap-2 border-t pt-4 text-sm">
+              <span class="workspace-description">{{ t('userSubscriptions.expires') }}</span>
+              <span :class="{ 'text-amber-600 dark:text-amber-400': ending.includes(sub) }">{{ expiration(sub) }}</span>
+            </div>
+            <div v-if="sub.group?.daily_limit_usd || sub.group?.weekly_limit_usd || sub.group?.monthly_limit_usd" class="space-y-4">
+              <div v-for="entry in limits(sub)" :key="entry.name" class="space-y-1.5">
+                <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span class="font-medium">{{ t('userSubscriptions.' + entry.name) }}</span>
+                  <span class="tabular-nums">${{ entry.used.toFixed(2) }} <span class="workspace-description">/ ${{ entry.limit.toFixed(2) }}</span></span>
+                </div>
+                <div class="h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700" role="progressbar"
+                  :aria-label="t('userSubscriptions.' + entry.name)" :aria-valuenow="Math.round(entry.percent)" aria-valuemin="0" aria-valuemax="100">
+                  <div class="h-full rounded-full" :style="{width: entry.percent + '%'}"
+                    :class="entry.percent >= 90 ? 'bg-red-500' : entry.percent >= 70 ? 'bg-amber-500' : 'bg-gray-900 dark:bg-gray-100'" />
+                </div>
+                <p class="workspace-caption">{{ entry.reset }}</p>
+              </div>
+            </div>
+            <div v-else class="workspace-box flex items-center gap-3">
+              <InfinityIcon :size="24" />
               <div>
-                <div class="flex items-center gap-2">
-                  <h3 class="font-semibold text-gray-900 dark:text-white">
-                    {{ subscription.group?.name || `Group #${subscription.group_id}` }}
-                  </h3>
-                  <span :class="['rounded-md border px-2 py-0.5 text-[11px] font-medium', platformBadgeClass(subscription.group?.platform || '')]">
-                    {{ platformLabel(subscription.group?.platform || '') }}
-                  </span>
-                </div>
-                <p v-if="subscription.group?.description" class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-                  {{ subscription.group.description }}
-                </p>
+                <p class="text-sm font-medium">{{ t('userSubscriptions.unlimited') }}</p>
+                <p class="workspace-caption">{{ t('userSubscriptions.unlimitedDesc') }}</p>
               </div>
             </div>
-            <div class="flex items-center gap-2">
-              <span
-                :class="[
-                  'rounded-full px-2 py-0.5 text-xs font-medium',
-                  subscription.status === 'active'
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                    : subscription.status === 'expired'
-                      ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-400'
-                      : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-                ]"
-              >
-                {{ t(`userSubscriptions.status.${subscription.status}`) }}
-              </span>
-              <button
-                v-if="subscription.status === 'active'"
-                :class="['rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors', platformButtonClass(subscription.group?.platform || '')]"
-                @click="router.push({ path: '/purchase', query: { tab: 'subscription', group: String(subscription.group_id) } })"
-              >
-                {{ t('payment.renewNow') }}
-              </button>
-            </div>
-          </div>
-
-          <!-- Usage Progress -->
-          <div class="space-y-4 p-4">
-            <!-- Expiration Info -->
-            <div v-if="subscription.expires_at" class="flex items-center justify-between text-sm">
-              <span class="text-gray-500 dark:text-dark-400">{{
-                t('userSubscriptions.expires')
-              }}</span>
-              <span :class="getExpirationClass(subscription.expires_at)">
-                {{ formatExpirationDate(subscription.expires_at) }}
-              </span>
-            </div>
-            <div v-else class="flex items-center justify-between text-sm">
-              <span class="text-gray-500 dark:text-dark-400">{{
-                t('userSubscriptions.expires')
-              }}</span>
-              <span class="text-gray-700 dark:text-gray-300">{{
-                t('userSubscriptions.noExpiration')
-              }}</span>
-            </div>
-
-            <!-- Daily Usage -->
-            <div v-if="subscription.group?.daily_limit_usd" class="space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('userSubscriptions.daily') }}
-                </span>
-                <span class="text-sm text-gray-500 dark:text-dark-400">
-                  ${{ (subscription.daily_usage_usd || 0).toFixed(2) }} / ${{
-                    subscription.group.daily_limit_usd.toFixed(2)
-                  }}
-                </span>
-              </div>
-              <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
-                <div
-                  class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
-                  :class="
-                    getProgressBarClass(
-                      subscription.daily_usage_usd,
-                      subscription.group.daily_limit_usd
-                    )
-                  "
-                  :style="{
-                    width: getProgressWidth(
-                      subscription.daily_usage_usd,
-                      subscription.group.daily_limit_usd
-                    )
-                  }"
-                ></div>
-              </div>
-              <p
-                v-if="subscription.daily_window_start"
-                class="text-xs text-gray-500 dark:text-dark-400"
-              >
-                {{
-                  t('userSubscriptions.resetIn', {
-                    time: formatResetTime(subscription.daily_window_start, 24)
-                  })
-                }}
-              </p>
-            </div>
-
-            <!-- Weekly Usage -->
-            <div v-if="subscription.group?.weekly_limit_usd" class="space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('userSubscriptions.weekly') }}
-                </span>
-                <span class="text-sm text-gray-500 dark:text-dark-400">
-                  ${{ (subscription.weekly_usage_usd || 0).toFixed(2) }} / ${{
-                    subscription.group.weekly_limit_usd.toFixed(2)
-                  }}
-                </span>
-              </div>
-              <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
-                <div
-                  class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
-                  :class="
-                    getProgressBarClass(
-                      subscription.weekly_usage_usd,
-                      subscription.group.weekly_limit_usd
-                    )
-                  "
-                  :style="{
-                    width: getProgressWidth(
-                      subscription.weekly_usage_usd,
-                      subscription.group.weekly_limit_usd
-                    )
-                  }"
-                ></div>
-              </div>
-              <p
-                v-if="subscription.weekly_window_start"
-                class="text-xs text-gray-500 dark:text-dark-400"
-              >
-                {{
-                  t('userSubscriptions.resetIn', {
-                    time: formatResetTime(subscription.weekly_window_start, 168)
-                  })
-                }}
-              </p>
-            </div>
-
-            <!-- Monthly Usage -->
-            <div v-if="subscription.group?.monthly_limit_usd" class="space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('userSubscriptions.monthly') }}
-                </span>
-                <span class="text-sm text-gray-500 dark:text-dark-400">
-                  ${{ (subscription.monthly_usage_usd || 0).toFixed(2) }} / ${{
-                    subscription.group.monthly_limit_usd.toFixed(2)
-                  }}
-                </span>
-              </div>
-              <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
-                <div
-                  class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
-                  :class="
-                    getProgressBarClass(
-                      subscription.monthly_usage_usd,
-                      subscription.group.monthly_limit_usd
-                    )
-                  "
-                  :style="{
-                    width: getProgressWidth(
-                      subscription.monthly_usage_usd,
-                      subscription.group.monthly_limit_usd
-                    )
-                  }"
-                ></div>
-              </div>
-              <p
-                v-if="subscription.monthly_window_start"
-                class="text-xs text-gray-500 dark:text-dark-400"
-              >
-                {{
-                  t('userSubscriptions.resetIn', {
-                    time: formatResetTime(subscription.monthly_window_start, 720)
-                  })
-                }}
-              </p>
-            </div>
-
-            <!-- No limits configured - Unlimited badge -->
-            <div
-              v-if="
-                !subscription.group?.daily_limit_usd &&
-                !subscription.group?.weekly_limit_usd &&
-                !subscription.group?.monthly_limit_usd
-              "
-              class="flex items-center justify-center rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 py-6 dark:from-emerald-900/20 dark:to-teal-900/20"
-            >
-              <div class="flex items-center gap-3">
-                <span class="text-4xl text-emerald-600 dark:text-emerald-400">∞</span>
-                <div>
-                  <p class="text-sm font-medium text-emerald-700 dark:text-emerald-300">
-                    {{ t('userSubscriptions.unlimited') }}
-                  </p>
-                  <p class="text-xs text-emerald-600/70 dark:text-emerald-400/70">
-                    {{ t('userSubscriptions.unlimitedDesc') }}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          </article>
         </div>
-      </div>
+      </template>
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useNow } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { useAppStore } from '@/stores/app'
+import { CreditCard, Infinity as InfinityIcon, Plus, RefreshCw, Search } from '@lucide/vue'
+import { useAuthStore } from '@/stores/auth'
 import subscriptionsAPI from '@/api/subscriptions'
 import type { UserSubscription } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import Icon from '@/components/icons/Icon.vue'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import MetricCard from '@/components/workspace/MetricCard.vue'
 import { formatDateOnly } from '@/utils/format'
-import { platformBorderClass, platformBadgeClass, platformButtonClass, platformLabel } from '@/utils/platformColors'
-
-function platformAccentDotClass(p: string): string {
-  switch (p) {
-    case 'anthropic': return 'bg-orange-500'
-    case 'openai': return 'bg-emerald-500'
-    case 'antigravity': return 'bg-purple-500'
-    case 'gemini': return 'bg-blue-500'
-    default: return 'bg-gray-400'
-  }
-}
+import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
+import { platformLabel } from '@/utils/platformColors'
 
 const { t } = useI18n()
-const router = useRouter()
-const appStore = useAppStore()
-
+const auth = useAuthStore()
+const canPurchase = computed(() => !auth.isSimpleMode && isFeatureFlagEnabled(FeatureFlags.payment))
+const now = useNow({ interval: 60_000 })
 const subscriptions = ref<UserSubscription[]>([])
 const loading = ref(true)
+const failed = ref(false)
+const filters = ['', 'active', 'expired', 'revoked'] as const
+const filter = ref<typeof filters[number]>('')
+const search = ref('')
+const active = computed(() => subscriptions.value.filter(sub => sub.status === 'active'))
+const withExpiry = computed(() => active.value.filter(sub => sub.expires_at && Date.parse(sub.expires_at) > now.value.getTime())
+  .sort((a, b) => Date.parse(a.expires_at!) - Date.parse(b.expires_at!)))
+const firstExpiry = computed(() => withExpiry.value[0]?.expires_at)
+const ending = computed(() => withExpiry.value.filter(sub => Date.parse(sub.expires_at!) - now.value.getTime() <= 7 * 86400000))
+const visible = computed(() => subscriptions.value.filter(sub => {
+  if (filter.value && sub.status !== filter.value) return false
+  const fields = [sub.group?.name, sub.group?.platform, platformLabel(sub.group?.platform || ''), String(sub.group_id)]
+  return !search.value || fields.some(field => field?.toLowerCase().includes(search.value.toLowerCase()))
+}))
+
+function expiration(sub: UserSubscription) {
+  if (!sub.expires_at) return t('userSubscriptions.noExpiration')
+  const date = new Date(sub.expires_at)
+  const days = Math.ceil((date.getTime() - now.value.getTime()) / 86400000)
+  const text = formatDateOnly(date)
+  return days > 0 && sub.status === 'active' ? t('userSubscriptions.daysRemaining', { days }) + ' · ' + text : text
+}
+
+function resetLabel(start: string | null, hours: number) {
+  if (!start) return t('userSubscriptions.windowNotActive')
+  const diff = Date.parse(start) + hours * 3600000 - now.value.getTime()
+  if (diff <= 0) return t('userSubscriptions.windowNotActive')
+  const minutes = Math.ceil(diff / 60000)
+  const wholeHours = Math.floor(minutes / 60)
+  const time = wholeHours >= 24 ? Math.floor(wholeHours / 24) + 'd ' + wholeHours % 24 + 'h'
+    : wholeHours ? wholeHours + 'h ' + minutes % 60 + 'm' : minutes + 'm'
+  return t('userSubscriptions.resetIn', { time })
+}
+
+const windows = [
+  { name: 'daily', hours: 24 },
+  { name: 'weekly', hours: 168 },
+  { name: 'monthly', hours: 720 }
+] as const
+function limits(sub: UserSubscription) {
+  return windows.flatMap(({ name, hours }) => {
+    const limit = sub.group?.[`${name}_limit_usd`]
+    if (!limit) return []
+    const used = sub[`${name}_usage_usd`] || 0
+    const reset = resetLabel(sub[`${name}_window_start`], hours)
+    return [{ name, used, limit, reset, percent: Math.max(0, Math.min(100, 100 * used / limit)) }]
+  })
+}
 
 async function loadSubscriptions() {
+  loading.value = true
+  failed.value = false
   try {
-    loading.value = true
     subscriptions.value = await subscriptionsAPI.getMySubscriptions()
-  } catch (error) {
-    console.error('Failed to load subscriptions:', error)
-    appStore.showError(t('userSubscriptions.failedToLoad'))
+  } catch {
+    failed.value = true
   } finally {
     loading.value = false
   }
 }
-
-function getProgressWidth(used: number | undefined, limit: number | null | undefined): string {
-  if (!limit || limit === 0) return '0%'
-  const percentage = Math.min(((used || 0) / limit) * 100, 100)
-  return `${percentage}%`
-}
-
-function getProgressBarClass(used: number | undefined, limit: number | null | undefined): string {
-  if (!limit || limit === 0) return 'bg-gray-400'
-  const percentage = ((used || 0) / limit) * 100
-  if (percentage >= 90) return 'bg-red-500'
-  if (percentage >= 70) return 'bg-orange-500'
-  return 'bg-green-500'
-}
-
-function formatExpirationDate(expiresAt: string): string {
-  const now = new Date()
-  const expires = new Date(expiresAt)
-  const diff = expires.getTime() - now.getTime()
-  const days = Math.ceil(diff / (1000 * 60 * 60 * 24))
-
-  if (days < 0) {
-    return t('userSubscriptions.status.expired')
-  }
-
-  const dateStr = formatDateOnly(expires)
-
-  if (days === 0) {
-    return `${dateStr} (${t('common.today')})`
-  }
-  if (days === 1) {
-    return `${dateStr} (${t('common.tomorrow')})`
-  }
-
-  return t('userSubscriptions.daysRemaining', { days }) + ` (${dateStr})`
-}
-
-function getExpirationClass(expiresAt: string): string {
-  const now = new Date()
-  const expires = new Date(expiresAt)
-  const diff = expires.getTime() - now.getTime()
-  const days = Math.ceil(diff / (1000 * 60 * 60 * 24))
-
-  if (days <= 0) return 'text-red-600 dark:text-red-400 font-medium'
-  if (days <= 3) return 'text-red-600 dark:text-red-400'
-  if (days <= 7) return 'text-orange-600 dark:text-orange-400'
-  return 'text-gray-700 dark:text-gray-300'
-}
-
-function formatResetTime(windowStart: string | null, windowHours: number): string {
-  if (!windowStart) return t('userSubscriptions.windowNotActive')
-
-  const start = new Date(windowStart)
-  const end = new Date(start.getTime() + windowHours * 60 * 60 * 1000)
-  const now = new Date()
-  const diff = end.getTime() - now.getTime()
-
-  if (diff <= 0) return t('userSubscriptions.windowNotActive')
-
-  const hours = Math.floor(diff / (1000 * 60 * 60))
-  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
-
-  if (hours > 24) {
-    const days = Math.floor(hours / 24)
-    const remainingHours = hours % 24
-    return `${days}d ${remainingHours}h`
-  }
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`
-  }
-
-  return `${minutes}m`
-}
-
-onMounted(() => {
-  loadSubscriptions()
-})
+onMounted(loadSubscriptions)
 </script>

@@ -4,6 +4,8 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
+  // Match the runtime-only vue-i18n build in vite.config.ts.
+  define: { __INTLIFY_JIT_COMPILATION__: true },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

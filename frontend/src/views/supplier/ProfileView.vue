@@ -1,44 +1,42 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">供应商主体资料</h1>
-        <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">{{ profileHint }}</p>
-      </div>
-
-      <div v-if="profile" class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-dark-700 dark:bg-dark-800">
-        <div class="flex items-center justify-between">
-          <span class="text-sm text-gray-500 dark:text-dark-400">当前状态</span>
-          <span class="rounded-full px-3 py-1 text-xs font-medium" :class="statusClass">{{ statusLabel }}</span>
-        </div>
-        <p v-if="profile.review_note" class="mt-3 text-sm text-red-600 dark:text-red-400">审核备注：{{ profile.review_note }}</p>
-      </div>
-
-      <form class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-dark-700 dark:bg-dark-800" @submit.prevent="submit">
+    <div class="space-y-6">
+      <WorkspaceHeading :title="t('supplierProfile.title')" :description="t(profile?.account_submission_enabled ? 'supplierProfile.hintEnabled' : 'supplierProfile.hintPending')">
+        <span v-if="profile" class="workspace-chip">
+          <i class="workspace-dot" :class="profile.status === 'approved' ? 'bg-emerald-500' : profile.status === 'rejected' ? 'bg-red-500' : 'bg-amber-500'" />
+          {{ t('pool.' + profile.status) }}
+        </span>
+      </WorkspaceHeading>
+      <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
+      <EmptyState v-else-if="failed" :title="t('workspace.loadFailed')" :action-text="t('workspace.retry')" @action="loadProfile" />
+      <form v-else class="workspace-panel max-w-4xl space-y-5" @submit.prevent="submit">
+        <p v-if="profile?.review_note" class="workspace-box text-sm">{{ t('supplierProfile.note') }} · {{ profile.review_note }}</p>
         <div class="grid gap-4 md:grid-cols-2">
-          <label class="space-y-1">
-            <span class="text-sm font-medium text-gray-700 dark:text-dark-200">主体名称</span>
-            <input v-model="form.company_name" class="input" required />
+          <label>
+            <span class="input-label">{{ t('supplierProfile.name') }}</span>
+            <input v-model="form.company_name" class="input" required maxlength="120" autocomplete="organization">
           </label>
-          <label class="space-y-1">
-            <span class="text-sm font-medium text-gray-700 dark:text-dark-200">联系人</span>
-            <input v-model="form.contact_name" class="input" />
+          <label>
+            <span class="input-label">{{ t('supplierProfile.contact') }}</span>
+            <input v-model="form.contact_name" class="input" autocomplete="name">
           </label>
-          <label class="space-y-1">
-            <span class="text-sm font-medium text-gray-700 dark:text-dark-200">联系邮箱</span>
-            <input v-model="form.contact_email" class="input" type="email" />
+          <label>
+            <span class="input-label">{{ t('supplierProfile.email') }}</span>
+            <input v-model="form.contact_email" class="input" type="email" autocomplete="email">
           </label>
-          <label class="space-y-1">
-            <span class="text-sm font-medium text-gray-700 dark:text-dark-200">联系电话</span>
-            <input v-model="form.contact_phone" class="input" />
+          <label>
+            <span class="input-label">{{ t('supplierProfile.phone') }}</span>
+            <input v-model="form.contact_phone" class="input" type="tel" autocomplete="tel">
           </label>
         </div>
-        <label class="mt-4 block space-y-1">
-          <span class="text-sm font-medium text-gray-700 dark:text-dark-200">补充说明</span>
-          <textarea v-model="form.notes" class="input min-h-28" placeholder="主体资质、资源来源、可用平台等"></textarea>
+        <label class="block">
+          <span class="input-label">{{ t('supplierProfile.notes') }}</span>
+          <textarea v-model="form.notes" class="input min-h-28" :placeholder="t('supplierProfile.notesPlaceholder')"></textarea>
         </label>
-        <div class="mt-5 flex justify-end">
-          <button class="btn btn-primary" :disabled="saving">{{ saving ? '提交中...' : '提交修改' }}</button>
+        <div class="flex justify-end">
+          <button class="btn btn-primary" :disabled="saving || !form.company_name.trim()">
+            {{ t(saving ? 'common.loading' : 'supplierProfile.save') }}
+          </button>
         </div>
       </form>
     </div>
@@ -46,39 +44,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
 import { supplierAPI, type SupplierProfile } from '@/api'
 import { useAppStore } from '@/stores'
 
-const appStore = useAppStore()
-const profile = ref<SupplierProfile | null>(null)
+const { t } = useI18n()
+const app = useAppStore()
+const profile = ref<SupplierProfile>()
+const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
-const form = reactive({
-  company_name: '',
-  contact_name: '',
-  contact_email: '',
-  contact_phone: '',
-  notes: ''
-})
-
-const profileStatusLabels: Record<string, string> = {
-  pending: '待审核',
-  approved: '已通过',
-  rejected: '已驳回'
-}
-const statusLabel = computed(() => profileStatusLabels[profile.value?.status || ''] || '未提交')
-const profileHint = computed(() => {
-  if (profile.value?.account_submission_enabled) {
-    return '修改主体资料只进入资料文本审核，不影响继续提交上游账号。'
-  }
-  return '资料首次审核通过后，账号才可提交并进入后续审核流程。'
-})
-const statusClass = computed(() => {
-  if (profile.value?.status === 'approved') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-  if (profile.value?.status === 'rejected') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-})
+const form = reactive({ company_name: '', contact_name: '', contact_email: '', contact_phone: '', notes: '' })
 
 function fillProfile(data: SupplierProfile) {
   profile.value = data
@@ -90,24 +71,31 @@ function fillProfile(data: SupplierProfile) {
 }
 
 async function loadProfile() {
-  fillProfile(await supplierAPI.getProfile())
+  loading.value = true
+  failed.value = false
+  try {
+    fillProfile(await supplierAPI.getProfile())
+  } catch (error) {
+    // A supplier without a profile still needs the first-time application form.
+    failed.value = (error as { reason?: string }).reason !== 'SUPPLIER_PROFILE_NOT_FOUND'
+    profile.value = undefined
+  } finally {
+    loading.value = false
+  }
 }
-
 async function submit() {
+  if (saving.value) return
   saving.value = true
-  const hadAccountSubmissionAccess = profile.value?.account_submission_enabled === true
+  const enabled = profile.value?.account_submission_enabled
   try {
     const updated = await supplierAPI.updateProfile(form)
     fillProfile(updated)
-    appStore.showSuccess(
-      hadAccountSubmissionAccess || updated.account_submission_enabled === true
-        ? '资料已提交，账号提交权限不受影响'
-        : '资料已提交，等待管理员审核'
-    )
+    app.showSuccess(t(enabled || updated.account_submission_enabled ? 'supplierProfile.submitted' : 'supplierProfile.waiting'))
+  } catch {
+    app.showError(t('supplierProfile.failed'))
   } finally {
     saving.value = false
   }
 }
-
 onMounted(loadProfile)
 </script>

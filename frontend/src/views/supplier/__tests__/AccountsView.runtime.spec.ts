@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
 import AccountsView from '../AccountsView.vue'
 import { supplierAPI } from '@/api'
+import i18n, { loadLocaleMessages } from '@/i18n'
 
 vi.mock('@/api', () => ({
   supplierAPI: {
@@ -58,7 +59,9 @@ const baseAccount = {
 }
 
 describe('supplier AccountsView runtime status', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await loadLocaleMessages('zh')
+    i18n.global.locale.value = 'zh'
     vi.mocked(supplierAPI.listPricingRevisions).mockResolvedValue([])
   })
 
@@ -92,8 +95,9 @@ describe('supplier AccountsView runtime status', () => {
 
     const wrapper = mount(AccountsView, {
       global: {
-        plugins: [createPinia()],
+        plugins: [createPinia(), i18n],
         stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
           AppLayout: { template: '<div><slot /></div>' }
         }
       }

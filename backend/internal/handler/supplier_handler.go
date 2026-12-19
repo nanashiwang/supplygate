@@ -2,11 +2,13 @@ package handler
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -120,13 +122,25 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 		return
 	}
 	params := parsePaginationParams(c)
-	accounts, page, err := h.supplierService.ListMyAccounts(c.Request.Context(), subject.UserID, params)
+	filter := service.SupplierPoolFilter{
+		IncludePricing: c.Query("include_pricing") == "true",
+		Scope:          c.Query("scope"), Platform: c.Query("platform"), Type: c.Query("type"),
+		Status: c.Query("status"), Sort: c.Query("sort"), Search: strings.TrimSpace(c.Query("search")),
+	}
+	accounts, page, err := h.supplierService.ListMyAccounts(c.Request.Context(), subject.UserID, params, filter)
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	items := make([]*dto.Account, 0, len(accounts))
+	type poolAccount struct {
+		*dto.Account
+		Pricing []*dto.SupplierAccountPricingRevision `json:"pricing_revisions,omitempty"`
+	}
+	items := make([]poolAccount, len(accounts))
 	for i := range accounts {
-		items = append(items, dto.AccountFromService(&accounts[i]))
+		items[i].Account = dto.AccountFromService(&accounts[i].Account)
+		for j := range accounts[i].Pricing {
+			items[i].Pricing = append(items[i].Pricing, dto.SupplierAccountPricingRevisionFromService(&accounts[i].Pricing[j]))
+		}
 	}
 	response.Success(c, response.PaginatedData{
 		Items:    items,
@@ -359,6 +373,46 @@ func (h *SupplierHandler) UsageSummary(c *gin.Context) {
 		return
 	}
 	response.Success(c, summary)
+}
+
+func (h *SupplierHandler) Workload(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	data, err := h.supplierService.Workload(c.Request.Context(), subject.UserID)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, data)
+}
+
+func (h *SupplierHandler) UsageReport(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	start, startErr := timezone.ParseInLocation(time.DateOnly, c.Query("start_date"))
+	end, endErr := timezone.ParseInLocation(time.DateOnly, c.Query("end_date"))
+	if startErr != nil || endErr != nil || end.Before(start) || !end.Before(start.AddDate(0, 0, 31)) {
+		response.BadRequest(c, "Expected a date range of 1 to 31 days")
+		return
+	}
+	filter := service.SupplierReportFilter{
+		Start: start, End: end.AddDate(0, 0, 1), Platform: c.Query("platform"),
+		Search: strings.TrimSpace(c.Query("search")), Granularity: c.DefaultQuery("granularity", "day"),
+	}
+	if filter.Granularity != "day" && filter.Granularity != "hour" {
+		response.BadRequest(c, "Expected day or hour granularity")
+		return
+	}
+	data, err := h.supplierService.UsageReport(c.Request.Context(), subject.UserID, filter)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, data)
 }
 
 func (h *SupplierHandler) DashboardStats(c *gin.Context) {

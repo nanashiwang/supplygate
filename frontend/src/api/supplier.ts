@@ -105,6 +105,61 @@ export interface SupplierDashboardStats {
   tpm: number
 }
 
+export interface PlatformLoad {
+  platform: AccountPlatform | ''
+  accounts: number
+  available: number
+  limited: number
+  invalid: number
+  pending: number
+  returned: number
+  rejected: number
+  rpm: number
+  tpm: number
+  today_requests: number
+  today_tokens: number
+  today_amount: number
+  yesterday_amount: number
+  average_ms: number
+  requests: number[]
+  tokens: number[]
+}
+
+export interface Workload {
+  observed_at: string
+  timezone: string
+  total: PlatformLoad
+  platforms: PlatformLoad[]
+}
+
+export interface SupplierReportPoint {
+  date: string
+  requests: number
+  total_tokens: number
+  input_tokens: number
+  output_tokens: number
+  cost: number
+  settlement: number
+  active_accounts: number
+}
+
+export interface SupplierReportParams {
+  start_date: string
+  end_date: string
+  platform?: AccountPlatform | ''
+  search?: string
+  granularity?: 'day' | 'hour'
+}
+
+export interface SupplierAccountFilters {
+  platform?: AccountPlatform | ''
+  status?: string
+  search?: string
+  type?: string
+  sort?: string
+  scope?: string
+}
+
 export interface SupplierAccountPricingRevision {
   id: number
   account_id: number
@@ -196,6 +251,8 @@ export function normalizeSupplierPricingRevisions(revisions: SupplierAccountPric
   return Array.isArray(revisions) ? revisions.map(normalizeSupplierPricingRevision) : []
 }
 
+export type SupplierPoolAccount = Account & { pricing_revisions?: SupplierAccountPricingRevision[] }
+
 export const supplierAPI = {
   async getProfile(): Promise<SupplierProfile> {
     const { data } = await apiClient.get<SupplierProfile>('/supplier/profile')
@@ -207,10 +264,13 @@ export const supplierAPI = {
     return data
   },
 
-  async listAccounts(page = 1, pageSize = 20): Promise<PaginatedResponse<Account>> {
-    const { data } = await apiClient.get<PaginatedResponse<Account>>('/supplier/accounts', {
-      params: { page, page_size: pageSize }
+  async listAccounts(page = 1, pageSize = 20, filters?: SupplierAccountFilters, signal?: AbortSignal): Promise<PaginatedResponse<SupplierPoolAccount>> {
+    const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/supplier/accounts', {
+      params: { page, page_size: pageSize, include_pricing: true, ...filters }, signal
     })
+    for (const item of data.items) {
+      item.pricing_revisions = normalizeSupplierPricingRevisions(item.pricing_revisions ?? [])
+    }
     return data
   },
 
@@ -281,6 +341,16 @@ export const supplierAPI = {
 
   async usageSummary(): Promise<SupplierUsageSummary> {
     const { data } = await apiClient.get<SupplierUsageSummary>('/supplier/usage/summary')
+    return data
+  },
+
+  async workload(signal?: AbortSignal): Promise<Workload> {
+    const { data } = await apiClient.get<Workload>('/supplier/dashboard/workload', { signal })
+    return data
+  },
+
+  async report(params: SupplierReportParams, signal?: AbortSignal): Promise<SupplierReportPoint[]> {
+    const { data } = await apiClient.get<SupplierReportPoint[]>('/supplier/dashboard/report', { params, signal })
     return data
   },
 

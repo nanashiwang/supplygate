@@ -555,13 +555,54 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 	return r.ListWithFilters(ctx, params, "", "", "", "", 0, "")
 }
 
-func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams) ([]service.Account, *pagination.PaginationResult, error) {
-	q := r.client.Account.Query().Where(dbaccount.SupplierIDEQ(supplierID))
+func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter service.SupplierPoolFilter) ([]service.Account, *pagination.PaginationResult, error) {
+	q := r.client.Account.Query().Where(
+		dbaccount.SupplierIDEQ(supplierID),
+		dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
+		dbaccount.DeletedAtIsNil(),
+	)
+	switch filter.Scope {
+	case "pool":
+		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved))
+	case "review":
+		q.Where(dbaccount.ApprovalStatusNEQ(service.AccountApprovalStatusApproved))
+	case "edit":
+		q.Where(dbaccount.SupplierEditRequestStatusEQ("pending"))
+	}
+	if filter.Platform != "" {
+		q.Where(dbaccount.PlatformEQ(filter.Platform))
+	}
+	if filter.Type != "" {
+		q.Where(dbaccount.TypeEQ(filter.Type))
+	}
+	if filter.Search != "" {
+		match := dbaccount.NameContainsFold(filter.Search)
+		if id, err := strconv.ParseInt(strings.TrimPrefix(filter.Search, "#"), 10, 64); err == nil {
+			match = dbaccount.Or(match, dbaccount.IDEQ(id))
+		}
+		q.Where(match)
+	}
+	switch filter.Status {
+	case service.AccountApprovalStatusApproved, service.AccountApprovalStatusPending, service.AccountApprovalStatusReturned, service.AccountApprovalStatusRejected:
+		q.Where(dbaccount.ApprovalStatusEQ(filter.Status))
+	case "available", "limited", "invalid", "paused":
+		q.Where(func(s *entsql.Selector) {
+			s.Where(entsql.P(func(b *entsql.Builder) { b.WriteString("(" + poolStateSQL + ") = ").Arg(filter.Status) }))
+		})
+	}
 	total, err := q.Count(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	accounts, err := q.Order(dbent.Desc(dbaccount.FieldID)).
+	switch filter.Sort {
+	case "oldest":
+		q.Order(dbent.Asc(dbaccount.FieldID))
+	case "name":
+		q.Order(dbent.Asc(dbaccount.FieldName), dbent.Desc(dbaccount.FieldID))
+	default:
+		q.Order(dbent.Desc(dbaccount.FieldID))
+	}
+	accounts, err := q.
 		Limit(params.Limit()).
 		Offset(params.Offset()).
 		All(ctx)

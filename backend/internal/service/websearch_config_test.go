@@ -264,3 +264,12 @@ func TestResetWebSearchUsage_NilManager(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not initialized")
 }
+
+func TestWebSearchConfigMissingReturnsDisabledForAccountEditor(t *testing.T) {
+	svc := &SettingService{settingRepo: &settingRepoStub{}}
+	cfg, err := svc.loadWebSearchConfigFromDB()
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	require.False(t, cfg.Enabled)
+	require.Empty(t, cfg.Providers)
+}

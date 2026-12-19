@@ -1,251 +1,133 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <div v-if="loading" class="flex items-center justify-center py-12">
-        <LoadingSpinner />
+      <WorkspaceHeading :title="t('monitor.title')" :description="t('monitor.description')">
+        <LoadStatus />
+      </WorkspaceHeading>
+      <div v-if="!current || !load.data" class="flex justify-center py-16">
+        <LoadingSpinner v-if="!load.failed" />
+        <EmptyState v-else :title="t('workspace.loadFailed')" />
       </div>
-
-      <template v-else-if="stats">
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-blue-100 p-2 dark:bg-blue-900/30">
-                <Icon name="server" size="md" class="text-blue-600 dark:text-blue-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('supplier.dashboard.accounts') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ stats.total_accounts || 0 }}</p>
-                <p class="text-xs text-green-600 dark:text-green-400">{{ stats.active_accounts || 0 }} {{ t('common.active') }}</p>
-              </div>
-            </div>
+      <template v-else>
+        <section>
+          <h2 class="workspace-section">{{ t('monitor.myLoad') }}{{ load.platform ? ' · ' + load.selectedName : '' }}</h2>
+          <div class="workspace-grid">
+            <MetricCard :label="t('monitor.liveRpm')" :value="formatRate(current.rpm)" :detail="t('monitor.perMinute')" :hint="t('monitor.minuteHint')">
+              <template #indicator><Sparkline :values="current.requests" /></template>
+            </MetricCard>
+            <MetricCard :label="t('monitor.liveTpm')" :value="compact(current.tpm)" :title="formatCount(current.tpm)"
+              :detail="t('monitor.tokensPerMinute')" :hint="t('monitor.minuteHint')">
+              <template #indicator><Sparkline :values="current.tokens" /></template>
+            </MetricCard>
+            <MetricCard :label="t('monitor.inPool')" :value="formatCount(current.accounts)" :unit="t('monitor.count')"
+              :detail="t('monitor.poolDetail', { available: current.available, limited: current.limited, invalid: current.invalid })"
+              :hint="paused ? t('monitor.other', { count: paused }) : t('monitor.poolHint')">
+              <template #indicator><AvailabilityBar :load="current" /></template>
+            </MetricCard>
+            <MetricCard :label="t('monitor.amount')" :value="formatAmount(current.today_amount)"
+              :detail="t('monitor.requestSummary', { count: formatCount(current.today_requests), tokens: compact(current.today_tokens) })"
+              :hint="t('monitor.amountHint')" />
           </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-amber-100 p-2 dark:bg-amber-900/30">
-                <Icon name="clock" size="md" class="text-amber-600 dark:text-amber-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('supplier.dashboard.reviewQueue') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ stats.pending_accounts || 0 }}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('supplier.dashboard.returned') }}: {{ stats.returned_accounts || 0 }}</p>
-              </div>
-            </div>
+        </section>
+        <section>
+          <div class="workspace-section">
+            <h2>{{ t('monitor.across') }}</h2>
+            <span class="workspace-caption">{{ t('monitor.selectHint') }}</span>
           </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-green-100 p-2 dark:bg-green-900/30">
-                <Icon name="chart" size="md" class="text-green-600 dark:text-green-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.todayRequests') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ stats.today_requests || 0 }}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('common.total') }}: {{ formatNumber(stats.total_requests || 0) }}</p>
-              </div>
-            </div>
+          <div class="grid gap-3 md:grid-cols-2">
+            <button v-for="row in load.data.platforms" :key="row.platform" class="workspace-box platform-load"
+              :aria-pressed="focus === row.platform" :class="{ 'is-selected': focus === row.platform }" @click="selectTrend(row)">
+              <span class="flex items-center gap-2">
+                <strong class="text-sm">{{ platformName(row.platform) }}</strong>
+                <span class="workspace-caption">{{ t('monitor.trendLink') }} ↘</span>
+              </span>
+              <span class="workspace-chip" :title="t('monitor.todayAverage')">
+                <i class="workspace-dot" :class="row.available ? 'bg-emerald-500' : row.accounts ? 'bg-amber-500' : 'bg-gray-300'"></i>
+                {{ t(row.available ? 'monitor.healthy' : row.accounts ? 'monitor.unavailable' : 'monitor.idle') }}
+                <span v-if="row.average_ms" class="workspace-caption">{{ Math.round(row.average_ms) }} ms</span>
+              </span>
+              <span class="readings">
+                <span>RPM · {{ t('monitor.lastHour') }}<b>{{ formatRate(row.rpm) }}</b></span>
+                <span>TPM<b :title="formatCount(row.tpm)">{{ compact(row.tpm) }}</b></span>
+              </span>
+              <span class="flex justify-between">
+                <Sparkline :values="row.requests" />
+                <Sparkline :values="row.tokens" />
+              </span>
+              <span class="readings">
+                <span>{{ t('monitor.capacity') }}<b>{{ row.available }} / {{ row.accounts }} <AvailabilityBar :load="row" class="ml-1 hidden align-middle sm:inline-flex" /></b></span>
+                <span>{{ t('monitor.queue') }}<b>{{ row.pending }} / {{ row.returned }}</b></span>
+              </span>
+              <span class="readings">
+                <span>{{ t('monitor.perRpm') }}<b>{{ row.available ? formatRate(row.rpm / row.available) : '—' }}</b></span>
+                <span>{{ t('monitor.perTpm') }}<b>{{ row.available ? compact(row.tpm / row.available) : '—' }}</b></span>
+              </span>
+            </button>
+            <button class="workspace-box platform-load bg-gray-50 dark:bg-dark-900 md:col-span-2" :aria-pressed="!focus" @click="selectTrend(load.data.total)">
+              <strong class="text-sm">{{ t('workspace.total') }}</strong>
+              <span class="readings">
+                <span>RPM<b>{{ formatRate(load.data.total.rpm) }}</b></span>
+                <span>TPM<b>{{ compact(load.data.total.tpm) }}</b></span>
+              </span>
+              <span class="readings">
+                <span>{{ t('monitor.capacity') }}<b>{{ load.data.total.available }} / {{ load.data.total.accounts }}</b></span>
+                <span>{{ t('monitor.queue') }}<b>{{ load.data.total.pending }} / {{ load.data.total.returned }}</b></span>
+              </span>
+            </button>
           </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-purple-100 p-2 dark:bg-purple-900/30">
-                <Icon name="dollar" size="md" class="text-purple-600 dark:text-purple-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">今日结算</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">
-                  <span class="text-purple-600 dark:text-purple-400" title="供应商结算口径">${{ formatCost(stats.today_settlement_cost || 0) }}</span>
-                  <span class="text-sm font-normal text-gray-400 dark:text-gray-500" title="模型标准成本"> / ${{ formatCost(stats.today_cost || 0) }}</span>
-                </p>
-                <p class="text-xs">
-                  <span class="text-gray-500 dark:text-gray-400">累计结算: </span>
-                  <span class="text-purple-600 dark:text-purple-400" title="供应商结算口径">${{ formatCost(stats.total_settlement_cost || 0) }}</span>
-                  <span class="text-gray-400 dark:text-gray-500" title="模型标准成本"> / ${{ formatCost(stats.total_cost || 0) }}</span>
-                </p>
-              </div>
-            </div>
-          </div>
+        </section>
+        <div ref="chart" class="scroll-mt-32">
+          <LoadTrend :current="trend" />
         </div>
-
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-orange-100 p-2 dark:bg-orange-900/30">
-                <Icon name="cube" size="md" class="text-orange-600 dark:text-orange-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.todayTokens') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatTokens(stats.today_tokens || 0) }}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('dashboard.input') }}: {{ formatTokens(stats.today_input_tokens || 0) }} / {{ t('dashboard.output') }}: {{ formatTokens(stats.today_output_tokens || 0) }}</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-indigo-100 p-2 dark:bg-indigo-900/30">
-                <Icon name="database" size="md" class="text-indigo-600 dark:text-indigo-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.totalTokens') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatTokens(stats.total_tokens || 0) }}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('dashboard.input') }}: {{ formatTokens(stats.total_input_tokens || 0) }} / {{ t('dashboard.output') }}: {{ formatTokens(stats.total_output_tokens || 0) }}</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-violet-100 p-2 dark:bg-violet-900/30">
-                <Icon name="bolt" size="md" class="text-violet-600 dark:text-violet-400" :stroke-width="2" />
-              </div>
-              <div class="flex-1">
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.performance') }}</p>
-                <div class="flex items-baseline gap-2">
-                  <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatTokens(stats.rpm || 0) }}</p>
-                  <span class="text-xs text-gray-500 dark:text-gray-400">RPM</span>
-                </div>
-                <div class="flex items-baseline gap-2">
-                  <p class="text-sm font-semibold text-violet-600 dark:text-violet-400">{{ formatTokens(stats.tpm || 0) }}</p>
-                  <span class="text-xs text-gray-500 dark:text-gray-400">TPM</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="card p-4">
-            <div class="flex items-center gap-3">
-              <div class="rounded-lg bg-rose-100 p-2 dark:bg-rose-900/30">
-                <Icon name="clock" size="md" class="text-rose-600 dark:text-rose-400" :stroke-width="2" />
-              </div>
-              <div>
-                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.avgResponse') }}</p>
-                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatDuration(stats.average_duration_ms || 0) }}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('dashboard.averageTime') }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <UserDashboardCharts
-          v-model:startDate="startDate"
-          v-model:endDate="endDate"
-          v-model:granularity="granularity"
-          :loading="loadingCharts"
-          :trend="trendData"
-          :models="modelStats"
-          @dateRangeChange="loadCharts"
-          @granularityChange="loadCharts"
-          @refresh="refreshAll"
-        />
-
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div class="lg:col-span-2">
-            <SupplierRecentUsage :data="recentUsage" :loading="loadingUsage" />
-          </div>
-          <div class="lg:col-span-1">
-            <SupplierQuickActions />
-          </div>
-        </div>
+        <button class="workspace-tool !h-auto min-h-8 !whitespace-normal text-left" :aria-expanded="history" @click="history = !history">
+          <ChevronDown :class="{ 'rotate-180': history }" /> {{ t('monitor.allHistory') }}
+        </button>
+        <SupplierHistory v-if="history" :today="load.data.observed_at.slice(0, 10)" />
       </template>
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ChevronDown } from '@lucide/vue'
+import { useWorkloadStore, platformName } from '@/stores/workload'
+import { compact, formatAmount, formatCount, formatRate } from '@/utils/supplierReport'
+import type { PlatformLoad } from '@/api/supplier'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import Icon from '@/components/icons/Icon.vue'
-import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
-import SupplierRecentUsage from './components/SupplierRecentUsage.vue'
-import SupplierQuickActions from './components/SupplierQuickActions.vue'
-import { supplierAPI } from '@/api'
-import type { SupplierDashboardStats } from '@/api/supplier'
-import type { UsageLog, TrendDataPoint, ModelStat } from '@/types'
+import EmptyState from '@/components/common/EmptyState.vue'
+import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
+import MetricCard from '@/components/workspace/MetricCard.vue'
+import Sparkline from '@/components/workspace/Sparkline.vue'
+import AvailabilityBar from './components/AvailabilityBar.vue'
+import LoadTrend from './components/LoadTrend.vue'
+import LoadStatus from './components/LoadStatus.vue'
 
+const SupplierHistory = defineAsyncComponent(() => import('./components/SupplierHistory.vue'))
 const { t } = useI18n()
-
-const stats = ref<SupplierDashboardStats | null>(null)
-const loading = ref(false)
-const loadingUsage = ref(false)
-const loadingCharts = ref(false)
-const trendData = ref<TrendDataPoint[]>([])
-const modelStats = ref<ModelStat[]>([])
-const recentUsage = ref<UsageLog[]>([])
-
-const formatLocalDate = (date: Date) => date.toISOString().split('T')[0]
-const startDate = ref(formatLocalDate(new Date(Date.now() - 6 * 86400000)))
-const endDate = ref(formatLocalDate(new Date()))
-const granularity = ref('day')
-
-const loadStats = async () => {
-  loading.value = true
-  try {
-    stats.value = await supplierAPI.dashboardStats()
-  } catch (error) {
-    console.error('Failed to load supplier dashboard stats:', error)
-  } finally {
-    loading.value = false
-  }
-}
-
-const loadCharts = async () => {
-  loadingCharts.value = true
-  try {
-    const [trend, models] = await Promise.all([
-      supplierAPI.dashboardTrend({
-        start_date: startDate.value,
-        end_date: endDate.value,
-        granularity: granularity.value as 'day' | 'hour'
-      }),
-      supplierAPI.dashboardModels({
-        start_date: startDate.value,
-        end_date: endDate.value
-      })
-    ])
-    trendData.value = trend.trend || []
-    modelStats.value = models.models || []
-  } catch (error) {
-    console.error('Failed to load supplier dashboard charts:', error)
-  } finally {
-    loadingCharts.value = false
-  }
-}
-
-const loadRecent = async () => {
-  loadingUsage.value = true
-  try {
-    const response = await supplierAPI.dashboardRecent({
-      start_date: startDate.value,
-      end_date: endDate.value,
-      page_size: 5
-    })
-    recentUsage.value = response.items || []
-  } catch (error) {
-    console.error('Failed to load supplier recent usage:', error)
-  } finally {
-    loadingUsage.value = false
-  }
-}
-
-const refreshAll = () => {
-  loadStats()
-  loadCharts()
-  loadRecent()
-}
-
-const formatNumber = (value: number) => value.toLocaleString()
-const formatCost = (value: number) => value.toFixed(4)
-const formatTokens = (value: number) => {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1000) return `${(value / 1000).toFixed(1)}K`
-  return value.toString()
-}
-const formatDuration = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms.toFixed(0)}ms`
-
-onMounted(() => {
-  refreshAll()
+const load = useWorkloadStore()
+const chart = ref<HTMLElement>()
+const history = ref(false)
+const focus = ref(load.platform)
+const current = computed(() => load.current)
+const paused = computed(() => {
+  const row = current.value
+  return row ? row.accounts - row.available - row.invalid - row.limited : 0
 })
+const trend = computed(() => load.byPlatform.get(focus.value) ?? load.data!.total)
+watch(() => load.platform, value => { focus.value = value })
+async function selectTrend(row: PlatformLoad) {
+  focus.value = row.platform
+  await nextTick()
+  chart.value?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+}
 </script>
+
+<style scoped>
+.platform-load { display: grid; gap: 8px; text-align: left; font-variant-numeric: tabular-nums; transition: background .15s; }
+.readings { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.readings > :last-child { text-align: right; }
+.readings b { display: block; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; }
+</style>

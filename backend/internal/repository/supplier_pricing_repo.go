@@ -277,3 +277,32 @@ func defaultSupplierPricingKind(kind string) string {
 	}
 	return kind
 }
+
+// PoolPricing selects the current quote by effective time, as in
+// GetEffectivePricingRevisionAt, and the next scheduled change. Review order
+// and effective order can differ, so revision IDs only break ties.
+func (r *supplierRepository) PoolPricing(ctx context.Context, supplierID int64, accountIDs []int64) (map[int64][]service.SupplierAccountPricingRevision, error) {
+	rows, err := r.sql.QueryContext(ctx, `
+        SELECT `+supplierPricingRevisionColumns+`
+        FROM (
+            SELECT DISTINCT ON (account_id, status, (effective_at > NOW())) `+supplierPricingRevisionColumns+`
+            FROM supplier_account_pricing_revisions
+            WHERE supplier_id = $1 AND account_id = ANY($2)
+            ORDER BY account_id, status, (effective_at > NOW()),
+                CASE WHEN effective_at > NOW() THEN effective_at END ASC, effective_at DESC, id DESC
+        ) AS revisions
+        ORDER BY id DESC`, supplierID, pq.Array(accountIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[int64][]service.SupplierAccountPricingRevision, len(accountIDs))
+	for rows.Next() {
+		item, err := scanSupplierPricingRevision(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[item.AccountID] = append(out[item.AccountID], *item)
+	}
+	return out, rows.Err()
+}

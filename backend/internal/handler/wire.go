@@ -88,6 +88,7 @@ func ProvideSettingHandler(settingService *service.SettingService, buildInfo Bui
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	ticketHandler *TicketHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
 	apiKeyHandler *APIKeyHandler,
@@ -111,6 +112,7 @@ func ProvideHandlers(
 	_ *service.IdempotencyCleanupService,
 ) *Handlers {
 	return &Handlers{
+		Ticket:              ticketHandler,
 		Auth:                authHandler,
 		User:                userHandler,
 		APIKey:              apiKeyHandler,
@@ -143,6 +145,7 @@ var ProviderSet = wire.NewSet(
 	NewRedeemHandler,
 	NewSubscriptionHandler,
 	NewAnnouncementHandler,
+	NewTicketHandler,
 	NewChannelMonitorUserHandler,
 	NewGatewayHandler,
 	NewOpenAIGatewayHandler,

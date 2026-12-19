@@ -17,6 +17,12 @@ func RegisterAdminRoutes(
 	admin := v1.Group("/admin")
 	admin.Use(gin.HandlerFunc(adminAuth))
 	{
+		tickets := admin.Group("/tickets")
+		tickets.GET("", h.Ticket.List(true))
+		tickets.GET("/:id/messages", h.Ticket.Messages(true))
+		tickets.POST("/:id/messages", h.Ticket.Reply(true))
+		tickets.PUT("/:id/status", h.Ticket.SetStatus)
+
 		// 仪表盘
 		registerDashboardRoutes(admin, h)
 

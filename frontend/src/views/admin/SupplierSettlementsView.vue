@@ -1,12 +1,12 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div class="workspace-heading">
         <div>
-          <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">供应商结算</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">按自然月生成供应商应付结算单，并记录人工付款状态。</p>
+          <h1>供应商结算</h1>
+          <p>按自然月生成供应商应付结算单，并记录人工付款状态。</p>
         </div>
-        <div class="grid gap-2 sm:grid-cols-4 lg:w-[720px]">
+        <div class="grid w-full gap-2 sm:grid-cols-4 xl:w-[680px]">
           <select v-model="filters.status" class="input">
             <option value="">全部状态</option>
             <option value="draft">待确认</option>
@@ -20,22 +20,13 @@
         </div>
       </div>
 
-      <div class="grid gap-3 md:grid-cols-3">
-        <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-800">
-          <div class="text-sm text-gray-500 dark:text-dark-400">待确认</div>
-          <div class="mt-2 text-2xl font-semibold text-gray-900 dark:text-white">${{ money(summary.draft) }}</div>
-        </div>
-        <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-800">
-          <div class="text-sm text-gray-500 dark:text-dark-400">待付款</div>
-          <div class="mt-2 text-2xl font-semibold text-amber-600 dark:text-amber-300">${{ money(summary.confirmed) }}</div>
-        </div>
-        <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-800">
-          <div class="text-sm text-gray-500 dark:text-dark-400">已付款</div>
-          <div class="mt-2 text-2xl font-semibold text-emerald-600 dark:text-emerald-300">${{ money(summary.paid) }}</div>
-        </div>
+      <div class="workspace-grid three">
+        <MetricCard compact label="待确认" :value="'$' + money(summary.draft)" />
+        <MetricCard compact label="待付款" :value="'$' + money(summary.confirmed)" />
+        <MetricCard compact label="已付款" :value="'$' + money(summary.paid)" />
       </div>
 
-      <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-800">
+      <div class="workspace-panel spectrum">
         <div class="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
           <label class="block">
             <span class="text-xs font-medium text-gray-600 dark:text-dark-300">供应商 ID</span>
@@ -51,7 +42,7 @@
         </div>
       </div>
 
-      <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-800">
+      <div class="card overflow-hidden">
         <div class="grid grid-cols-[1.1fr_1fr_0.8fr_0.8fr_0.8fr_1fr] gap-3 bg-gray-50 px-4 py-3 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50 max-lg:hidden">
           <div>周期</div>
           <div>供应商</div>
@@ -145,6 +136,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import MetricCard from '@/components/workspace/MetricCard.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { adminAPI } from '@/api/admin'

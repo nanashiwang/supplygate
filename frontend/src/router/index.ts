@@ -43,7 +43,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: false,
       title: 'Login',
-      titleKey: 'common.login'
+      titleKey: 'home.login'
     }
   },
   {
@@ -383,6 +383,20 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
+  {
+    path: '/tickets',
+    name: 'Tickets',
+    component: () => import('@/views/TicketsView.vue'),
+    meta: { requiresAuth: true, title: 'Tickets', titleKey: 'workspace.tickets' }
+  },
+  {
+    path: '/admin/tickets',
+    name: 'AdminTickets',
+    component: () => import('@/views/TicketsView.vue'),
+    props: { admin: true },
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Tickets', titleKey: 'workspace.tickets' }
+  },
+
   // ==================== Supplier Routes ====================
   {
     path: '/supplier',
@@ -407,8 +421,16 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresSupplier: true,
-      title: 'Supplier Accounts'
+      title: 'Supplier Accounts',
+      titleKey: 'workspace.pool'
     }
+  },
+  {
+    path: '/supplier/tasks',
+    name: 'SupplierTasks',
+    component: () => import('@/views/supplier/AccountsView.vue'),
+    props: { tasks: true },
+    meta: { requiresAuth: true, requiresSupplier: true, title: 'Submissions', titleKey: 'workspace.tasks' }
   },
   {
     path: '/supplier/available-channels',
@@ -449,7 +471,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresSupplierProfile: true,
-      title: 'Supplier Usage'
+      title: 'Supplier Usage',
+      titleKey: 'workspace.usage'
     }
   },
   {
@@ -459,7 +482,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresSupplierProfile: true,
-      title: 'Supplier Settlements'
+      title: 'Supplier Settlements',
+      titleKey: 'workspace.bills'
     }
   },
   {
@@ -469,7 +493,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresSupplierProfile: true,
-      title: 'Supplier Profile'
+      title: 'Supplier Profile',
+      titleKey: 'supplier.dashboard.profile'
     }
   },
 
@@ -596,7 +621,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'Supplier Management'
+      title: 'Supplier Management',
+      titleKey: 'workspace.suppliers'
     }
   },
   {
@@ -606,7 +632,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'Supplier Settlements'
+      title: 'Supplier Settlements',
+      titleKey: 'workspace.settlements'
     }
   },
   {
@@ -825,7 +852,7 @@ router.beforeEach((to, _from, next) => {
     const menuItem = publicItems.find((item) => item.id === id)
       ?? (authStore.isAdmin ? adminSettingsStore.customMenuItems.find((item) => item.id === id) : undefined)
     if (menuItem?.label) {
-      const siteName = appStore.siteName || 'Sub2API'
+      const siteName = appStore.siteName
       document.title = `${menuItem.label} - ${siteName}`
     } else {
       document.title = resolveDocumentTitle(to.meta.title, appStore.siteName, to.meta.titleKey as string)

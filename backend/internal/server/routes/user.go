@@ -19,6 +19,12 @@ func RegisterUserRoutes(
 	authenticated.Use(gin.HandlerFunc(jwtAuth))
 	authenticated.Use(middleware.BackendModeUserGuard(settingService))
 	{
+		tickets := authenticated.Group("/tickets")
+		tickets.GET("", h.Ticket.List(false))
+		tickets.POST("", h.Ticket.Create)
+		tickets.GET("/:id/messages", h.Ticket.Messages(false))
+		tickets.POST("/:id/messages", h.Ticket.Reply(false))
+
 		// 用户接口
 		user := authenticated.Group("/user")
 		{

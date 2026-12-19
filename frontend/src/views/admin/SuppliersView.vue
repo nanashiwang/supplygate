@@ -1,10 +1,10 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div class="workspace-heading">
         <div>
-          <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">供应商中心</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">审核供应商入驻资料，并处理供应商提交的上游账号。</p>
+          <h1>供应商管理</h1>
+          <p>审核供应商入驻资料，并处理供应商提交的上游账号。</p>
         </div>
         <select v-model="status" class="input w-40" @change="loadProfiles">
           <option value="pending">待审核</option>
@@ -14,21 +14,20 @@
         </select>
       </div>
 
-      <router-link
-        to="/admin/supplier-settlements"
-        class="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-4 shadow-sm transition hover:border-emerald-200 hover:bg-emerald-50 dark:border-emerald-900/30 dark:bg-emerald-900/10 md:grid-cols-[1fr_auto_auto_auto]"
-      >
-        <div>
-          <div class="text-sm font-semibold text-emerald-900 dark:text-emerald-100">供应商结算</div>
-          <div class="mt-1 text-xs text-emerald-700/80 dark:text-emerald-200/80">生成月度结算单，确认应付金额并记录付款状态。</div>
+      <section>
+        <div class="workspace-section">
+          <h2>供应商结算</h2>
+          <RouterLink to="/admin/supplier-settlements" class="workspace-tool">查看结算单 <ArrowRight /></RouterLink>
         </div>
-        <div class="text-sm text-emerald-900 dark:text-emerald-100">待确认 <span class="font-semibold">${{ formatSettlementAmount(settlementSummary.draft) }}</span></div>
-        <div class="text-sm text-emerald-900 dark:text-emerald-100">待付款 <span class="font-semibold">${{ formatSettlementAmount(settlementSummary.confirmed) }}</span></div>
-        <div class="text-sm text-emerald-900 dark:text-emerald-100">已付款 <span class="font-semibold">${{ formatSettlementAmount(settlementSummary.paid) }}</span></div>
-      </router-link>
+        <RouterLink to="/admin/supplier-settlements" class="workspace-grid three">
+          <MetricCard compact label="待确认" :value="'$' + formatSettlementAmount(settlementSummary.draft)" />
+          <MetricCard compact label="待付款" :value="'$' + formatSettlementAmount(settlementSummary.confirmed)" />
+          <MetricCard compact label="已付款" :value="'$' + formatSettlementAmount(settlementSummary.paid)" />
+        </RouterLink>
+      </section>
 
-      <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-800">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+      <div class="card overflow-x-auto">
+        <table class="w-full min-w-[760px] divide-y divide-gray-200 dark:divide-dark-700">
           <thead class="bg-gray-50 dark:bg-dark-700/50">
             <tr>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">主体</th>
@@ -294,6 +293,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { ArrowRight } from '@lucide/vue'
+import MetricCard from '@/components/workspace/MetricCard.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { adminAPI } from '@/api'

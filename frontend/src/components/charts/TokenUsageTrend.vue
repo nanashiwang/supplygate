@@ -1,5 +1,5 @@
 <template>
-  <div class="card p-4">
+  <div class="workspace-panel spectrum">
     <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
       {{ t('admin.dashboard.tokenUsageTrend') }}
     </h3>
@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { useWorkspaceTheme } from '@/composables/useWorkspaceTheme'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -54,18 +55,16 @@ const props = defineProps<{
   loading?: boolean
 }>()
 
-const isDarkMode = computed(() => {
-  return document.documentElement.classList.contains('dark')
-})
+const { isDark: isDarkMode } = useWorkspaceTheme()
 
 const chartColors = computed(() => ({
   text: isDarkMode.value ? '#e5e7eb' : '#374151',
   grid: isDarkMode.value ? '#374151' : '#e5e7eb',
-  input: '#3b82f6',
-  output: '#10b981',
-  cacheCreation: '#f59e0b',
-  cacheRead: '#06b6d4',
-  cacheHitRate: '#8b5cf6'
+  input: isDarkMode.value ? '#ededed' : '#171717',
+  output: '#539687',
+  cacheCreation: '#b58246',
+  cacheRead: '#5791b3',
+  cacheHitRate: '#9374bc'
 }))
 
 const chartData = computed(() => {

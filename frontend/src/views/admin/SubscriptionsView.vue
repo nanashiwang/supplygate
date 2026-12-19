@@ -212,7 +212,7 @@
           </template>
 
           <template #cell-usage="{ row }">
-            <div class="min-w-[280px] space-y-2">
+            <div class="space-y-2 md:min-w-[280px]">
               <!-- Daily Usage -->
               <div v-if="row.group?.daily_limit_usd" class="usage-row">
                 <div class="flex items-center gap-2">
@@ -1395,5 +1395,13 @@ onUnmounted(() => {
 
 .reset-info {
   @apply flex items-center gap-1 pl-12 text-[10px] text-blue-600 dark:text-blue-400;
+}
+
+@media (max-width: 767px) {
+  .usage-row > :first-child { flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+  .usage-row > :first-child > div { order: 1; flex-basis: 100%; }
+  .usage-label { width: auto; }
+  .usage-amount { white-space: normal; }
+  .reset-info { padding-left: 0; }
 }
 </style>

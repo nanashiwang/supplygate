@@ -31,6 +31,12 @@ func TestInjectSiteTitle(t *testing.T) {
 		assert.NotContains(t, string(result), "Sub2API")
 	})
 
+	t.Run("preserves_workspace_default_and_custom_brand", func(t *testing.T) {
+		page := []byte(`<title>SupplyGate - AI API Gateway</title>`)
+		assert.Equal(t, page, injectSiteTitle(page, []byte(`{"site_name":"Sub2API"}`)))
+		assert.Equal(t, "<title>A &amp; B - AI API Gateway</title>", string(injectSiteTitle(page, []byte(`{"site_name":" A & B "}`))))
+	})
+
 	t.Run("returns_unchanged_when_site_name_empty", func(t *testing.T) {
 		html := []byte(`<html><head><title>Sub2API - AI API Gateway</title></head><body></body></html>`)
 		settingsJSON := []byte(`{"site_name":""}`)

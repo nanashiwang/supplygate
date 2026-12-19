@@ -7,6 +7,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"html"
 	"io"
 	"io/fs"
 	"net/http"
@@ -215,26 +216,30 @@ func (s *FrontendServer) injectSettings(settingsJSON []byte) []byte {
 
 // injectSiteTitle replaces the static <title> in HTML with the configured site name.
 // This ensures the browser tab shows the correct title before JS executes.
-func injectSiteTitle(html, settingsJSON []byte) []byte {
+func injectSiteTitle(page, settingsJSON []byte) []byte {
 	var cfg struct {
 		SiteName string `json:"site_name"`
 	}
-	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || cfg.SiteName == "" {
-		return html
+	if err := json.Unmarshal(settingsJSON, &cfg); err != nil {
+		return page
+	}
+	cfg.SiteName = strings.TrimSpace(cfg.SiteName)
+	if cfg.SiteName == "" || cfg.SiteName == "Sub2API" {
+		return page
 	}
 
 	// Find and replace the existing <title>...</title>
-	titleStart := bytes.Index(html, []byte("<title>"))
-	titleEnd := bytes.Index(html, []byte("</title>"))
+	titleStart := bytes.Index(page, []byte("<title>"))
+	titleEnd := bytes.Index(page, []byte("</title>"))
 	if titleStart == -1 || titleEnd == -1 || titleEnd <= titleStart {
-		return html
+		return page
 	}
 
-	newTitle := []byte("<title>" + cfg.SiteName + " - AI API Gateway</title>")
+	newTitle := []byte("<title>" + html.EscapeString(cfg.SiteName) + " - AI API Gateway</title>")
 	var buf bytes.Buffer
-	buf.Write(html[:titleStart])
+	buf.Write(page[:titleStart])
 	buf.Write(newTitle)
-	buf.Write(html[titleEnd+len("</title>"):])
+	buf.Write(page[titleEnd+len("</title>"):])
 	return buf.Bytes()
 }
 

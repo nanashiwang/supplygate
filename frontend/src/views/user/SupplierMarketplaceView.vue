@@ -2,10 +2,10 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div class="workspace-heading">
           <div>
-            <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('supplierMarketplace.title') }}</h1>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('supplierMarketplace.description') }}</p>
+            <h1 class="font-bold">{{ t('supplierMarketplace.title') }}</h1>
+            <p class="workspace-description">{{ t('supplierMarketplace.description') }}</p>
           </div>
           <div class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
             <div class="relative w-full sm:w-80">
@@ -22,7 +22,7 @@
               />
             </div>
             <button
-              type="button"
+              type="button" :aria-label="t('common.refresh')"
               class="btn btn-secondary"
               :disabled="loading"
               @click="loadSuppliers"
@@ -49,7 +49,7 @@
               v-for="supplier in filteredSuppliers"
               :key="supplier.id"
               :to="{ name: 'SupplierMarketplaceDetail', params: { supplierId: supplier.id } }"
-              class="group flex min-h-[250px] flex-col rounded-lg border border-gray-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary-300 hover:shadow-md dark:border-dark-700 dark:bg-dark-800 dark:hover:border-primary-500/60"
+              class="workspace-panel group flex min-h-[250px] flex-col text-left transition-colors hover:!border-gray-400"
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">

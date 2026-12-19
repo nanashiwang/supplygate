@@ -86,6 +86,11 @@ export default defineConfig(({ mode }) => {
               return 'vendor-ui'
             }
 
+            // Keep the payment SDK behind the existing dynamic checkout import.
+            if (id.includes('/@stripe/stripe-js/')) {
+              return 'vendor-stripe'
+            }
+
             // 图表库
             if (id.includes('/chart.js/') || id.includes('/vue-chartjs/')) {
               return 'vendor-chart'

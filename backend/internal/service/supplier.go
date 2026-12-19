@@ -280,6 +280,8 @@ type SupplierSettlementPaymentInput struct {
 }
 
 type SupplierRepository interface {
+	Workload(ctx context.Context, supplierID int64) (*SupplierWorkload, error)
+	UsageReport(ctx context.Context, supplierID int64, filter SupplierReportFilter) ([]SupplierReportPoint, error)
 	UpsertProfile(ctx context.Context, profile *SupplierProfile) error
 	GetProfileByUserID(ctx context.Context, userID int64) (*SupplierProfile, error)
 	GetProfileByID(ctx context.Context, id int64) (*SupplierProfile, error)
@@ -291,6 +293,7 @@ type SupplierRepository interface {
 	GetDashboardModels(ctx context.Context, supplierID int64, startTime, endTime time.Time) ([]usagestats.ModelStat, error)
 	ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, startTime, endTime time.Time) ([]UsageLog, *pagination.PaginationResult, error)
 	CreatePricingRevision(ctx context.Context, revision *SupplierAccountPricingRevision) error
+	PoolPricing(ctx context.Context, supplierID int64, accountIDs []int64) (map[int64][]SupplierAccountPricingRevision, error)
 	ListPricingRevisions(ctx context.Context, accountID int64) ([]SupplierAccountPricingRevision, error)
 	GetPricingRevisionByID(ctx context.Context, revisionID int64) (*SupplierAccountPricingRevision, error)
 	GetPendingPricingRevision(ctx context.Context, accountID int64) (*SupplierAccountPricingRevision, error)
@@ -310,7 +313,7 @@ type SupplierRepository interface {
 
 type SupplierAccountRepository interface {
 	AccountRepository
-	ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams) ([]Account, *pagination.PaginationResult, error)
+	ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter SupplierPoolFilter) ([]Account, *pagination.PaginationResult, error)
 	ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters SupplierAccountListFilters) ([]Account, *pagination.PaginationResult, error)
 }
 
@@ -417,12 +420,36 @@ func supplierAccountSubmissionEnabled(profile *SupplierProfile) bool {
 	return profile.AccountSubmissionEnabled || profile.Status == SupplierStatusApproved
 }
 
-func (s *SupplierService) ListMyAccounts(ctx context.Context, userID int64, params pagination.PaginationParams) ([]Account, *pagination.PaginationResult, error) {
+type SupplierPoolAccount struct {
+	Account
+	Pricing []SupplierAccountPricingRevision
+}
+
+func (s *SupplierService) ListMyAccounts(ctx context.Context, userID int64, params pagination.PaginationParams, filter SupplierPoolFilter) ([]SupplierPoolAccount, *pagination.PaginationResult, error) {
 	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.accountRepo.ListBySupplier(ctx, profile.ID, params)
+	accounts, page, err := s.accountRepo.ListBySupplier(ctx, profile.ID, params, filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := make([]int64, len(accounts))
+	for i := range accounts {
+		ids[i] = accounts[i].ID
+	}
+	var pricing map[int64][]SupplierAccountPricingRevision
+	if filter.IncludePricing && len(ids) > 0 {
+		pricing, err = s.supplierRepo.PoolPricing(ctx, profile.ID, ids)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	items := make([]SupplierPoolAccount, len(accounts))
+	for i := range accounts {
+		items[i] = SupplierPoolAccount{Account: accounts[i], Pricing: pricing[accounts[i].ID]}
+	}
+	return items, page, nil
 }
 
 func (s *SupplierService) ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters SupplierAccountListFilters) ([]Account, *pagination.PaginationResult, error) {

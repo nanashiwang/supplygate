@@ -427,8 +427,20 @@ func ProvideAPIKeyService(
 	return svc
 }
 
+// Wire models variadic constructor arguments as slices. Preserve the same
+// production dependencies that are optional in lightweight service tests.
+func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
+	return []SupplierRepository{repo}
+}
+
+func ProvideBillingServices(billing *BillingService) []*BillingService {
+	return []*BillingService{billing}
+}
+
 // ProviderSet is the Wire provider set for all services
 var ProviderSet = wire.NewSet(
+	ProvideSupplierRepositories,
+	ProvideBillingServices,
 	// Core services
 	NewAuthService,
 	NewUserService,
@@ -446,6 +458,7 @@ var ProviderSet = wire.NewSet(
 	NewBillingService,
 	ProvideBillingCacheService,
 	NewAnnouncementService,
+	NewTicketService,
 	NewAdminService,
 	NewGatewayService,
 	NewOpenAIGatewayService,

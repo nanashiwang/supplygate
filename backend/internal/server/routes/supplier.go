@@ -19,6 +19,8 @@ func RegisterSupplierRoutes(
 	authenticated.PUT("/supplier/profile", h.Supplier.ApplyProfile)
 	authenticated.GET("/supplier/usage/summary", h.Supplier.UsageSummary)
 	authenticated.GET("/supplier/dashboard/stats", h.Supplier.DashboardStats)
+	authenticated.GET("/supplier/dashboard/workload", h.Supplier.Workload)
+	authenticated.GET("/supplier/dashboard/report", h.Supplier.UsageReport)
 	authenticated.GET("/supplier/dashboard/trend", h.Supplier.DashboardTrend)
 	authenticated.GET("/supplier/dashboard/models", h.Supplier.DashboardModels)
 	authenticated.GET("/supplier/dashboard/recent", h.Supplier.DashboardRecent)
