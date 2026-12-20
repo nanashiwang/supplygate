@@ -26,6 +26,8 @@ const createMockRouter = (): Router => {
   const routes: Partial<RouteRecordNormalized>[] = [
     { path: '/admin/dashboard', components: { default: mockImportFn } },
     { path: '/admin/suppliers', components: { default: mockImportFn } },
+    { path: '/admin/provider-usage', components: { default: mockImportFn } },
+    { path: '/admin/supplier-settlements', components: { default: mockImportFn } },
     { path: '/supplier/accounts', components: { default: mockImportFn } },
     { path: '/supplier/tasks', components: { default: mockImportFn } },
     { path: '/admin/accounts', components: { default: mockImportFn } },
@@ -95,6 +97,12 @@ describe('useRoutePrefetch', () => {
       const config = _getPrefetchConfig(route)
 
       expect(config).toHaveLength(2)
+    })
+
+    it('跑量页预加载审核与月度对账，结算页可直接回查跑量', () => {
+      const { _getPrefetchConfig } = useRoutePrefetch(mockRouter)
+      expect(_getPrefetchConfig(createMockRoute('/admin/provider-usage'))).toHaveLength(2)
+      expect(_getPrefetchConfig(createMockRoute('/admin/supplier-settlements'))).toHaveLength(1)
     })
 
     it('普通用户 dashboard 应该返回正确的预加载配置', () => {

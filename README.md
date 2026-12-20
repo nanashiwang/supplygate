@@ -1,4 +1,6 @@
-# SupplyGate
+# 星池 · StarPool
+
+[运营与对账手册](deploy/STARPOOL.md) · [星池](https://starpool.vip/)
 
 > 基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 的服务授权、调度与用量结算平台。
 
@@ -37,6 +39,17 @@
 | `/supplier/usage` | 跑量结算与明细 |
 | `/supplier/settlements` | 结算单 |
 | `/tickets` | 工单 |
+
+## 管理员入口
+
+| 路径 | 用途 |
+| --- | --- |
+| `/admin/dashboard` | 运营概览、接入流程、待审核资源和月度账单 |
+| `/admin/provider-usage` | 按资源归属查询用户跑量，展开账号、模型和请求明细 |
+| `/admin/suppliers` | 核对用户授权和报价，批准后进入订阅分组 |
+| `/keys` | 为分组创建管理员调用密钥，配置额度和有效期 |
+| `/admin/supplier-settlements` | 按用户和月份生成草稿、确认账单、登记线下付款 |
+| `/admin/platform-stats` | 原有平台统计，包含平台自营资源 |
 
 ## 上线配置
 

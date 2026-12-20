@@ -246,7 +246,7 @@
           :sort-storage-key="USER_SORT_STORAGE_KEY"
           @sort="handleSort"
         >
-          <template #cell-email="{ value }">
+          <template #cell-email="{ value, row }">
             <div class="flex items-center gap-2">
               <div
                 class="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
@@ -255,7 +255,13 @@
                   {{ value.charAt(0).toUpperCase() }}
                 </span>
               </div>
-              <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <div>
+                <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <RouterLink v-if="row?.role === 'user'" class="block text-xs text-gray-500 hover:underline"
+                  :to="{ path: '/admin/provider-usage', query: { user_id: row.id } }">
+                  {{ t('workspace.providerUsage') }} ↗
+                </RouterLink>
+              </div>
             </div>
           </template>
 

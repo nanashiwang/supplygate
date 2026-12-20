@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -655,8 +656,8 @@ func SupplierSettlementStatementFromService(statement *service.SupplierSettlemen
 	out := &SupplierSettlementStatement{
 		ID:               statement.ID,
 		SupplierID:       statement.SupplierID,
-		PeriodStart:      statement.PeriodStart,
-		PeriodEnd:        statement.PeriodEnd,
+		PeriodStart:      statement.PeriodStart.In(timezone.Location()),
+		PeriodEnd:        statement.PeriodEnd.In(timezone.Location()),
 		Status:           statement.Status,
 		UsageAmount:      statement.UsageAmount,
 		AdjustmentAmount: statement.AdjustmentAmount,

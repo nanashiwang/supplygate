@@ -18,7 +18,7 @@ const supplierSettlementStatementColumns = `
 	s.request_count, s.input_tokens, s.output_tokens, s.total_tokens,
 	s.created_by, s.confirmed_by, s.confirmed_at, s.paid_by, s.paid_at, s.voided_by, s.voided_at,
 	s.created_at, s.updated_at,
-	sp.company_name, sp.contact_email, u.email,
+	sp.user_id, sp.company_name, sp.contact_email, u.email,
 	p.id, p.statement_id, p.supplier_id, p.paid_amount, p.paid_at, p.payment_reference, p.payment_note, p.created_by, p.created_at
 `
 
@@ -170,6 +170,9 @@ func (r *supplierRepository) ConfirmSettlementStatement(ctx context.Context, id 
 		WHERE id = $1 AND status = $6
 		RETURNING id
 	`, []any{id, service.SupplierSettlementStatusConfirmed, adjustmentAmount, adjustmentReason, reviewerID, service.SupplierSettlementStatusDraft}, &updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrSupplierSettlementLocked
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +190,7 @@ func (r *supplierRepository) MarkSettlementStatementPaid(ctx context.Context, id
 			SELECT id, supplier_id
 			FROM supplier_settlement_statements
 			WHERE id = $1 AND status = $2
+			FOR UPDATE
 		),
 		payment AS (
 			INSERT INTO supplier_settlement_payments (
@@ -214,6 +218,9 @@ func (r *supplierRepository) MarkSettlementStatementPaid(ctx context.Context, id
 		paidBy,
 		service.SupplierSettlementStatusPaid,
 	}, &updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrSupplierSettlementLocked
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -228,9 +235,12 @@ func (r *supplierRepository) VoidSettlementStatement(ctx context.Context, id int
 			voided_by = $3,
 			voided_at = NOW(),
 			updated_at = NOW()
-		WHERE id = $1 AND status <> $4
+		WHERE id = $1 AND status IN ($4, $5)
 		RETURNING id
-	`, []any{id, service.SupplierSettlementStatusVoided, voidedBy, service.SupplierSettlementStatusPaid}, &updatedID)
+	`, []any{id, service.SupplierSettlementStatusVoided, voidedBy, service.SupplierSettlementStatusDraft, service.SupplierSettlementStatusConfirmed}, &updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrSupplierSettlementLocked
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +300,7 @@ func querySingleSupplierSettlementStatement(ctx context.Context, q sqlQueryer, q
 
 func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*service.SupplierSettlementStatement, error) {
 	var item service.SupplierSettlementStatement
+	var supplierUserID int64
 	var supplierCompany, supplierContactEmail sql.NullString
 	var supplierUserEmail sql.NullString
 	var confirmedBy, paidBy, voidedBy sql.NullInt64
@@ -322,6 +333,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 		&voidedAt,
 		&item.CreatedAt,
 		&item.UpdatedAt,
+		&supplierUserID,
 		&supplierCompany,
 		&supplierContactEmail,
 		&supplierUserEmail,
@@ -345,6 +357,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 	item.VoidedAt = nullableTimePtr(voidedAt)
 	item.Supplier = &service.SupplierProfile{
 		ID:           item.SupplierID,
+		UserID:       supplierUserID,
 		CompanyName:  supplierCompany.String,
 		ContactEmail: supplierContactEmail.String,
 	}

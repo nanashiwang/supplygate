@@ -11,23 +11,28 @@
       </RouterLink>
     </PublicHeader>
     <main class="mx-auto flex w-full max-w-[1104px] flex-1 flex-col justify-center gap-6 px-4 py-10 sm:px-8 sm:py-16">
-      <section class="welcome spectrum">
-        <div class="flex flex-wrap items-center gap-2">
-          <span v-for="item in services" :key="item.id" class="workspace-chip">
-            <PlatformIcon :platform="item.id" :style="{ color: item.color }" />{{ item.name }}
-          </span>
+      <section class="welcome spectrum" :class="{ branded }">
+        <div v-if="branded" class="emblem" aria-hidden="true">
+          <img src="/logo.png" alt="" width="230" height="230" />
         </div>
-        <h1 class="mt-5 text-2xl font-semibold tracking-tight sm:text-4xl">{{ t('supply.welcome') }}</h1>
-        <p class="mt-3 max-w-2xl text-sm leading-6 text-gray-600 dark:text-dark-300">{{ subtitle }}</p>
-        <div class="workspace-tools mt-6">
-          <RouterLink :to="entry" class="btn btn-primary">
-            {{ t(auth.isAuthenticated ? 'home.goToDashboard' : 'supply.signIn') }} <ArrowRight :size="16" />
-          </RouterLink>
-          <RouterLink v-if="allowRegistration" to="/register" class="btn btn-secondary">{{ t('auth.createAccount') }}</RouterLink>
+        <div class="relative">
+          <div class="flex flex-wrap items-center gap-2">
+            <span v-for="item in services" :key="item.id" class="workspace-chip">
+              <PlatformIcon :platform="item.id" :style="{ color: item.color }" />{{ item.name }}
+            </span>
+          </div>
+          <h1 class="mt-6 text-2xl font-semibold tracking-tight sm:text-4xl">{{ branded ? t('workspace.motto') : t('supply.welcome') }}</h1>
+          <p class="mt-3 max-w-xl text-sm leading-6 text-gray-600 dark:text-dark-300">{{ subtitle }}</p>
+          <div class="workspace-tools mt-6">
+            <RouterLink :to="entry" class="btn btn-primary">
+              {{ t(auth.isAuthenticated ? 'home.goToDashboard' : 'supply.signIn') }} <ArrowRight :size="16" />
+            </RouterLink>
+            <RouterLink v-if="allowRegistration" to="/register" class="btn btn-secondary">{{ t('auth.createAccount') }}</RouterLink>
+          </div>
         </div>
       </section>
       <section id="quick-start" class="space-y-3">
-        <h2 class="workspace-section">{{ t('workspace.supplier') }}</h2>
+        <h2 class="workspace-section">{{ t(auth.isAdmin ? 'workspace.admin' : 'workspace.supplier') }}</h2>
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <RouterLink v-for="item in links" :key="item.label" :to="item.to" class="entry-card">
             <div class="flex items-center justify-between gap-2 text-sm font-semibold">
@@ -50,7 +55,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity, ArrowRight, ArrowUpRight, ChartColumn, Database, ListChecks, MessageSquareText, ReceiptText } from '@lucide/vue'
+import { Activity, ArrowRight, ArrowUpRight, ChartColumn, Database, KeyRound, ListChecks, MessageSquareText, ReceiptText } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
 import { platforms } from '@/stores/workload'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
@@ -59,6 +64,7 @@ import PublicHeader from '@/components/layout/PublicHeader.vue'
 const auth = useAuthStore()
 const app = useAppStore()
 const { t } = useI18n()
+const branded = computed(() => app.siteName === '星池' && !app.siteLogo)
 const services = platforms.filter(item => item.id !== 'antigravity')
 const homeContent = computed(() => app.cachedPublicSettings?.home_content?.trim() || '')
 const isHomeContentUrl = computed(() => /^https?:\/\//i.test(homeContent.value))
@@ -72,13 +78,20 @@ const entry = computed(() => {
   if (auth.isAdmin) return '/admin/dashboard'
   return '/supplier/dashboard'
 })
-const links = computed(() => [
-  { label: 'monitor.title', hint: 'supply.liveHint', icon: Activity, to: auth.isAdmin ? '/admin/dashboard' : '/supplier/dashboard' },
-  { label: 'workspace.pool', hint: 'supply.poolHint', icon: Database, to: auth.isAdmin ? '/admin/accounts' : '/supplier/accounts' },
-  { label: 'workspace.tasks', hint: 'supply.taskHint', icon: ListChecks, to: auth.isAdmin ? '/admin/suppliers' : '/supplier/tasks' },
-  { label: 'workspace.usage', hint: 'supply.usageHint', icon: ChartColumn, to: auth.isAdmin ? '/admin/usage' : '/supplier/usage' },
-  { label: 'workspace.bills', hint: 'supply.billHint', icon: ReceiptText, to: auth.isAdmin ? '/admin/supplier-settlements' : '/supplier/settlements' },
-  { label: 'workspace.tickets', hint: 'supply.ticketHint', icon: MessageSquareText, to: auth.isAdmin ? '/admin/tickets' : '/tickets' }
+const links = computed(() => auth.isAdmin ? [
+  { label: 'workspace.operations', hint: 'supplyOps.overview', icon: Activity, to: '/admin/dashboard' },
+  { label: 'workspace.suppliers', hint: 'supplyOps.reviewHint', icon: ListChecks, to: '/admin/suppliers' },
+  { label: 'workspace.gatewayKeys', hint: 'supplyOps.keyHint', icon: KeyRound, to: '/keys' },
+  { label: 'workspace.providerUsage', hint: 'supplyOps.checkHint', icon: ChartColumn, to: '/admin/provider-usage' },
+  { label: 'workspace.settlements', hint: 'supplyOps.payHint', icon: ReceiptText, to: '/admin/supplier-settlements' },
+  { label: 'workspace.tickets', hint: 'supplyOps.ticketHint', icon: MessageSquareText, to: '/admin/tickets' }
+].filter(item => !auth.isSimpleMode || item.to !== '/admin/supplier-settlements') : [
+  { label: 'monitor.title', hint: 'supply.liveHint', icon: Activity, to: '/supplier/dashboard' },
+  { label: 'workspace.pool', hint: 'supply.poolHint', icon: Database, to: '/supplier/accounts' },
+  { label: 'workspace.tasks', hint: 'supply.taskHint', icon: ListChecks, to: '/supplier/tasks' },
+  { label: 'workspace.usage', hint: 'supply.usageHint', icon: ChartColumn, to: '/supplier/usage' },
+  { label: 'workspace.bills', hint: 'supply.billHint', icon: ReceiptText, to: '/supplier/settlements' },
+  { label: 'workspace.tickets', hint: 'supply.ticketHint', icon: MessageSquareText, to: '/tickets' }
 ])
 
 onMounted(() => {
@@ -93,6 +106,19 @@ onMounted(() => {
 .entry-card { border: 1px solid var(--line); border-radius: 14px; padding: 20px; background: linear-gradient(var(--panel), var(--soft)); box-shadow: 0 1px 2px #0001; }
 .entry-card:hover { border-color: var(--muted); }
 .welcome { border-radius: 16px; border: 1px solid var(--line); padding: clamp(24px, 4vw, 48px); background: linear-gradient(var(--panel), var(--soft)); }
+.welcome { position: relative; overflow: hidden; isolation: isolate; }
+.welcome.branded { padding-right: 33%; background: linear-gradient(118deg, var(--panel) 36%, var(--soft)); }
+.emblem { position: absolute; inset: 0 0 0 auto; display: grid; width: 34%; place-items: center; }
+.emblem img { position: relative; width: 72%; max-width: 226px; height: auto; }
+.emblem::before, .emblem::after { content: ''; position: absolute; border-radius: 50%; width: 130%; aspect-ratio: 1; border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent); }
+.emblem::before { background: radial-gradient(circle, #ffac0014 8%, #fc531000 64%); }
+.emblem::after { width: 94%; }
+@media (max-width: 760px) {
+  .welcome.branded { padding: 24px; }
+  .emblem { position: relative; inset: auto; width: 88px; margin: 0 auto 22px; }
+  .emblem img { width: 100%; }
+  .emblem::after { width: 164%; }
+}
 .welcome .workspace-chip { background: var(--panel); }
 .entry-card { transition: border-color 150ms; }
 .entry-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

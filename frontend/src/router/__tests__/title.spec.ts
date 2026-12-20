@@ -11,9 +11,10 @@ describe('resolveDocumentTitle', () => {
   })
 
   it('站点名为空时，回退默认站点名', () => {
-    expect(resolveDocumentTitle('Dashboard', '')).toBe('Dashboard - SupplyGate')
-    expect(resolveDocumentTitle(undefined, '   ')).toBe('SupplyGate')
-    expect(resolveDocumentTitle(undefined, 'Sub2API')).toBe('SupplyGate')
+    expect(resolveDocumentTitle('Dashboard', '')).toBe('Dashboard - 星池')
+    expect(resolveDocumentTitle(undefined, '   ')).toBe('星池')
+    expect(resolveDocumentTitle(undefined, 'Sub2API')).toBe('星池')
+    expect(resolveDocumentTitle(undefined, 'SupplyGate')).toBe('星池')
   })
 
   it('站点名变更时仅影响后续路由标题计算', () => {

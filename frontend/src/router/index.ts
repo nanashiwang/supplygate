@@ -33,7 +33,8 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/HomeView.vue'),
     meta: {
       requiresAuth: false,
-      title: 'Home'
+      title: 'Home',
+      titleKey: 'supplyOps.home'
     }
   },
   {
@@ -501,12 +502,25 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/admin/dashboard',
     name: 'AdminDashboard',
+    component: () => import('@/views/admin/SupplyOperationsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Operations', titleKey: 'workspace.operations' }
+  },
+  {
+    path: '/admin/provider-usage',
+    name: 'AdminProviderUsage',
+    component: () => import('@/views/admin/SupplyOperationsView.vue'),
+    props: { report: true },
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Provider usage', titleKey: 'workspace.providerUsage' }
+  },
+  {
+    path: '/admin/platform-stats',
+    name: 'AdminPlatformStats',
     component: () => import('@/views/admin/DashboardView.vue'),
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
       title: 'Admin Dashboard',
-      titleKey: 'admin.dashboard.title',
+      titleKey: 'workspace.platformStats',
       descriptionKey: 'admin.dashboard.description'
     }
   },

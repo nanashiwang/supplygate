@@ -224,7 +224,7 @@ func injectSiteTitle(page, settingsJSON []byte) []byte {
 		return page
 	}
 	cfg.SiteName = strings.TrimSpace(cfg.SiteName)
-	if cfg.SiteName == "" || cfg.SiteName == "Sub2API" {
+	if cfg.SiteName == "" || cfg.SiteName == "Sub2API" || cfg.SiteName == "星池" || cfg.SiteName == "SupplyGate" {
 		return page
 	}
 

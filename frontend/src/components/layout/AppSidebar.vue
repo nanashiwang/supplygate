@@ -87,7 +87,7 @@
         <Layers :size="16" />
         <div class="min-w-0">
           <div class="text-[10px] leading-3 text-gray-500 dark:text-dark-400">POWERED BY</div>
-          <div class="truncate text-[11px] font-medium leading-3">SupplyGate · Sub2API</div>
+          <div class="truncate text-[11px] font-medium leading-3">StarPool · Sub2API</div>
         </div>
         <span v-if="appStore.siteVersion" class="ml-auto text-[10px] tabular-nums">v{{ appStore.siteVersion }}</span>
       </div>
@@ -185,7 +185,9 @@ const customMenuItemsForAdmin = computed(() => {
 // Admin navigation items
 const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
-    { path: '/admin/dashboard', label: t('nav.dashboard'), icon: Activity },
+    { path: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },
+    { path: '/admin/provider-usage', label: t('workspace.providerUsage'), icon: ChartColumn },
+    { path: '/admin/platform-stats', label: t('workspace.platformStats'), icon: Layers },
     { path: '/admin/suppliers', label: t('workspace.suppliers'), icon: ListChecks },
     { path: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartColumn, featureFlag: flagOpsMonitoring },
@@ -285,10 +287,32 @@ const tourIds: Record<string, string> = {
   '/admin/redeem': 'sidebar-wallet'
 }
 
-const sections = computed(() => [{
-  name: '',
-  items: isAdmin.value ? adminNavItems.value : supplierNavItems.value
-}])
+const sections = computed(() => {
+  if (!isAdmin.value) return [{ name: '', items: supplierNavItems.value }]
+  const remaining = new Map(adminNavItems.value.map(item => [item.path, item]))
+  const section = (name: string, paths: string[]) => {
+    const items: NavItem[] = []
+    for (const path of paths) {
+      const item = remaining.get(path)
+      if (item) items.push(item)
+      remaining.delete(path)
+    }
+    return { name, items }
+  }
+  return [
+    section(t('workspace.opsGroup'), [
+      '/admin/dashboard', '/admin/provider-usage', '/admin/suppliers', '/admin/users', '/admin/tickets'
+    ]),
+    section(t('workspace.capacityGroup'), [
+      '/keys', '/admin/groups', '/admin/accounts', '/admin/channels', '/admin/usage',
+      '/admin/platform-stats', '/admin/ops', '/admin/proxies'
+    ]),
+    section(t('workspace.billingGroup'), [
+      '/admin/supplier-settlements', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes'
+    ]),
+    { name: t('workspace.systemGroup'), items: [...remaining.values()] }
+  ].filter(section => section.items.length)
+})
 
 function openPlatform(id: AccountPlatform) {
   load.platform = id

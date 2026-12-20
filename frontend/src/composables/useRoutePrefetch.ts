@@ -21,7 +21,9 @@ type ComponentImportFn = () => Promise<unknown>
  */
 const PREFETCH_ADJACENCY: Record<string, string[]> = {
   // Admin routes - 预加载最常访问的相邻页面
-  '/admin/dashboard': ['/admin/suppliers', '/keys'],
+  '/admin/dashboard': ['/admin/suppliers', '/admin/provider-usage'],
+  '/admin/provider-usage': ['/admin/suppliers', '/admin/supplier-settlements'],
+  '/admin/supplier-settlements': ['/admin/provider-usage'],
   '/admin/suppliers': ['/keys', '/admin/supplier-settlements'],
   '/admin/accounts': ['/admin/dashboard', '/admin/users'],
   '/admin/users': ['/admin/groups', '/admin/dashboard'],

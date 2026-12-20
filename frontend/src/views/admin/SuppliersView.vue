@@ -6,7 +6,11 @@
           <h1>资源审核</h1>
           <p>审核用户授权的服务账号和 API，确认模型与报价后分组调用。</p>
         </div>
-        <RouterLink to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
+        <div class="workspace-tools">
+          <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供给方 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
+          <RouterLink to="/admin/provider-usage" class="btn btn-secondary">用户跑量</RouterLink>
+          <RouterLink to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
+        </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -110,7 +114,7 @@
                 </div>
               </div>
               <div class="min-w-0 text-sm text-gray-600 dark:text-dark-300">
-                <div class="truncate">{{ account.supplier?.company_name || account.supplier_id || '-' }}</div>
+                <div class="truncate">{{ account.supplier?.user?.username || account.supplier?.company_name || account.supplier_id || '-' }}</div>
                 <div class="truncate text-xs text-gray-500 dark:text-dark-400">{{ account.supplier?.user?.email || '-' }}</div>
               </div>
               <div>
@@ -130,17 +134,9 @@
         </div>
         <Pagination v-if="accountTotal > pageSize" v-model:page="accountPage" :total="accountTotal" :page-size="pageSize" :show-page-size-selector="false" />
       </div>
-      <section>
-        <div class="workspace-section">
-          <h2>用户结算</h2>
-          <RouterLink to="/admin/supplier-settlements" class="workspace-tool">查看结算单 <ArrowRight /></RouterLink>
-        </div>
-        <RouterLink to="/admin/supplier-settlements" class="workspace-grid three">
-          <MetricCard compact label="待确认" :value="'$' + formatSettlementAmount(settlementSummary.draft)" />
-          <MetricCard compact label="待付款" :value="'$' + formatSettlementAmount(settlementSummary.confirmed)" />
-          <MetricCard compact label="已付款" :value="'$' + formatSettlementAmount(settlementSummary.paid)" />
-        </RouterLink>
-      </section>
+      <div class="flex justify-end">
+        <RouterLink to="/admin/supplier-settlements" class="workspace-tool">月度对账 <ArrowRight /></RouterLink>
+      </div>
     </div>
 
     <BaseDialog :show="showRejectProfileDialog" title="驳回用户资料" @close="closeRejectProfileDialog">
@@ -178,6 +174,10 @@
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">提供者</div>
             <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.company_name || selectedAccount.supplier_id || '-' }}</div>
             <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.email || '-' }}</div>
+            <RouterLink v-if="selectedAccount.supplier?.user_id" class="mt-2 inline-block text-xs font-medium hover:underline"
+              :to="{ path: '/admin/provider-usage', query: { user_id: selectedAccount.supplier.user_id } }">
+              查看用户跑量 ↗
+            </RouterLink>
           </div>
           <div>
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">状态</div>
@@ -315,10 +315,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound } from '@lucide/vue'
-import { useRouter } from 'vue-router'
-import MetricCard from '@/components/workspace/MetricCard.vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -326,10 +325,15 @@ import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
 import type { Account } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
-import type { SupplierAccountPricingRevision, SupplierSettlementStatement } from '@/api/supplier'
+import type { SupplierAccountPricingRevision } from '@/api/supplier'
 
 const appStore = useAppStore()
 const router = useRouter()
+const route = useRoute()
+const selectedSupplier = computed(() => {
+  const id = Number(route.query.supplier_id)
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+})
 const showProfiles = ref(false)
 const lastApproved = ref<Account | null>(null)
 
@@ -354,9 +358,8 @@ let profileSeq = 0
 let accountSeq = 0
 const profiles = ref<SupplierProfile[]>([])
 const status = ref<SupplierStatus | ''>('pending')
-const accountStatus = ref<'' | 'pending' | 'approved' | 'rejected' | 'returned'>('pending')
+const accountStatus = ref<'' | 'pending' | 'approved' | 'rejected' | 'returned'>(selectedSupplier.value ? '' : 'pending')
 const accounts = ref<Account[]>([])
-const settlementStatements = ref<SupplierSettlementStatement[]>([])
 const accountDrafts = reactive<Record<number, { priority?: number; rate_multiplier?: number }>>({})
 const revisionsByAccount = reactive<Record<number, SupplierAccountPricingRevision[]>>({})
 const selectedAccount = ref<Account | null>(null)
@@ -439,17 +442,6 @@ const canApproveSelectedAccount = computed(() => {
   const supplier = selectedAccount.value?.supplier
   return !supplier || supplier.status === 'approved' || (supplier.status === 'pending' && supplier.account_submission_enabled === true)
 })
-const settlementSummary = computed(() => {
-  return settlementStatements.value.reduce(
-    (acc, item) => {
-      if (item.status === 'draft') acc.draft += item.payable_amount
-      if (item.status === 'confirmed') acc.confirmed += item.payable_amount
-      if (item.status === 'paid') acc.paid += item.payment?.paid_amount ?? item.payable_amount
-      return acc
-    },
-    { draft: 0, confirmed: 0, paid: 0 }
-  )
-})
 
 function statusLabel(value: string): string {
   return ({ pending: '待审核', approved: '已通过', rejected: '已驳回', returned: '已退回修改' } as Record<string, string>)[value] || value
@@ -473,9 +465,6 @@ function modelSummary(account: Account) {
   return `${count} 个模型`
 }
 
-function formatSettlementAmount(value: number) {
-  return Number(value || 0).toFixed(4)
-}
 
 async function loadProfiles() {
   const seq = ++profileSeq
@@ -496,7 +485,7 @@ async function loadProfiles() {
 async function loadAccounts() {
   const seq = ++accountSeq
   try {
-    const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, accountStatus.value)
+    const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, accountStatus.value, selectedSupplier.value)
     if (seq !== accountSeq) return
     accountTotal.value = data.total
     if (accountPage.value > 1 && !data.items.length) {
@@ -519,14 +508,6 @@ async function loadAccounts() {
   }
 }
 
-async function loadSettlementSummary() {
-  try {
-    const data = await adminAPI.suppliers.listSettlementStatements({ page: 1, page_size: 100 })
-    settlementStatements.value = data.items || []
-  } catch {
-    settlementStatements.value = []
-  }
-}
 
 async function review(id: number, nextStatus: SupplierStatus, reviewNote = '') {
   try {
@@ -769,9 +750,11 @@ function apiErrorMessage(err: any, fallback: string) {
 watch(status, () => { profilePage.value = 1 }, { flush: 'sync' })
 watch(accountStatus, () => { accountPage.value = 1 }, { flush: 'sync' })
 watch([status, profilePage], loadProfiles, { immediate: true })
-watch([accountStatus, accountPage], loadAccounts, { immediate: true })
-
-onMounted(() => {
-  loadSettlementSummary()
+watch(selectedSupplier, (id) => {
+  accountPage.value = 1
+  accountStatus.value = id ? '' : 'pending'
+  showProfiles.value = false
 })
+watch([accountStatus, accountPage, selectedSupplier], loadAccounts, { immediate: true })
+
 </script>

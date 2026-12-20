@@ -43,7 +43,97 @@ export interface SupplierSettlementPaymentInput {
   payment_note?: string
 }
 
+export type ReportPreset = 'today' | 'yesterday' | '7d' | 'month' | 'last_month'
+export interface SupplyQuery {
+  preset?: ReportPreset
+  start_date?: string
+  end_date?: string
+  search?: string
+  user_id?: number
+  page?: number
+  page_size?: number
+}
+
+export interface SupplyAmounts {
+  requests: number
+  tokens: number
+  standard: number
+  charged: number
+  supply: number
+}
+
+interface ResourceTotals {
+  accounts: number
+  available: number
+  pending: number
+}
+
+export interface SupplyProvider extends SupplyAmounts, ResourceTotals {
+  supplier_id: number
+  user_id: number
+  username: string
+  company: string
+  email: string
+  last_used: string | null
+  statement_status: SupplierSettlementStatus | ''
+  payable: number
+  paid: number
+}
+
+interface SupplyPeriod {
+  start_date: string
+  end_date: string
+  statement_month: string
+  timezone: string
+  page: number
+  page_size: number
+}
+
+export interface SupplyReport extends SupplyPeriod {
+  summary: SupplyAmounts & ResourceTotals & {
+    providers: number
+    active: number
+    drafts: number
+    confirmed: number
+    outstanding: number
+    paid: number
+  }
+  items: SupplyProvider[]
+  trend: (SupplyAmounts & { bucket: string })[]
+}
+
+export interface SupplyBreakdown extends SupplyAmounts {
+  name: string
+  account_id?: number
+  withdrawn?: boolean
+}
+
+export interface SupplyDetail extends SupplyPeriod {
+  total: number
+  accounts: SupplyBreakdown[]
+  models: SupplyBreakdown[]
+  calls: (Omit<SupplyAmounts, 'requests'> & {
+    id: number
+    created_at: string
+    request_id: string
+    account_id: number
+    account_name: string
+    key_id: number
+    model: string
+  })[]
+}
+
 export const suppliersAPI = {
+  async report(params: SupplyQuery, signal?: AbortSignal): Promise<SupplyReport> {
+    const { data } = await apiClient.get<SupplyReport>('/admin/suppliers/operations', { params, signal })
+    return data
+  },
+
+  async detail(supplierID: number, params: SupplyQuery, signal?: AbortSignal): Promise<SupplyDetail> {
+    const { data } = await apiClient.get<SupplyDetail>(`/admin/suppliers/operations/${supplierID}`, { params, signal })
+    return data
+  },
+
   async listProfiles(page = 1, pageSize = 20, status?: SupplierStatus | ''): Promise<PaginatedResponse<SupplierProfile>> {
     const { data } = await apiClient.get<PaginatedResponse<SupplierProfile>>('/admin/suppliers', {
       params: { page, page_size: pageSize, status: status || undefined }
@@ -59,9 +149,9 @@ export const suppliersAPI = {
     return data
   },
 
-  async listAccounts(page = 1, pageSize = 20, approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned'): Promise<PaginatedResponse<SupplierPoolAccount>> {
+  async listAccounts(page = 1, pageSize = 20, approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned', supplierID?: number): Promise<PaginatedResponse<SupplierPoolAccount>> {
     const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/admin/supplier-accounts', {
-      params: { page, page_size: pageSize, approval_status: approvalStatus || undefined }
+      params: { page, page_size: pageSize, approval_status: approvalStatus || undefined, supplier_id: supplierID || undefined }
     })
     for (const item of data.items) {
       item.pricing_revisions = normalizeSupplierPricingRevisions(item.pricing_revisions ?? [])

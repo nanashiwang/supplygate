@@ -1,269 +1,266 @@
 <template>
   <AppLayout>
-    <div class="space-y-6">
+    <div class="workspace-report space-y-6">
       <div class="workspace-heading">
         <div>
-          <h1>供应商结算</h1>
-          <p>按自然月生成供应商应付结算单，并记录人工付款状态。</p>
+          <h1>月度对账</h1>
+          <p class="mt-1">按供给用户和自然月核对跑量。确认账单后，用户就能看到应付金额。</p>
         </div>
-        <div class="grid w-full gap-2 sm:grid-cols-4 xl:w-[680px]">
-          <select v-model="filters.status" class="input">
-            <option value="">全部状态</option>
-            <option value="draft">待确认</option>
-            <option value="confirmed">待付款</option>
-            <option value="paid">已付款</option>
-            <option value="voided">已作废</option>
-          </select>
-          <input v-model="filters.period_month" class="input" type="month" />
-          <input v-model.number="filters.supplier_id" class="input" min="1" placeholder="供应商 ID" type="number" />
-          <button class="btn btn-secondary" @click="loadStatements">筛选</button>
-        </div>
+        <RouterLink :to="reportLink(selected?.user_id, month)" class="btn btn-secondary btn-sm"><ChartColumn />核对跑量</RouterLink>
       </div>
 
-      <div class="workspace-grid three">
-        <MetricCard compact label="待确认" :value="'$' + money(summary.draft)" />
-        <MetricCard compact label="待付款" :value="'$' + money(summary.confirmed)" />
-        <MetricCard compact label="已付款" :value="'$' + money(summary.paid)" />
-      </div>
-
-      <div class="workspace-panel spectrum">
-        <div class="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
-          <label class="block">
-            <span class="text-xs font-medium text-gray-600 dark:text-dark-300">供应商 ID</span>
-            <input v-model.number="generateForm.supplier_id" class="input mt-1" min="1" type="number" />
-          </label>
-          <label class="block">
-            <span class="text-xs font-medium text-gray-600 dark:text-dark-300">结算月份</span>
-            <input v-model="generateForm.period_month" class="input mt-1" type="month" />
-          </label>
-          <button class="btn btn-primary" :disabled="generating || !canGenerate" @click="generateStatement">
-            {{ generating ? '生成中...' : '生成结算单' }}
+      <div class="workspace-panel spectrum space-y-3">
+        <div class="workspace-tools">
+          <button class="btn btn-secondary select-provider" :disabled="resolving" @click="pick = true">
+            <UserRound />
+            <span v-if="selected" class="truncate">{{ providerName(selected) }} · {{ selected.email }}</span>
+            <span v-else-if="invalidProvider">请重新选择用户</span>
+            <span v-else>{{ resolving ? '正在读取用户…' : '全部供给用户' }}</span>
+            <ChevronDown />
+          </button>
+          <input v-model="month" class="input month" type="month" aria-label="结算月份" :max="today.slice(0, 7)" />
+          <button class="workspace-tool" @click="reset"><RotateCcw />重置</button>
+          <button class="btn btn-primary ml-auto" :disabled="!canGenerate" @click="open('generate')">
+            <FilePlus2 />生成草稿
           </button>
         </div>
+        <p v-if="invalidProvider" class="text-sm text-red-600" role="alert">无法确认对应的供给用户，请重新选择后再生成草稿。</p>
+        <p v-else class="workspace-caption">
+          <span v-if="selected">用户 #{{ selected.user_id }} · 供给方 #{{ selected.supplier_id }} · </span>
+          {{ month || '全部月份' }}。选择一位用户和一个月份即可生成草稿，确认前请核对用量与调整金额。
+        </p>
       </div>
-
-      <div class="card overflow-hidden">
-        <div class="grid grid-cols-[1.1fr_1fr_0.8fr_0.8fr_0.8fr_1fr] gap-3 bg-gray-50 px-4 py-3 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50 max-lg:hidden">
-          <div>周期</div>
-          <div>供应商</div>
-          <div>状态</div>
-          <div class="text-right">应付金额</div>
-          <div class="text-right">请求</div>
-          <div class="text-right">操作</div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="segment-group" role="group" aria-label="账单状态">
+          <button v-for="key in statuses" :key="key" :aria-pressed="key === status" @click="status = key">{{ key ? labels[key] : '全部' }}</button>
         </div>
-        <div v-if="loading" class="px-4 py-10 text-center text-sm text-gray-500">加载中...</div>
-        <div v-else-if="statements.length" class="divide-y divide-gray-100 dark:divide-dark-700">
-          <div
-            v-for="statement in statements"
-            :key="statement.id"
-            class="grid gap-3 px-4 py-4 text-sm lg:grid-cols-[1.1fr_1fr_0.8fr_0.8fr_0.8fr_1fr] lg:items-center"
-          >
-            <div>
-              <div class="font-medium text-gray-900 dark:text-white">{{ monthLabel(statement.period_start) }}</div>
-              <div class="text-xs text-gray-500 dark:text-dark-400">#{{ statement.id }}</div>
-            </div>
-            <div class="min-w-0">
-              <div class="truncate text-gray-900 dark:text-white">{{ statement.supplier?.company_name || statement.supplier_id }}</div>
-              <div class="truncate text-xs text-gray-500 dark:text-dark-400">{{ statement.supplier?.user?.email || statement.supplier?.contact_email || '-' }}</div>
-            </div>
-            <div><span :class="['rounded-full px-2.5 py-1 text-xs font-medium', statusClass(statement.status)]">{{ statusLabel(statement.status) }}</span></div>
-            <div class="text-right tabular-nums">
-              <div class="font-semibold text-gray-900 dark:text-white">${{ money(statement.payable_amount) }}</div>
-              <div v-if="statement.adjustment_amount" class="text-xs text-gray-500">调整 ${{ money(statement.adjustment_amount) }}</div>
-            </div>
-            <div class="text-right tabular-nums text-gray-600 dark:text-dark-300">{{ statement.request_count }}</div>
-            <div class="flex flex-wrap justify-end gap-2">
-              <button v-if="statement.status === 'draft'" class="btn btn-sm btn-primary" @click="openConfirm(statement)">确认</button>
-              <button v-if="statement.status === 'confirmed'" class="btn btn-sm btn-primary" @click="openPayment(statement)">付款</button>
-              <button v-if="statement.status !== 'paid' && statement.status !== 'voided'" class="btn btn-sm btn-secondary" @click="voidStatement(statement)">作废</button>
-            </div>
+        <span class="workspace-caption">共 {{ total }} 张账单 · 以下为本页小计（USD）</span>
+      </div>
+      <div v-if="failed" class="workspace-panel workspace-tools" role="alert">
+        加载账单失败 <button class="btn btn-secondary" @click="load()">重试</button>
+      </div>
+      <div v-else-if="loading || resolving" class="flex justify-center py-10"><LoadingSpinner /></div>
+      <template v-else-if="!invalidProvider">
+        <div class="workspace-grid three">
+          <MetricCard v-for="key in totals" :key="key" compact :label="labels[key]"
+            :value="usd(summary[key].amount)" :title="exactUSD(summary[key].amount)" :hint="summary[key].count + ' 张账单'" />
+        </div>
+        <div class="statements">
+          <div v-if="!items.length" class="empty">
+            <ReceiptText :size="24" />
+            <strong>当前筛选下还没有账单</strong>
+            <span class="workspace-description">{{ canGenerate ? '核对跑量后，可为所选用户生成当月草稿。' : '请选择用户和月份生成草稿，或调整筛选条件。' }}</span>
+            <button v-if="!selected" class="btn btn-secondary btn-sm" @click="pick = true">选择供给用户 <ArrowRight /></button>
           </div>
+          <article v-for="item in items" :key="item.id" class="statement">
+            <header>
+              <span class="status" :class="item.status">{{ labels[item.status] }}</span>
+              <strong>{{ item.period_start.slice(0, 7) }}</strong>
+              <span class="workspace-caption">#{{ item.id }}</span>
+              <RouterLink class="workspace-tool ml-auto" :to="reportLink(item.supplier?.user_id, item.period_start.slice(0, 7))">核对跑量 <ArrowUpRight /></RouterLink>
+            </header>
+            <div class="row">
+              <div class="min-w-0">
+                <strong class="block truncate">{{ item.supplier?.company_name || '供给方 #' + item.supplier_id }}</strong>
+                <span class="workspace-caption block truncate">{{ item.supplier?.user?.email || item.supplier?.contact_email }}</span>
+              </div>
+              <div>
+                <span class="workspace-caption">请求 / Tokens</span>
+                <div>{{ formatCount(item.request_count) }} / {{ compact(item.total_tokens) }}</div>
+              </div>
+              <div>
+                <span class="workspace-caption">跑量金额</span>
+                <div :title="exactUSD(item.usage_amount)">{{ usd(item.usage_amount) }}</div>
+              </div>
+              <div>
+                <span class="workspace-caption">应付金额</span>
+                <div class="font-semibold" :title="exactUSD(item.payable_amount)">{{ usd(item.payable_amount) }}</div>
+              </div>
+              <div v-if="item.payment" class="actual">
+                <span class="workspace-caption">已付 {{ reportTime(item.payment.paid_at, timeZone) }}</span>
+                <div class="font-semibold">{{ exactUSD(item.payment.paid_amount) }}</div>
+              </div>
+              <div v-else class="workspace-tools justify-end">
+                <button v-if="item.status === 'draft'" class="btn btn-sm btn-primary" @click="open('confirm', item)">确认账单</button>
+                <button v-if="item.status === 'confirmed'" class="btn btn-sm btn-primary" @click="open('pay', item)">登记付款</button>
+                <button v-if="item.status === 'draft' || item.status === 'confirmed'" class="btn btn-sm btn-secondary" @click="open('void', item)">作废</button>
+              </div>
+            </div>
+            <div v-if="item.adjustment_amount || item.adjustment_reason" class="workspace-caption mt-2 break-words">
+              调整 {{ exactUSD(item.adjustment_amount) }} · {{ item.adjustment_reason || '未填写原因' }}
+            </div>
+            <div v-if="item.payment?.payment_reference || item.payment?.payment_note" class="workspace-caption mt-2 break-all">
+              付款记录 · {{ item.payment.payment_reference }} {{ item.payment.payment_note }}
+            </div>
+          </article>
         </div>
-        <div v-else class="px-4 py-10 text-center text-sm text-gray-500">暂无结算单</div>
-      </div>
+        <Pagination v-if="total > size" :page="page" :total="total" :page-size="size" :show-page-size-selector="false" @update:page="load" />
+      </template>
     </div>
 
-    <BaseDialog :show="!!confirmTarget" title="确认结算单" @close="confirmTarget = null">
-      <div class="space-y-4">
-        <div class="rounded-lg bg-gray-50 p-3 text-sm text-gray-700 dark:bg-dark-900/40 dark:text-dark-300">
-          系统金额：${{ money(confirmTarget?.usage_amount || 0) }}
-        </div>
-        <label class="block">
-          <span class="text-xs font-medium text-gray-600 dark:text-dark-300">调整金额</span>
-          <input v-model.number="confirmForm.adjustment_amount" class="input mt-1" step="0.0001" type="number" />
-        </label>
-        <label class="block">
-          <span class="text-xs font-medium text-gray-600 dark:text-dark-300">调整原因</span>
-          <textarea v-model="confirmForm.adjustment_reason" class="input mt-1 min-h-[96px]" />
-        </label>
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <button class="btn btn-secondary" @click="confirmTarget = null">取消</button>
-          <button class="btn btn-primary" @click="confirmStatement">确认</button>
-        </div>
-      </template>
-    </BaseDialog>
-
-    <BaseDialog :show="!!paymentTarget" title="标记已付款" @close="paymentTarget = null">
-      <div class="space-y-4">
-        <div class="rounded-lg bg-gray-50 p-3 text-sm text-gray-700 dark:bg-dark-900/40 dark:text-dark-300">
-          应付金额：${{ money(paymentTarget?.payable_amount || 0) }}
-        </div>
-        <label class="block">
-          <span class="text-xs font-medium text-gray-600 dark:text-dark-300">实付金额</span>
-          <input v-model.number="paymentForm.paid_amount" class="input mt-1" min="0" step="0.0001" type="number" />
-        </label>
-        <label class="block">
-          <span class="text-xs font-medium text-gray-600 dark:text-dark-300">付款时间</span>
-          <input v-model="paymentForm.paid_at" class="input mt-1" type="datetime-local" />
-        </label>
-        <label class="block">
-          <span class="text-xs font-medium text-gray-600 dark:text-dark-300">流水号/备注</span>
-          <input v-model="paymentForm.payment_reference" class="input mt-1" />
-        </label>
-        <textarea v-model="paymentForm.payment_note" class="input min-h-[96px]" placeholder="付款说明" />
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <button class="btn btn-secondary" @click="paymentTarget = null">取消</button>
-          <button class="btn btn-primary" @click="markPaid">确认付款</button>
-        </div>
-      </template>
-    </BaseDialog>
+    <ProviderPicker v-if="pick" @pick="choose" @close="pick = false" />
+    <StatementAction v-if="action" :action="action" :statement="target" :provider="selected"
+      :month="target?.period_start.slice(0, 7) || month" :current-month="today.slice(0, 7)" @close="action = undefined" @done="done" />
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ArrowRight, ArrowUpRight, ChartColumn, ChevronDown, FilePlus2, ReceiptText, RotateCcw, UserRound } from '@lucide/vue'
 import MetricCard from '@/components/workspace/MetricCard.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import BaseDialog from '@/components/common/BaseDialog.vue'
-import { adminAPI } from '@/api/admin'
+import ProviderPicker from '@/components/admin/supply/ProviderPicker.vue'
+import StatementAction from '@/components/admin/supply/StatementAction.vue'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import Pagination from '@/components/common/Pagination.vue'
+import { suppliersAPI, type SupplyProvider } from '@/api/admin/suppliers'
 import type { SupplierSettlementStatement, SupplierSettlementStatus } from '@/api/supplier'
+import { useAppStore } from '@/stores'
+import { compact, formatCount, offsetDay } from '@/utils/supplierReport'
+import { exactUSD, providerName, reportTime, usd } from '@/utils/supplyOperations'
 
+type Action = 'generate' | 'confirm' | 'pay' | 'void'
+type Status = SupplierSettlementStatus | ''
+const app = useAppStore()
+const route = useRoute()
+const totals = ['draft', 'confirmed', 'paid'] as const
+const statuses: Status[] = ['', ...totals, 'voided']
+const labels = { draft: '待确认', confirmed: '待付款', paid: '已付款', voided: '已作废' }
+const month = ref(/^\d{4}-(0[1-9]|1[0-2])$/.test(String(route.query.period_month)) ? String(route.query.period_month) : '')
+const status = ref<Status>(statuses.find(s => s === route.query.status) || '')
+const selected = ref<SupplyProvider>()
+const resolving = ref(true)
+const invalidProvider = ref(false)
+const pick = ref(false)
+const timeZone = ref('Asia/Shanghai')
+const today = ref(new Intl.DateTimeFormat('sv-SE', { timeZone: timeZone.value }).format(new Date()))
+const items = ref<SupplierSettlementStatement[]>([])
+const total = ref(0)
+const page = ref(1)
+const size = 15
 const loading = ref(false)
-const generating = ref(false)
-const statements = ref<SupplierSettlementStatement[]>([])
-const filters = reactive<{ status: SupplierSettlementStatus | ''; period_month: string; supplier_id: number | null }>({
-  status: '',
-  period_month: '',
-  supplier_id: null
-})
-const generateForm = reactive({ supplier_id: null as number | null, period_month: currentMonth() })
-const confirmTarget = ref<SupplierSettlementStatement | null>(null)
-const confirmForm = reactive({ adjustment_amount: 0, adjustment_reason: '' })
-const paymentTarget = ref<SupplierSettlementStatement | null>(null)
-const paymentForm = reactive({ paid_amount: 0, paid_at: '', payment_reference: '', payment_note: '' })
+const failed = ref(false)
+const action = ref<Action>()
+const target = ref<SupplierSettlementStatement>()
+let sequence = 0
+let statusToast = ''
 
-const canGenerate = computed(() => Boolean(generateForm.supplier_id && generateForm.period_month))
 const summary = computed(() => {
-  return statements.value.reduce(
-    (acc, item) => {
-      if (item.status === 'draft') acc.draft += item.payable_amount
-      if (item.status === 'confirmed') acc.confirmed += item.payable_amount
-      if (item.status === 'paid') acc.paid += item.payment?.paid_amount ?? item.payable_amount
-      return acc
-    },
-    { draft: 0, confirmed: 0, paid: 0 }
-  )
+  const sums = { draft: { count: 0, amount: 0 }, confirmed: { count: 0, amount: 0 }, paid: { count: 0, amount: 0 } }
+  for (const item of items.value) {
+    if (item.status === 'voided') continue
+    sums[item.status].count++
+    sums[item.status].amount += item.status === 'paid' ? item.payment?.paid_amount ?? 0 : item.payable_amount
+  }
+  return sums
 })
+const canGenerate = computed(() => Boolean(selected.value && month.value && month.value <= today.value.slice(0, 7) &&
+  !invalidProvider.value && !resolving.value && !loading.value && !failed.value &&
+  !items.value.some(i => i.status === 'confirmed' || i.status === 'paid')))
 
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7)
+function reportLink(userID?: number, period?: string) {
+  const query: Record<string, string | number> = {}
+  if (userID) query.user_id = userID
+  if (period && period <= today.value.slice(0, 7)) {
+    query.start_date = period + '-01'
+    const next = new Date(query.start_date + 'T00:00:00Z')
+    next.setUTCMonth(next.getUTCMonth() + 1)
+    const last = offsetDay(next.toISOString().slice(0, 10), -1)
+    query.end_date = last < today.value ? last : today.value
+  }
+  return { path: '/admin/provider-usage', query }
 }
-
-function money(value: number): string {
-  return Number(value || 0).toFixed(4)
-}
-
-function monthLabel(value: string): string {
-  return value ? value.slice(0, 7) : '-'
-}
-
-function statusLabel(status: SupplierSettlementStatus): string {
-  return { draft: '待确认', confirmed: '待付款', paid: '已付款', voided: '已作废' }[status] || status
-}
-
-function statusClass(status: SupplierSettlementStatus): string {
-  return {
-    draft: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
-    confirmed: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-200',
-    paid: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200',
-    voided: 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-dark-300'
-  }[status]
-}
-
-async function loadStatements(): Promise<void> {
+async function load(next = 1) {
+  if (resolving.value || invalidProvider.value) return
+  const id = ++sequence
   loading.value = true
+  failed.value = false
+  page.value = next
   try {
-    const data = await adminAPI.suppliers.listSettlementStatements({
-      page: 1,
-      page_size: 100,
-      status: filters.status,
-      period_month: filters.period_month,
-      supplier_id: filters.supplier_id
+    const result = await suppliersAPI.listSettlementStatements({
+      page: next, page_size: size, status: status.value, supplier_id: selected.value?.supplier_id, period_month: month.value
     })
-    statements.value = data.items || []
+    if (sequence !== id) return
+    items.value = result.items
+    total.value = result.total
+  } catch {
+    if (sequence === id) failed.value = true
   } finally {
-    loading.value = false
+    if (sequence === id) loading.value = false
   }
 }
+function choose(row: SupplyProvider) {
+  selected.value = row
+  invalidProvider.value = false
+  pick.value = false
+  if (!month.value) month.value = today.value.slice(0, 7)
+}
+function reset() {
+  if (resolving.value) return
+  invalidProvider.value = false
+  selected.value = undefined
+  month.value = ''
+  status.value = ''
+}
+function open(kind: Action, bill?: SupplierSettlementStatement) {
+  target.value = bill
+  action.value = kind
+}
+function done() {
+  const kind = action.value
+  if (!kind) return
+  action.value = undefined
+  if (statusToast) app.hideToast(statusToast)
+  statusToast = app.showSuccess(({ generate: '草稿已更新', confirm: '账单已确认', pay: '付款已登记', void: '账单已作废' })[kind])
+  if (kind === 'generate' && status.value) status.value = ''
+  else void load()
+}
 
-async function generateStatement(): Promise<void> {
-  if (!canGenerate.value || !generateForm.supplier_id) return
-  generating.value = true
+watch([status, month, selected, invalidProvider, resolving], () => load())
+onMounted(async () => {
+  const userID = Number(route.query.user_id)
+  const supplierID = Number(route.query.supplier_id)
+  const requested = route.query.user_id != null || route.query.supplier_id != null
   try {
-    await adminAPI.suppliers.generateSettlementStatement({
-      supplier_id: generateForm.supplier_id,
-      period_month: generateForm.period_month
-    })
-    filters.period_month = generateForm.period_month
-    filters.supplier_id = generateForm.supplier_id
-    await loadStatements()
+    const result = await suppliersAPI.report({ preset: 'today', page_size: 1, user_id: userID > 0 ? userID : undefined })
+    today.value = result.end_date
+    timeZone.value = result.timezone
+    if (requested) {
+      const provider = result.items[0]
+      if (provider && provider.user_id === userID && provider.supplier_id === supplierID) selected.value = provider
+      else invalidProvider.value = true
+    }
+  } catch {
+    invalidProvider.value = requested
   } finally {
-    generating.value = false
+    resolving.value = false
   }
-}
-
-function openConfirm(statement: SupplierSettlementStatement): void {
-  confirmTarget.value = statement
-  confirmForm.adjustment_amount = statement.adjustment_amount || 0
-  confirmForm.adjustment_reason = statement.adjustment_reason || ''
-}
-
-async function confirmStatement(): Promise<void> {
-  if (!confirmTarget.value) return
-  await adminAPI.suppliers.confirmSettlementStatement(confirmTarget.value.id, { ...confirmForm })
-  confirmTarget.value = null
-  await loadStatements()
-}
-
-function openPayment(statement: SupplierSettlementStatement): void {
-  paymentTarget.value = statement
-  paymentForm.paid_amount = statement.payable_amount
-  paymentForm.paid_at = new Date().toISOString().slice(0, 16)
-  paymentForm.payment_reference = ''
-  paymentForm.payment_note = ''
-}
-
-async function markPaid(): Promise<void> {
-  if (!paymentTarget.value) return
-  await adminAPI.suppliers.markSettlementStatementPaid(paymentTarget.value.id, {
-    paid_amount: paymentForm.paid_amount,
-    paid_at: paymentForm.paid_at ? new Date(paymentForm.paid_at).toISOString() : undefined,
-    payment_reference: paymentForm.payment_reference,
-    payment_note: paymentForm.payment_note
-  })
-  paymentTarget.value = null
-  await loadStatements()
-}
-
-async function voidStatement(statement: SupplierSettlementStatement): Promise<void> {
-  if (!window.confirm(`作废 ${monthLabel(statement.period_start)} 的结算单？`)) return
-  await adminAPI.suppliers.voidSettlementStatement(statement.id)
-  await loadStatements()
-}
-
-onMounted(loadStatements)
+})
 </script>
+
+<style scoped>
+.select-provider { max-width: 100%; }
+.month { width: 170px; min-width: 0; }
+.statements { display: grid; gap: 12px; font-variant-numeric: tabular-nums; font-size: 14px; }
+.statement, .empty { border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; }
+.statement header { display: flex; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 14px; }
+.status { background: var(--soft); border-radius: 99px; padding: 4px 9px; font-size: 12px; }
+.status.confirmed { color: #b15e09; background: #f59e0b17; }
+.status.paid { color: #048757; background: #10b98117; }
+:global(.dark) .status.confirmed { color: #ffc473; }
+:global(.dark) .status.paid { color: #78e4c4; }
+.row { display: grid; grid-template-columns: minmax(0,1.2fr) 1fr 1fr 1fr auto; align-items: center; gap: 14px; overflow-wrap: anywhere; }
+.actual { text-align: right; }
+.empty { padding: 44px 14px; display: grid; gap: 10px; justify-items: center; text-align: center; }
+@media(max-width: 1200px) {
+  .row { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .row > :last-child { grid-column: 1/-1; }
+}
+@media(max-width: 640px) {
+  .statement { padding: 14px; }
+  .statement header { gap: 5px; flex-wrap: wrap; }
+  .segment-group button { padding-inline: 9px; font-size: 13px; }
+  .select-provider { width: 100%; justify-content: space-between; }
+}
+</style>

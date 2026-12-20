@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="10" fill="#171717"/>
-  <g fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M16 7 6 12l10 5 10-5L16 7Zm-10 9 10 5 10-5M6 20l10 5 10-5"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>星池 · StarPool</title>
+  <style>@media(prefers-color-scheme:dark){.pool{fill:#9687ff}}</style>
+  <path class="pool" fill="#312685" d="M52 86C25 87 7 94 7 104c0 11 24 18 57 18s57-7 57-18c0-10-18-17-45-18 15 3 24 7 24 12 0 7-15 12-36 12S28 105 28 98c0-5 9-9 24-12Z"/>
+  <path fill="#fa5015" d="M68 4c8 13-8 19-13 31C49 50 37 58 11 62c34 5 45 15 53 43 6-27 17-38 52-43-28-4-49-14-44-29C75 24 86 15 68 4Z"/>
+  <path fill="#ffac00" d="M98 16q2 13 15 15-13 2-15 15-2-13-15-15 13-2 15-15Z"/>
 </svg>

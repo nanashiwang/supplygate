@@ -27,7 +27,7 @@
       </RouterLink>
       <button
         v-if="!auth.isSimpleMode" class="workspace-tool" :aria-label="t('workspace.guide')"
-        @click="supplier ? guideOpen = true : onboarding.replay()"
+        @click="guideOpen = true"
       >
         <Compass /><span class="hidden xl:inline">{{ t('workspace.guide') }}</span>
       </button>
@@ -41,7 +41,15 @@
     </div>
     <PlatformTabs v-if="filterable && narrow" class="basis-full" />
   </header>
-  <BaseDialog v-if="supplier" :show="guideOpen" :title="t('workspace.guideSupplier')" @close="guideOpen = false">
+  <BaseDialog v-if="!supplier" :show="guideOpen" :title="t('supplyOps.guide')" @close="guideOpen = false">
+    <OperationsGuide @click="guideOpen = false" />
+    <template #footer>
+      <button class="btn btn-secondary btn-sm" @click="guideOpen = false; onboarding.replay()">
+        <Compass /> {{ t('supplyOps.tour') }}
+      </button>
+    </template>
+  </BaseDialog>
+  <BaseDialog v-else :show="guideOpen" :title="t('workspace.guideSupplier')" @close="guideOpen = false">
     <nav class="grid gap-2">
       <RouterLink v-for="item in guideItems" :key="item.to" :to="item.to" class="workspace-box flex items-center gap-3 hover:bg-gray-50 dark:hover:bg-dark-800"
         @click="guideOpen = false">
@@ -61,9 +69,10 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, KeyRound, MessageSquareText, PanelLeft, ReceiptText } from '@lucide/vue'
+import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, ChartColumn, MessageSquareText, PanelLeft, ReceiptText } from '@lucide/vue'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
+import OperationsGuide from '@/components/admin/supply/OperationsGuide.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SubscriptionProgressMini from '@/components/common/SubscriptionProgressMini.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
@@ -91,9 +100,10 @@ const filterable = computed(() => supplier.value && [
   'SupplierDashboard', 'SupplierAccounts', 'SupplierTasks', 'SupplierUsage'
 ].includes(String(route.name)))
 const shortcuts = computed(() => auth.isAdmin ? [
-  { to: '/admin/dashboard', label: t('nav.dashboard'), icon: Activity },
+  { to: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },
+  { to: '/admin/provider-usage', label: t('workspace.providerUsage'), icon: ChartColumn },
   { to: '/admin/suppliers', label: t('workspace.suppliers'), icon: Database },
-  { to: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound }
+  ...(auth.isSimpleMode ? [] : [{ to: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: ReceiptText }])
 ] : [])
 </script>
 
@@ -116,6 +126,9 @@ const shortcuts = computed(() => auth.isAdmin ? [
 .header-main > span { flex: none; }
 .shortcut-tabs {
   display: inline-flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 2px;
   border: 1px solid var(--line);
   border-radius: 99px;
@@ -125,6 +138,20 @@ const shortcuts = computed(() => auth.isAdmin ? [
 .shortcut-tabs a { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; color: var(--muted); border-radius: 99px; font-size: 12px; }
 .shortcut-tabs a:hover { color: var(--ink); }
 .shortcut-tabs [aria-current=page] { background: var(--panel); color: var(--ink); box-shadow: var(--elevation); font-weight: 600; }
+@media (min-width: 1151px) {
+  .header-main { flex: 1 1 auto; container-type: inline-size; }
+  .header-main .truncate { flex: 0 1 auto; min-width: 0; }
+  .shortcut-tabs { flex: none; }
+}
+@container (max-width: 690px) {
+  .shortcut-tabs a { gap: 4px; padding-inline: 7px; }
+}
+@container (max-width: 620px) {
+  .shortcut-tabs a svg { display: none; }
+}
+@container (max-width: 530px) {
+  .shortcut-tabs { display: none; }
+}
 @media (max-width: 1150px) {
   .workspace-topbar { flex-wrap: wrap; padding: 8px 16px; border-radius: 0; }
   .header-main { flex: 1; }

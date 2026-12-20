@@ -283,6 +283,8 @@ type SupplierSettlementPaymentInput struct {
 }
 
 type SupplierRepository interface {
+	SupplyReport(context.Context, SupplyReportFilter) (*SupplyReport, error)
+	SupplyDetail(context.Context, int64, SupplyReportFilter) (*SupplyDetail, error)
 	CreateWorkspaceIfMissing(ctx context.Context, userID int64) error
 	Workload(ctx context.Context, supplierID int64) (*SupplierWorkload, error)
 	UsageReport(ctx context.Context, supplierID int64, filter SupplierReportFilter) ([]SupplierReportPoint, error)
