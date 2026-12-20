@@ -406,6 +406,7 @@
 
         <div>
           <label class="input-label">{{ t('keys.groupLabel') }}</label>
+          <p v-if="groups.some(group => group.id === formData.group_id && group.supplier_profile_id)" class="workspace-caption mb-2">{{ t('workspace.groupScope') }}</p>
           <Select
             v-model="formData.group_id"
             :options="groupOptions"
@@ -1045,6 +1046,7 @@
 </template>
 
 <script setup lang="ts">
+import { useRoute, useRouter } from 'vue-router'
 	import { ref, computed, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
@@ -1331,9 +1333,23 @@ const loadApiKeys = async () => {
   }
 }
 
+const route = useRoute()
+const router = useRouter()
 const loadGroups = async () => {
   try {
     groups.value = await userGroupsAPI.getAvailable()
+    if (route.query.supply) {
+      const groupId = Number(route.query.supply)
+      const selected = groups.value.find(group => group.id === groupId && group.supplier_profile_id)
+      await router.replace({ path: '/keys' })
+      if (!selected) {
+        appStore.showError(t('workspace.unavailableGroup'))
+        return
+      }
+      formData.value.group_id = selected.id
+      formData.value.name = selected.name.slice(0, 70)
+      showCreateModal.value = true
+    }
   } catch (error) {
     console.error('Failed to load groups:', error)
   }

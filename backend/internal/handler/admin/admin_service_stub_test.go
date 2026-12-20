@@ -321,6 +321,12 @@ func (s *stubAdminService) GetAccountsByIDs(ctx context.Context, ids []int64) ([
 	out := make([]*service.Account, 0, len(ids))
 	for _, id := range ids {
 		account := service.Account{ID: id, Name: "account", Status: service.StatusActive}
+		for _, existing := range s.accounts {
+			if existing.ID == id {
+				account = existing
+				break
+			}
+		}
 		out = append(out, &account)
 	}
 	return out, nil

@@ -21,17 +21,22 @@ type ComponentImportFn = () => Promise<unknown>
  */
 const PREFETCH_ADJACENCY: Record<string, string[]> = {
   // Admin routes - 预加载最常访问的相邻页面
-  '/admin/dashboard': ['/admin/accounts', '/admin/users'],
+  '/admin/dashboard': ['/admin/suppliers', '/keys'],
+  '/admin/suppliers': ['/keys', '/admin/supplier-settlements'],
   '/admin/accounts': ['/admin/dashboard', '/admin/users'],
   '/admin/users': ['/admin/groups', '/admin/dashboard'],
   '/admin/groups': ['/admin/subscriptions', '/admin/users'],
   '/admin/subscriptions': ['/admin/groups', '/admin/redeem'],
   // User routes
-  '/dashboard': ['/keys', '/usage'],
-  '/keys': ['/dashboard', '/usage'],
+  '/supplier/dashboard': ['/supplier/accounts', '/supplier/tasks'],
+  '/supplier/accounts': ['/supplier/tasks', '/supplier/usage'],
+  '/supplier/tasks': ['/supplier/accounts'],
+  '/supplier/usage': ['/supplier/settlements'],
+  '/supplier/settlements': ['/supplier/usage'],
+  '/keys': ['/admin/suppliers', '/admin/usage'],
   '/usage': ['/keys', '/redeem'],
   '/redeem': ['/usage', '/profile'],
-  '/profile': ['/dashboard', '/keys']
+  '/profile': ['/supplier/dashboard']
 }
 
 /**

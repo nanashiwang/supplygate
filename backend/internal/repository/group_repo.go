@@ -502,7 +502,9 @@ func (r *groupRepository) GetAccountCount(ctx context.Context, groupID int64) (t
 	var rateLimited int64
 	err = scanSingleRow(ctx, r.sql,
 		`SELECT COUNT(*),
-			COUNT(*) FILTER (WHERE a.status = 'active' AND a.schedulable = true),
+			COUNT(*) FILTER (WHERE a.status = 'active' AND a.schedulable = true
+				AND a.deleted_at IS NULL AND (a.owner_type <> 'supplier' OR
+					(a.approval_status = 'approved' AND (a.expires_at IS NULL OR a.expires_at > NOW())))),
 			COUNT(*) FILTER (WHERE a.status = 'active' AND (
 				a.rate_limit_reset_at > NOW() OR
 				a.overload_until > NOW() OR
@@ -653,7 +655,9 @@ func (r *groupRepository) loadAccountCounts(ctx context.Context, groupIDs []int6
 		ctx,
 		`SELECT ag.group_id,
 			COUNT(*) AS total,
-			COUNT(*) FILTER (WHERE a.status = 'active' AND a.schedulable = true) AS active,
+			COUNT(*) FILTER (WHERE a.status = 'active' AND a.schedulable = true
+				AND a.deleted_at IS NULL AND (a.owner_type <> 'supplier' OR
+					(a.approval_status = 'approved' AND (a.expires_at IS NULL OR a.expires_at > NOW())))) AS active,
 			COUNT(*) FILTER (WHERE a.status = 'active' AND (
 				a.rate_limit_reset_at > NOW() OR
 				a.overload_until > NOW() OR

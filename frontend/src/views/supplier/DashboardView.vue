@@ -3,6 +3,7 @@
     <div class="space-y-6">
       <WorkspaceHeading :title="t('monitor.title')" :description="t('monitor.description')">
         <LoadStatus />
+        <RouterLink to="/supplier/tasks?connect=1" class="btn btn-primary"><Plus />{{ t('pool.add') }}</RouterLink>
       </WorkspaceHeading>
       <div v-if="!current || !load.data" class="flex justify-center py-16">
         <LoadingSpinner v-if="!load.failed" />
@@ -91,7 +92,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown } from '@lucide/vue'
+import { Plus, ChevronDown } from '@lucide/vue'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import { compact, formatAmount, formatCount, formatRate } from '@/utils/supplierReport'
 import type { PlatformLoad } from '@/api/supplier'

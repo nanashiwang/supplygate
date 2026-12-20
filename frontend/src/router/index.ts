@@ -177,10 +177,10 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/KeysView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'API Keys',
-      titleKey: 'keys.title',
-      descriptionKey: 'keys.description'
+      titleKey: 'workspace.gatewayKeys',
+      descriptionKey: 'workspace.gatewayHint'
     }
   },
   {
@@ -189,7 +189,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/UsageView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Usage Records',
       titleKey: 'usage.title',
       descriptionKey: 'usage.description'
@@ -201,7 +201,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/RedeemView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Redeem Code',
       titleKey: 'redeem.title',
       descriptionKey: 'redeem.description'
@@ -213,7 +213,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/AffiliateView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Affiliate',
       titleKey: 'affiliate.title',
       descriptionKey: 'affiliate.description'
@@ -233,7 +233,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/SupplierMarketplaceView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Supplier Marketplace',
       titleKey: 'supplierMarketplace.title',
       descriptionKey: 'supplierMarketplace.description'
@@ -245,7 +245,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/SupplierMarketplaceDetailView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Supplier Marketplace Detail',
       titleKey: 'supplierMarketplace.detailTitle',
       descriptionKey: 'supplierMarketplace.description'
@@ -257,7 +257,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/AvailableChannelsView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Available Channels',
       titleKey: 'availableChannels.title',
       descriptionKey: 'availableChannels.description'
@@ -269,7 +269,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/AvailableChannelDetailView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Available Channel Detail',
       titleKey: 'availableChannels.detailTitle',
       descriptionKey: 'availableChannels.description'
@@ -293,7 +293,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/SubscriptionsView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'My Subscriptions',
       titleKey: 'userSubscriptions.title',
       descriptionKey: 'userSubscriptions.description'
@@ -305,7 +305,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/PaymentView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Purchase Subscription',
       titleKey: 'nav.buySubscription',
       descriptionKey: 'purchase.description',
@@ -318,7 +318,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/UserOrdersView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'My Orders',
       titleKey: 'nav.myOrders',
       requiresPayment: true
@@ -330,7 +330,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/PaymentQRCodeView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Payment',
       titleKey: 'payment.qr.scanToPay',
       requiresPayment: true
@@ -408,7 +408,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/DashboardView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplierProfile: true,
       title: 'Supplier Dashboard',
       titleKey: 'supplier.dashboard.title',
       descriptionKey: 'supplier.dashboard.description'
@@ -420,7 +419,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/AccountsView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplier: true,
       title: 'Supplier Accounts',
       titleKey: 'workspace.pool'
     }
@@ -429,8 +427,8 @@ const routes: RouteRecordRaw[] = [
     path: '/supplier/tasks',
     name: 'SupplierTasks',
     component: () => import('@/views/supplier/AccountsView.vue'),
-    props: { tasks: true },
-    meta: { requiresAuth: true, requiresSupplier: true, title: 'Submissions', titleKey: 'workspace.tasks' }
+    props: to => ({ tasks: true, connect: to.query.connect === '1' }),
+    meta: { requiresAuth: true, title: 'Submissions', titleKey: 'workspace.tasks' }
   },
   {
     path: '/supplier/available-channels',
@@ -446,7 +444,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/AvailableChannelsView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplier: true,
+      requiresAdmin: true,
       title: 'Available Channels',
       titleKey: 'availableChannels.title',
       descriptionKey: 'availableChannels.description'
@@ -458,7 +456,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/AvailableChannelDetailView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplier: true,
+      requiresAdmin: true,
       title: 'Available Channel Detail',
       titleKey: 'availableChannels.detailTitle',
       descriptionKey: 'availableChannels.description'
@@ -470,7 +468,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/UsageView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplierProfile: true,
       title: 'Supplier Usage',
       titleKey: 'workspace.usage'
     }
@@ -481,7 +478,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/SettlementsView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplierProfile: true,
       title: 'Supplier Settlements',
       titleKey: 'workspace.bills'
     }
@@ -492,7 +488,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/ProfileView.vue'),
     meta: {
       requiresAuth: true,
-      requiresSupplierProfile: true,
       title: 'Supplier Profile',
       titleKey: 'supplier.dashboard.profile'
     }
@@ -585,7 +580,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/ChannelStatusView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: false,
+      requiresAdmin: true,
       title: 'Channel Status',
       titleKey: 'nav.channelStatus'
     }
@@ -800,10 +795,7 @@ let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
 const BACKEND_MODE_ALLOWED_PATHS = ['/login', '/key-usage', '/setup', '/payment/result', '/legal']
 
 function roleDashboard(authStore: ReturnType<typeof useAuthStore>): string {
-  if (authStore.isAdmin) return '/admin/dashboard'
-  if (authStore.isSupplier) return '/supplier/dashboard'
-  if (authStore.hasSupplierProfile) return '/supplier/dashboard'
-  return '/dashboard'
+  return authStore.isAdmin ? '/admin/dashboard' : '/supplier/dashboard'
 }
 const BACKEND_MODE_CALLBACK_PATHS = [
   '/auth/callback',
@@ -864,8 +856,6 @@ router.beforeEach((to, _from, next) => {
   // Check if route requires authentication
   const requiresAuth = to.meta.requiresAuth !== false // Default to true
   const requiresAdmin = to.meta.requiresAdmin === true
-  const requiresSupplier = to.meta.requiresSupplier === true
-  const requiresSupplierProfile = to.meta.requiresSupplierProfile === true
 
   // If route doesn't require auth, allow access
   if (!requiresAuth) {
@@ -909,22 +899,9 @@ router.beforeEach((to, _from, next) => {
     return
   }
 
-  if (requiresSupplier && !authStore.isSupplier) {
-    next(roleDashboard(authStore))
-    return
-  }
-
-  if (requiresSupplierProfile && !authStore.hasSupplierProfile) {
-    next(roleDashboard(authStore))
-    return
-  }
-
-  if (authStore.isAdmin && (to.path === '/supplier' || to.path.startsWith('/supplier/'))) {
-    next('/admin/dashboard')
-    return
-  }
-
-  if (!authStore.isAdmin && authStore.hasSupplierProfile && to.path === '/dashboard') {
+  // All non-admin users land in the supply workspace, including accounts
+  // created before the profile existed and accounts under review.
+  if (to.path === '/dashboard' || (authStore.isAdmin && to.path.startsWith('/supplier/'))) {
     next(roleDashboard(authStore))
     return
   }

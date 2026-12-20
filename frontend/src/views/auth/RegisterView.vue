@@ -13,7 +13,6 @@
 
       <div v-if="showOAuthLogin" class="space-y-4">
         <EmailOAuthButtons
-          v-if="!isSupplierSignup"
           :disabled="registrationActionDisabled"
           :aff-code="formData.aff_code"
           :github-enabled="githubOAuthEnabled"
@@ -67,161 +66,64 @@
 
       <!-- Registration Form -->
       <form v-else @submit.prevent="handleRegister" class="space-y-5">
+        <!-- Email Input -->
         <div>
-          <label class="input-label">注册类型</label>
-          <div class="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              class="rounded-xl border p-3 text-left transition"
-              :class="formData.account_type === 'user' ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20 dark:text-primary-300' : 'border-gray-200 hover:border-gray-300 dark:border-dark-700'"
+          <label for="email" class="input-label">
+            {{ t('auth.emailLabel') }}
+          </label>
+          <div class="relative">
+            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+              <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+            </div>
+            <input
+              id="email"
+              v-model="formData.email"
+              type="email"
+              required
+              autofocus
+              autocomplete="email"
               :disabled="registrationActionDisabled"
-              @click="formData.account_type = 'user'"
-            >
-              <span class="block text-sm font-semibold">普通用户</span>
-              <span class="mt-1 block text-xs text-gray-500 dark:text-dark-400">使用 API、密钥和余额功能</span>
-            </button>
-            <button
-              type="button"
-              class="rounded-xl border p-3 text-left transition"
-              :class="formData.account_type === 'supplier' ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20 dark:text-primary-300' : 'border-gray-200 hover:border-gray-300 dark:border-dark-700'"
-              :disabled="registrationActionDisabled"
-              @click="formData.account_type = 'supplier'"
-            >
-              <span class="block text-sm font-semibold">供应商用户</span>
-              <span class="mt-1 block text-xs text-gray-500 dark:text-dark-400">提交主体资料，等待管理员审核</span>
-            </button>
+              class="input pl-11"
+              :class="{ 'input-error': errors.email }"
+              :placeholder="t('auth.emailPlaceholder')"
+            />
           </div>
         </div>
 
-        <template v-if="isSupplierSignup">
-          <div class="rounded-xl border border-gray-200 bg-gray-50 p-5 dark:border-dark-700 dark:bg-dark-800/60 space-y-4">
-            <div>
-              <p class="text-sm font-semibold text-gray-900 dark:text-white">供应商注册</p>
-              <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">填写完成后提交注册，管理员审核通过后开放账号提交功能。</p>
+        <!-- Password Input -->
+        <div>
+          <label for="password" class="input-label">
+            {{ t('auth.passwordLabel') }}
+          </label>
+          <div class="relative">
+            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+              <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
             </div>
-
-            <!-- Email -->
-            <div>
-              <label for="email" class="input-label">{{ t('auth.emailLabel') }}</label>
-              <div class="relative">
-                <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-                  <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
-                </div>
-                <input id="email" v-model="formData.email" type="email" required autofocus autocomplete="email" :disabled="registrationActionDisabled" class="input pl-11" :class="{ 'input-error': errors.email }" :placeholder="t('auth.emailPlaceholder')" />
-              </div>
-            </div>
-
-            <!-- Password -->
-            <div>
-              <label for="password" class="input-label">{{ t('auth.passwordLabel') }}</label>
-              <div class="relative">
-                <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-                  <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
-                </div>
-                <input id="password" v-model="formData.password" :type="showPassword ? 'text' : 'password'" required autocomplete="new-password" :disabled="registrationActionDisabled" class="input pl-11 pr-11" :class="{ 'input-error': errors.password }" :placeholder="t('auth.createPasswordPlaceholder')" />
-                <button type="button" :disabled="registrationActionDisabled" @click="showPassword = !showPassword" class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300">
-                  <Icon v-if="showPassword" name="eyeOff" size="md" />
-                  <Icon v-else name="eye" size="md" />
-                </button>
-              </div>
-              <p class="input-hint">{{ t('auth.passwordHint') }}</p>
-            </div>
-
-            <div class="border-t border-gray-200 pt-4 dark:border-dark-700">
-              <p class="text-sm font-medium text-gray-700 dark:text-dark-200 mb-3">主体资料</p>
-              <div class="grid gap-4 md:grid-cols-2">
-                <label class="space-y-1">
-                  <span class="input-label">主体名称</span>
-                  <input
-                    v-model="formData.supplier_profile.company_name"
-                    data-testid="register-supplier-company-name"
-                    class="input"
-                    :class="{ 'input-error': errors.supplier_company_name }"
-                    :disabled="registrationActionDisabled"
-                    required
-                  />
-                </label>
-                <label class="space-y-1">
-                  <span class="input-label">联系人</span>
-                  <input v-model="formData.supplier_profile.contact_name" data-testid="register-supplier-contact-name" class="input" :disabled="registrationActionDisabled" />
-                </label>
-                <label class="space-y-1">
-                  <span class="input-label">联系邮箱</span>
-                  <input v-model="formData.supplier_profile.contact_email" data-testid="register-supplier-contact-email" class="input" type="email" :disabled="registrationActionDisabled" />
-                </label>
-                <label class="space-y-1">
-                  <span class="input-label">联系电话</span>
-                  <input v-model="formData.supplier_profile.contact_phone" data-testid="register-supplier-contact-phone" class="input" :disabled="registrationActionDisabled" />
-                </label>
-              </div>
-              <label class="mt-4 block space-y-1">
-                <span class="input-label">资源说明</span>
-                <textarea v-model="formData.supplier_profile.notes" data-testid="register-supplier-notes" class="input min-h-24" :disabled="registrationActionDisabled" placeholder="说明可提供的平台、账号类型、资源来源和可用规模"></textarea>
-              </label>
-            </div>
+            <input
+              id="password"
+              v-model="formData.password"
+              :type="showPassword ? 'text' : 'password'"
+              required
+              autocomplete="new-password"
+              :disabled="registrationActionDisabled"
+              class="input pl-11 pr-11"
+              :class="{ 'input-error': errors.password }"
+              :placeholder="t('auth.createPasswordPlaceholder')"
+            />
+            <button
+              type="button"
+              :disabled="registrationActionDisabled"
+              @click="showPassword = !showPassword"
+              class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
+            >
+              <Icon v-if="showPassword" name="eyeOff" size="md" />
+              <Icon v-else name="eye" size="md" />
+            </button>
           </div>
-        </template>
-
-        <template v-else>
-          <!-- Email Input -->
-          <div>
-            <label for="email" class="input-label">
-              {{ t('auth.emailLabel') }}
-            </label>
-            <div class="relative">
-              <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-                <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
-              </div>
-              <input
-                id="email"
-                v-model="formData.email"
-                type="email"
-                required
-                autofocus
-                autocomplete="email"
-                :disabled="registrationActionDisabled"
-                class="input pl-11"
-                :class="{ 'input-error': errors.email }"
-                :placeholder="t('auth.emailPlaceholder')"
-              />
-            </div>
-          </div>
-
-          <!-- Password Input -->
-          <div>
-            <label for="password" class="input-label">
-              {{ t('auth.passwordLabel') }}
-            </label>
-            <div class="relative">
-              <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-                <Icon name="lock" size="md" class="text-gray-400 dark:text-dark-500" />
-              </div>
-              <input
-                id="password"
-                v-model="formData.password"
-                :type="showPassword ? 'text' : 'password'"
-                required
-                autocomplete="new-password"
-                :disabled="registrationActionDisabled"
-                class="input pl-11 pr-11"
-                :class="{ 'input-error': errors.password }"
-                :placeholder="t('auth.createPasswordPlaceholder')"
-              />
-              <button
-                type="button"
-                :disabled="registrationActionDisabled"
-                @click="showPassword = !showPassword"
-                class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-dark-300"
-              >
-                <Icon v-if="showPassword" name="eyeOff" size="md" />
-                <Icon v-else name="eye" size="md" />
-              </button>
-            </div>
-            <p class="input-hint">
-              {{ t('auth.passwordHint') }}
-            </p>
-          </div>
-        </template>
+          <p class="input-hint">
+            {{ t('auth.passwordHint') }}
+          </p>
+        </div>
 
         <!-- Invitation Code Input (Required when enabled) -->
         <div v-if="invitationCodeEnabled">
@@ -439,10 +341,7 @@ const authStore = useAuthStore()
 const appStore = useAppStore()
 
 function defaultRedirectPath(): string {
-  if (authStore.isAdmin) return '/admin/dashboard'
-  if (authStore.isSupplier) return '/supplier/dashboard'
-  if (authStore.hasSupplierProfile) return '/supplier/dashboard'
-  return '/dashboard'
+  return authStore.isAdmin ? '/admin/dashboard' : '/supplier/dashboard'
 }
 
 // ==================== State ====================
@@ -503,15 +402,7 @@ const formData = reactive({
   password: '',
   promo_code: '',
   invitation_code: '',
-  aff_code: '',
-  account_type: 'user' as 'user' | 'supplier',
-  supplier_profile: {
-    company_name: '',
-    contact_name: '',
-    contact_email: '',
-    contact_phone: '',
-    notes: ''
-  }
+  aff_code: ''
 })
 
 const errors = reactive({
@@ -519,13 +410,11 @@ const errors = reactive({
   password: '',
   turnstile: '',
   invitation_code: '',
-  supplier_company_name: ''
 })
 
 const validationToastMessage = computed(() =>
   errors.email ||
   errors.password ||
-  errors.supplier_company_name ||
   (invitationValidation.invalid ? invitationValidation.message : '') ||
   errors.invitation_code ||
   (promoValidation.invalid ? promoValidation.message : '') ||
@@ -533,25 +422,9 @@ const validationToastMessage = computed(() =>
   ''
 )
 
-const isSupplierSignup = computed(() => formData.account_type === 'supplier')
-const supplierProfilePayload = computed(() => ({
-  company_name: formData.supplier_profile.company_name.trim(),
-  contact_name: formData.supplier_profile.contact_name.trim() || undefined,
-  contact_email: formData.supplier_profile.contact_email.trim() || undefined,
-  contact_phone: formData.supplier_profile.contact_phone.trim() || undefined,
-  notes: formData.supplier_profile.notes.trim() || undefined
-}))
-const oauthSignupContext = computed(() =>
-  isSupplierSignup.value
-    ? { account_type: 'supplier' as const, supplier_profile: supplierProfilePayload.value }
-    : { account_type: 'user' as const }
-)
-
+const oauthSignupContext = { account_type: 'user' as const }
 const showOAuthLogin = computed(
   () => {
-    if (isSupplierSignup.value) {
-      return linuxdoOAuthEnabled.value || wechatOAuthEnabled.value || oidcOAuthEnabled.value
-    }
     return (
       linuxdoOAuthEnabled.value ||
       wechatOAuthEnabled.value ||
@@ -886,7 +759,6 @@ function validateForm(): boolean {
   errors.password = ''
   errors.turnstile = ''
   errors.invitation_code = ''
-  errors.supplier_company_name = ''
 
   let isValid = true
 
@@ -927,11 +799,6 @@ function validateForm(): boolean {
       errors.invitation_code = t('auth.invitationCodeRequired')
       isValid = false
     }
-  }
-
-  if (isSupplierSignup.value && !supplierProfilePayload.value.company_name) {
-    errors.supplier_company_name = '请输入供应商主体名称'
-    isValid = false
   }
 
   // Turnstile validation
@@ -1011,8 +878,7 @@ async function handleRegister(): Promise<void> {
           turnstile_token: turnstileToken.value,
           promo_code: formData.promo_code || undefined,
           invitation_code: formData.invitation_code || undefined,
-          account_type: formData.account_type,
-          supplier_profile: isSupplierSignup.value ? supplierProfilePayload.value : undefined,
+          account_type: 'user',
           ...(affCode ? { aff_code: affCode } : {})
         })
       )
@@ -1029,8 +895,7 @@ async function handleRegister(): Promise<void> {
       turnstile_token: turnstileEnabled.value ? turnstileToken.value : undefined,
       promo_code: formData.promo_code || undefined,
       invitation_code: formData.invitation_code || undefined,
-      account_type: formData.account_type,
-      supplier_profile: isSupplierSignup.value ? supplierProfilePayload.value : undefined,
+      account_type: 'user',
       ...(affCode ? { aff_code: affCode } : {})
     })
     clearAffiliateReferralCode()

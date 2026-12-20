@@ -99,6 +99,8 @@ services:
       # with 2FA).
       # Generate a secure key: openssl rand -hex 32
       - TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY:-}
+      - SERVER_TRUSTED_PROXIES=${SERVER_TRUSTED_PROXIES:-}
+      - SUPPLYGATE_API_ENDPOINTS=${SUPPLYGATE_API_ENDPOINTS:-}
 
       # =======================================================================
       # Timezone Configuration

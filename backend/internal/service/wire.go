@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"database/sql"
 	"time"
 
@@ -421,9 +423,11 @@ func ProvideAPIKeyService(
 	cache APIKeyCache,
 	cfg *config.Config,
 	billingCacheService *BillingCacheService,
+	supply *SupplierMarketplaceService,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
+	svc.supply = supply
 	return svc
 }
 
@@ -433,14 +437,21 @@ func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
 	return []SupplierRepository{repo}
 }
 
-func ProvideBillingServices(billing *BillingService) []*BillingService {
-	return []*BillingService{billing}
+// All replicas must recognize the same short-lived preflight receipts.
+func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config) (*SupplierService, error) {
+	svc := NewSupplierService(repo, accounts, groups, proxies, users, tests, billing)
+	key, err := hkdf.Key(sha256.New, []byte(cfg.JWT.Secret), nil, "supplygate/preflight/v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	svc.testTokenSecret = key
+	svc.vault = vault
+	return svc, nil
 }
 
 // ProviderSet is the Wire provider set for all services
 var ProviderSet = wire.NewSet(
 	ProvideSupplierRepositories,
-	ProvideBillingServices,
 	// Core services
 	NewAuthService,
 	NewUserService,
@@ -448,7 +459,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAPIKeyAuthCacheInvalidator,
 	NewGroupService,
 	NewAccountService,
-	NewSupplierService,
+	ProvideSupplierService,
 	NewProxyService,
 	NewRedeemService,
 	NewPromoService,

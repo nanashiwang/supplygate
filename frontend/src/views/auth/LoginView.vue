@@ -296,10 +296,7 @@ watch(validationToastMessage, (value, previousValue) => {
 })
 
 function defaultRedirectPath(): string {
-  if (authStore.isAdmin) return '/admin/dashboard'
-  if (authStore.isSupplier) return '/supplier/dashboard'
-  if (authStore.hasSupplierProfile) return '/supplier/dashboard'
-  return '/dashboard'
+  return authStore.isAdmin ? '/admin/dashboard' : '/supplier/dashboard'
 }
 
 // ==================== Lifecycle ====================

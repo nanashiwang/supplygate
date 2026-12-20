@@ -37,13 +37,13 @@ describe('AppSidebar supplier registration navigation', () => {
     expect(componentSource).not.toContain('供应商入驻')
   })
 
-  it('keeps dashboard and usage visible for pending suppliers while hiding account submission', () => {
-    const pendingSupplierBlock = componentSource.match(/if \(!isSupplier\.value\) \{[\s\S]*?\n\s{2}\}/)?.[0] ?? ''
-
-    expect(pendingSupplierBlock).toContain('/supplier/dashboard')
-    expect(pendingSupplierBlock).toContain('/supplier/usage')
-    expect(componentSource).toContain("const profileItem = { path: '/supplier/profile'")
-    expect(pendingSupplierBlock).toContain('profileItem')
-    expect(pendingSupplierBlock).not.toContain('/supplier/accounts')
+  it('uses exactly six contribution pages with no buyer or key navigation', () => {
+    const block = componentSource.split('const supplierNavItems =')[1].split('const customMenuItemsForAdmin')[0]
+    expect([...block.matchAll(/path: '([^']+)'/g)].map(m => m[1])).toEqual([
+      '/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
+      '/supplier/settlements', '/tickets'
+    ])
+    expect(componentSource).not.toContain('hasSupplierProfile')
+    expect(componentSource.split('const adminNavItems =')[1]).toContain("path: '/keys'")
   })
 })

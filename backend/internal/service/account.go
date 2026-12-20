@@ -17,6 +17,7 @@ import (
 )
 
 type Account struct {
+	supplyVault *SupplyVault
 	ID          int64
 	Name        string
 	Notes       *string
@@ -121,6 +122,9 @@ func (a *Account) EffectiveLoadFactor() int {
 }
 
 func (a *Account) IsSchedulable() bool {
+	if a.OwnerType == AccountOwnerTypeSupplier && a.ApprovalStatus != AccountApprovalStatusApproved {
+		return false
+	}
 	if !a.IsActive() || !a.Schedulable {
 		return false
 	}
@@ -212,6 +216,12 @@ func (a *Account) CanGetUsage() bool {
 }
 
 func (a *Account) GetCredential(key string) string {
+	if key == "api_key" {
+		if sealed, ok := a.Credentials[sealedSupplyKey]; ok {
+			value, _ := sealed.(string)
+			return a.openSupplyKey(value)
+		}
+	}
 	if a.Credentials == nil {
 		return ""
 	}

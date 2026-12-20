@@ -417,7 +417,7 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	case "supplier":
 		q = q.Where(dbuser.HasSupplierProfile())
 	case "regular":
-		q = q.Where(dbuser.RoleNEQ(service.RoleAdmin), dbuser.Not(dbuser.HasSupplierProfile()))
+		q = q.Where(dbuser.RoleNEQ(service.RoleAdmin))
 	}
 	if filters.Search != "" {
 		q = q.Where(
@@ -535,16 +535,17 @@ func (r *userRepository) loadSupplierProfileSummaries(ctx context.Context, userM
 			continue
 		}
 		u.SupplierStatus = profile.Status
-		u.HasSupplierAccess = profile.AccountSubmissionEnabled || profile.Status == service.SupplierStatusApproved
+		u.HasSupplierAccess = profile.Status == service.SupplierStatusApproved || (profile.Status == service.SupplierStatusPending && profile.AccountSubmissionEnabled)
 	}
 	for _, u := range userMap {
-		switch {
-		case u.Role == service.RoleAdmin:
+		if u.IsAdmin() {
 			u.UserType = "admin"
-		case u.SupplierStatus != "":
-			u.UserType = "supplier"
-		default:
-			u.UserType = "regular"
+			u.HasSupplierAccess = false
+			continue
+		}
+		u.UserType = "regular"
+		if u.SupplierStatus == "" {
+			u.HasSupplierAccess = true
 		}
 	}
 	return nil

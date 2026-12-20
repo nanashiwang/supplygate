@@ -42,6 +42,7 @@ import (
 //   - sql: 原生 SQL 执行器，用于复杂查询和批量操作
 //   - schedulerCache: 调度器缓存，用于在账号状态变更时同步快照
 type accountRepository struct {
+	vault  *service.SupplyVault
 	client *dbent.Client // Ent ORM 客户端
 	sql    sqlExecutor   // 原生 SQL 执行接口
 	// schedulerCache 用于在账号状态变更时主动同步快照到缓存，
@@ -65,8 +66,10 @@ var schedulerNeutralExtraKeys = map[string]struct{}{
 }
 
 // NewAccountRepository 创建账户仓储实例。
-func NewAccountRepository(client *dbent.Client, sqlDB *sql.DB, schedulerCache service.SchedulerCache) *accountRepository {
-	return newAccountRepositoryWithSQL(client, sqlDB, schedulerCache)
+func NewAccountRepository(client *dbent.Client, sqlDB *sql.DB, schedulerCache service.SchedulerCache, vault *service.SupplyVault) *accountRepository {
+	repo := newAccountRepositoryWithSQL(client, sqlDB, schedulerCache)
+	repo.vault = vault
+	return repo
 }
 
 // newAccountRepositoryWithSQL 是内部构造函数，支持依赖注入 SQL 执行器。
@@ -245,6 +248,7 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 	outByID := make(map[int64]*service.Account, len(entAccounts))
 	for _, entAcc := range entAccounts {
 		out := accountEntityToService(entAcc)
+		out.AttachSupplyVault(r.vault)
 		if out == nil {
 			continue
 		}
@@ -511,6 +515,14 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 }
 
 func (r *accountRepository) Delete(ctx context.Context, id int64) error {
+	return r.deleteAccount(ctx, id, nil)
+}
+
+func (r *accountRepository) WithdrawSupply(ctx context.Context, id, supplierID int64) error {
+	return r.deleteAccount(ctx, id, &supplierID)
+}
+
+func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplierID *int64) error {
 	groupIDs, err := r.loadAccountGroupIDs(ctx, id)
 	if err != nil {
 		return err
@@ -530,6 +542,21 @@ func (r *accountRepository) Delete(ctx context.Context, id int64) error {
 		txClient = r.client
 	}
 
+	// A soft delete retains historical usage. Remove upstream authorization in
+	// the same transaction and recheck ownership under the row lock.
+	if supplierID != nil {
+		n, err := txClient.Account.Update().Where(
+			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
+			dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.SupplierIDEQ(*supplierID),
+		).SetSchedulable(false).SetCredentials(map[string]any{}).SetExtra(map[string]any{}).Save(ctx)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return service.ErrSupplierAccountDenied
+		}
+	}
+
 	if _, err := txClient.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(id)).Exec(ctx); err != nil {
 		return err
 	}
@@ -543,6 +570,11 @@ func (r *accountRepository) Delete(ctx context.Context, id int64) error {
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+	}
+	if supplierID != nil && r.schedulerCache != nil {
+		if err := r.schedulerCache.DeleteAccount(ctx, id); err != nil {
+			logger.LegacyPrintf("repository.account", "withdraw supply cache eviction failed: account=%d err=%v", id, err)
 		}
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, buildSchedulerGroupPayload(groupIDs)); err != nil {
@@ -572,7 +604,11 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 	if filter.Platform != "" {
 		q.Where(dbaccount.PlatformEQ(filter.Platform))
 	}
-	if filter.Type != "" {
+	if filter.Type == "service_account" || filter.Type == "api" {
+		q.Where(func(sel *entsql.Selector) {
+			sel.Where(sqljson.ValueEQ(dbaccount.FieldExtra, filter.Type, sqljson.Path("supply_kind")))
+		})
+	} else if filter.Type != "" {
 		q.Where(dbaccount.TypeEQ(filter.Type))
 	}
 	if filter.Search != "" {
@@ -625,6 +661,7 @@ func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pag
 		if filters.ApprovalStatus == service.AccountApprovalStatusPending {
 			q = q.Where(dbaccount.Or(
 				dbaccount.ApprovalStatusEQ(filters.ApprovalStatus),
+				dbaccount.SupplierEditRequestStatusEQ(service.SupplierEditRequestStatusPending),
 				dbaccount.And(
 					dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
 					supplierAccountPendingPricingPredicate(),
@@ -1831,6 +1868,7 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 	outAccounts := make([]service.Account, 0, len(accounts))
 	for _, acc := range accounts {
 		out := accountEntityToService(acc)
+		out.AttachSupplyVault(r.vault)
 		if out == nil {
 			continue
 		}

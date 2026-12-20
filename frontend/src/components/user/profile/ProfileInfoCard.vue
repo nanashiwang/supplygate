@@ -58,8 +58,9 @@
               </div>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-3">
+            <div class="grid gap-3" :class="{ 'sm:grid-cols-3': user?.role === 'admin' }">
               <div
+                v-if="user?.role === 'admin'"
                 data-testid="profile-overview-metric-balance"
                 class="rounded-2xl bg-white/85 px-4 py-3 shadow-sm ring-1 ring-white/70 dark:bg-dark-900/60 dark:ring-dark-700"
               >
@@ -71,6 +72,7 @@
                 </p>
               </div>
               <div
+                v-if="user?.role === 'admin'"
                 data-testid="profile-overview-metric-concurrency"
                 class="rounded-2xl bg-white/85 px-4 py-3 shadow-sm ring-1 ring-white/70 dark:bg-dark-900/60 dark:ring-dark-700"
               >

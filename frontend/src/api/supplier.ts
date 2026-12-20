@@ -40,7 +40,17 @@ export interface SupplierProfileInput {
   settlement_config?: Record<string, unknown>
 }
 
+export type SupplyKind = 'service_account' | 'api'
+
+export interface SupplyEndpoint {
+  platform: AccountPlatform
+  base_url: string
+  official: boolean
+}
+
 export interface SupplierAccountInput {
+  authorized: boolean
+  connection_kind: SupplyKind
   name: string
   notes?: string | null
   platform: AccountPlatform
@@ -52,7 +62,7 @@ export interface SupplierAccountInput {
   load_factor?: number | null
   priority?: number
   group_ids?: number[]
-  expires_at?: string | null
+  expires_at?: number | null
   auto_pause_on_expired?: boolean
   supported_models?: string[]
   test_token?: string
@@ -254,6 +264,15 @@ export function normalizeSupplierPricingRevisions(revisions: SupplierAccountPric
 export type SupplierPoolAccount = Account & { pricing_revisions?: SupplierAccountPricingRevision[] }
 
 export const supplierAPI = {
+  async endpoints(): Promise<SupplyEndpoint[]> {
+    const { data } = await apiClient.get<SupplyEndpoint[]>('/supplier/endpoints')
+    return data
+  },
+
+  async withdrawAccount(id: number): Promise<void> {
+    await apiClient.delete(`/supplier/accounts/${id}`)
+  },
+
   async getProfile(): Promise<SupplierProfile> {
     const { data } = await apiClient.get<SupplierProfile>('/supplier/profile')
     return data

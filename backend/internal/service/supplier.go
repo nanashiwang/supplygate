@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -79,6 +80,8 @@ type SupplierProfileInput struct {
 }
 
 type SupplierAccountInput struct {
+	Authorized         bool                  `json:"authorized"`
+	ConnectionKind     string                `json:"connection_kind"`
 	Name               string                `json:"name"`
 	Notes              *string               `json:"notes"`
 	Platform           string                `json:"platform"`
@@ -280,6 +283,7 @@ type SupplierSettlementPaymentInput struct {
 }
 
 type SupplierRepository interface {
+	CreateWorkspaceIfMissing(ctx context.Context, userID int64) error
 	Workload(ctx context.Context, supplierID int64) (*SupplierWorkload, error)
 	UsageReport(ctx context.Context, supplierID int64, filter SupplierReportFilter) ([]SupplierReportPoint, error)
 	UpsertProfile(ctx context.Context, profile *SupplierProfile) error
@@ -293,6 +297,7 @@ type SupplierRepository interface {
 	GetDashboardModels(ctx context.Context, supplierID int64, startTime, endTime time.Time) ([]usagestats.ModelStat, error)
 	ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, startTime, endTime time.Time) ([]UsageLog, *pagination.PaginationResult, error)
 	CreatePricingRevision(ctx context.Context, revision *SupplierAccountPricingRevision) error
+	AdminPoolPricing(ctx context.Context, accountIDs []int64) (map[int64][]SupplierAccountPricingRevision, error)
 	PoolPricing(ctx context.Context, supplierID int64, accountIDs []int64) (map[int64][]SupplierAccountPricingRevision, error)
 	ListPricingRevisions(ctx context.Context, accountID int64) ([]SupplierAccountPricingRevision, error)
 	GetPricingRevisionByID(ctx context.Context, revisionID int64) (*SupplierAccountPricingRevision, error)
@@ -311,7 +316,12 @@ type SupplierRepository interface {
 	VoidSettlementStatement(ctx context.Context, id int64, voidedBy int64) (*SupplierSettlementStatement, error)
 }
 
+var ErrSupplyReviewChanged = infraerrors.Conflict("SUPPLY_REVIEW_CHANGED", "这条申请已变更，请刷新后重试")
+
 type SupplierAccountRepository interface {
+	SubmitSupply(ctx context.Context, account *Account, pricing *SupplierAccountPricingRevision) error
+	ReviewSupply(ctx context.Context, account *Account, pricingID int64) error
+	WithdrawSupply(ctx context.Context, accountID, supplierID int64) error
 	AccountRepository
 	ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter SupplierPoolFilter) ([]Account, *pagination.PaginationResult, error)
 	ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters SupplierAccountListFilters) ([]Account, *pagination.PaginationResult, error)
@@ -326,6 +336,7 @@ type SupplierService struct {
 	accountTestService *AccountTestService
 	billingService     *BillingService
 	testTokenSecret    []byte
+	vault              *SupplyVault
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {
@@ -333,6 +344,7 @@ func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAcc
 	if len(optionalBillingService) > 0 {
 		billingService = optionalBillingService[0]
 	}
+	testSecret := []byte(rand.Text())
 	return &SupplierService{
 		supplierRepo:       supplierRepo,
 		accountRepo:        accountRepo,
@@ -341,7 +353,7 @@ func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAcc
 		userService:        userService,
 		accountTestService: accountTestService,
 		billingService:     billingService,
-		testTokenSecret:    []byte("sub2api-supplier-account-test-token-v1"),
+		testTokenSecret:    testSecret,
 	}
 }
 
@@ -352,7 +364,7 @@ func (s *SupplierService) ApplyProfile(ctx context.Context, userID int64, input 
 		return nil, err
 	}
 	if existing != nil {
-		accountSubmissionEnabled = existing.AccountSubmissionEnabled || existing.Status == SupplierStatusApproved
+		accountSubmissionEnabled = supplierAccountSubmissionEnabled(existing)
 	}
 	profile := &SupplierProfile{
 		UserID:                   userID,
@@ -399,6 +411,19 @@ func (s *SupplierService) ReviewProfile(ctx context.Context, supplierID int64, r
 	return profile, nil
 }
 
+// EnsureSupplyWorkspace gives a first-time contributor a private workspace.
+// Existing review decisions and settlement settings are never overwritten.
+func (s *SupplierService) EnsureSupplyWorkspace(ctx context.Context, userID int64) (*SupplierProfile, bool, error) {
+	profile, enabled, err := s.GetApprovedProfileByUserID(ctx, userID)
+	if err != nil || profile != nil {
+		return profile, enabled, err
+	}
+	if err := s.supplierRepo.CreateWorkspaceIfMissing(ctx, userID); err != nil {
+		return nil, false, err
+	}
+	return s.GetApprovedProfileByUserID(ctx, userID)
+}
+
 func (s *SupplierService) GetApprovedProfileByUserID(ctx context.Context, userID int64) (*SupplierProfile, bool, error) {
 	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
 	if err != nil {
@@ -407,7 +432,7 @@ func (s *SupplierService) GetApprovedProfileByUserID(ctx context.Context, userID
 		}
 		return nil, false, err
 	}
-	if profile == nil || !supplierAccountSubmissionEnabled(profile) {
+	if !supplierAccountSubmissionEnabled(profile) {
 		return profile, false, nil
 	}
 	return profile, true, nil
@@ -417,7 +442,7 @@ func supplierAccountSubmissionEnabled(profile *SupplierProfile) bool {
 	if profile == nil {
 		return false
 	}
-	return profile.AccountSubmissionEnabled || profile.Status == SupplierStatusApproved
+	return profile.Status == SupplierStatusApproved || (profile.Status == SupplierStatusPending && profile.AccountSubmissionEnabled)
 }
 
 type SupplierPoolAccount struct {
@@ -445,17 +470,33 @@ func (s *SupplierService) ListMyAccounts(ctx context.Context, userID int64, para
 			return nil, nil, err
 		}
 	}
+	return joinSupplyPricing(accounts, pricing), page, nil
+}
+
+func joinSupplyPricing(accounts []Account, pricing map[int64][]SupplierAccountPricingRevision) []SupplierPoolAccount {
 	items := make([]SupplierPoolAccount, len(accounts))
 	for i := range accounts {
 		items[i] = SupplierPoolAccount{Account: accounts[i], Pricing: pricing[accounts[i].ID]}
 	}
-	return items, page, nil
+	return items
 }
 
-func (s *SupplierService) ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters SupplierAccountListFilters) ([]Account, *pagination.PaginationResult, error) {
+func (s *SupplierService) ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters SupplierAccountListFilters) ([]SupplierPoolAccount, *pagination.PaginationResult, error) {
 	filters.OwnerType = AccountOwnerTypeSupplier
 	filters.ApprovalStatus = normalizeSupplierAccountApprovalStatus(filters.ApprovalStatus)
-	return s.accountRepo.ListSupplierAccounts(ctx, params, filters)
+	accounts, page, err := s.accountRepo.ListSupplierAccounts(ctx, params, filters)
+	if err != nil || len(accounts) == 0 {
+		return nil, page, err
+	}
+	ids := make([]int64, len(accounts))
+	for i := range accounts {
+		ids[i] = accounts[i].ID
+	}
+	pricing, err := s.supplierRepo.AdminPoolPricing(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	return joinSupplyPricing(accounts, pricing), page, nil
 }
 
 func (s *SupplierService) ListSuggestionGroups(ctx context.Context, platform string) ([]Group, error) {
@@ -520,6 +561,9 @@ func (s *SupplierService) TestSupplierAccount(c *gin.Context, userID int64, inpu
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
 	}
+	if err := prepareSupplyConnection(&input.SupplierAccountInput); err != nil {
+		return nil, err
+	}
 	input.SupplierAccountInput = sanitizeSupplierAccountInput(input.SupplierAccountInput)
 	if err := validateSupplierAccountInput(input.SupplierAccountInput); err != nil {
 		return nil, err
@@ -533,7 +577,7 @@ func (s *SupplierService) TestSupplierAccount(c *gin.Context, userID int64, inpu
 	}
 	account := supplierInputToTransientAccount(input.SupplierAccountInput, profile.ID)
 	for _, model := range models {
-		if err := s.runSupplierPretest(c, account, model, input.Prompt, input.Mode); err != nil {
+		if err := s.runSupplierPretest(c, account, model, "", ""); err != nil {
 			return nil, err
 		}
 	}
@@ -564,16 +608,21 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	ginCtx.Request = (&http.Request{}).WithContext(c.Request.Context())
 	err := s.accountTestService.TestAccountConnectionWithAccount(ginCtx, account, model, prompt, mode)
 	_, errMsg := parseTestSSEOutput(w.Body.String())
-	if err != nil {
-		return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("model %s test failed: %s", model, err.Error()))
-	}
-	if strings.TrimSpace(errMsg) != "" {
-		return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("model %s test failed: %s", model, errMsg))
+	if err != nil || strings.TrimSpace(errMsg) != "" {
+		// 上游错误可能包含请求头或原始授权内容，不向浏览器转发。
+		return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("模型 %s 验证失败，请检查服务授权、额度和模型权限", model))
 	}
 	return nil
 }
 
 func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64, accountID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {
+	_, account, err := s.getOwnedSupplierAccount(c.Request.Context(), userID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if account.ApprovalStatus != AccountApprovalStatusReturned {
+		return nil, ErrSupplierAccountDenied
+	}
 	result, err := s.TestSupplierAccount(c, userID, input)
 	if err != nil {
 		return nil, err
@@ -610,6 +659,9 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	}
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
+	}
+	if err := prepareSupplyConnection(&input); err != nil {
+		return nil, err
 	}
 	input = sanitizeSupplierAccountInput(input)
 	if err := validateSupplierAccountInput(input); err != nil {
@@ -663,11 +715,10 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if input.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
 	}
-	if err := s.accountRepo.Create(ctx, account); err != nil {
+	if err := s.vault.protect(account); err != nil {
 		return nil, err
 	}
-	if err := s.supplierRepo.CreatePricingRevision(ctx, &SupplierAccountPricingRevision{
-		AccountID:    account.ID,
+	if err := s.accountRepo.SubmitSupply(ctx, account, &SupplierAccountPricingRevision{
 		SupplierID:   profile.ID,
 		RevisionKind: SupplierPricingRevisionKindInitial,
 		Status:       SupplierPricingRevisionStatusPending,
@@ -676,17 +727,15 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	}); err != nil {
 		return nil, err
 	}
-	if len(input.GroupIDs) > 0 {
-		if err := s.accountRepo.BindGroups(ctx, account.ID, input.GroupIDs); err != nil {
-			return nil, err
-		}
-	}
 	return account, nil
 }
 
 func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int64, accountID int64, input SupplierAccountInput) (*Account, error) {
 	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
 	if err != nil {
+		return nil, err
+	}
+	if err := prepareSupplyConnection(&input); err != nil {
 		return nil, err
 	}
 	input = sanitizeSupplierAccountInput(input)
@@ -731,9 +780,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		return nil, err
 	}
 	account.ExpiresAt = unixSecondsPtrToTime(input.ExpiresAt)
-	if input.AutoPauseOnExpired != nil {
-		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
-	}
+	account.AutoPauseOnExpired = true
 	account.GroupIDs = input.GroupIDs
 	account.ApprovalStatus = AccountApprovalStatusPending
 	account.Schedulable = false
@@ -747,20 +794,16 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.SupplierEditRequestedAt = nil
 	account.SupplierEditRequestReviewedAt = nil
 	account.SupplierEditRequestReviewedBy = nil
-	if err := s.accountRepo.Update(ctx, account); err != nil {
+	if err := s.vault.protect(account); err != nil {
 		return nil, err
 	}
-	if err := s.supplierRepo.CreatePricingRevision(ctx, &SupplierAccountPricingRevision{
-		AccountID:    account.ID,
+	if err := s.accountRepo.SubmitSupply(ctx, account, &SupplierAccountPricingRevision{
 		SupplierID:   profile.ID,
 		RevisionKind: SupplierPricingRevisionKindInitial,
 		Status:       SupplierPricingRevisionStatusPending,
 		Pricing:      pricing,
 		SubmitNote:   strings.TrimSpace(input.SubmitNote),
 	}); err != nil {
-		return nil, err
-	}
-	if err := s.accountRepo.BindGroups(ctx, account.ID, input.GroupIDs); err != nil {
 		return nil, err
 	}
 	return account, nil
@@ -1223,6 +1266,15 @@ func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, r
 	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
 		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
 	}
+	if account.ApprovalStatus != AccountApprovalStatusPending {
+		return nil, ErrSupplyReviewChanged
+	}
+	if account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now()) {
+		return nil, infraerrors.BadRequest("SUPPLY_EXPIRED", "授权已过期，请退回后重新提交")
+	}
+	if input.RateMultiplier != nil && *input.RateMultiplier < 0 {
+		return nil, infraerrors.BadRequest("SUPPLY_RATE_INVALID", "倍率不能为负数")
+	}
 	profile, err := s.supplierRepo.GetProfileByID(ctx, *account.SupplierID)
 	if err != nil {
 		return nil, err
@@ -1247,7 +1299,7 @@ func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, r
 	if err != nil && !isSupplierPricingNotFound(err) {
 		return nil, err
 	}
-	if pendingPricing == nil {
+	if pendingPricing == nil || pendingPricing.SupplierID != *account.SupplierID || pendingPricing.RevisionKind != SupplierPricingRevisionKindInitial {
 		return nil, ErrSupplierPricingNotFound
 	}
 	now := time.Now()
@@ -1260,15 +1312,7 @@ func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, r
 		account.Schedulable = *input.Schedulable
 	}
 	account.GroupIDs = groupIDs
-	if err := s.accountRepo.Update(ctx, account); err != nil {
-		return nil, err
-	}
-	if len(groupIDs) > 0 {
-		if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := s.supplierRepo.ReviewPricingRevision(ctx, pendingPricing.ID, SupplierPricingRevisionStatusApproved, reviewerID, "", &now); err != nil {
+	if err := s.accountRepo.ReviewSupply(ctx, account, pendingPricing.ID); err != nil {
 		return nil, err
 	}
 	return account, nil
@@ -1282,23 +1326,39 @@ func (s *SupplierService) RejectAccount(ctx context.Context, accountID int64, re
 	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
 		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
 	}
+	if account.ApprovalStatus != AccountApprovalStatusPending {
+		return nil, ErrSupplyReviewChanged
+	}
+	pending, err := s.supplierRepo.GetPendingPricingRevision(ctx, account.ID)
+	if err != nil && !isSupplierPricingNotFound(err) {
+		return nil, err
+	}
+	var pricingID int64
+	if pending != nil {
+		pricingID = pending.ID
+	}
 	now := time.Now()
 	account.ApprovalStatus = AccountApprovalStatusRejected
 	account.ApprovedAt = &now
 	account.ApprovedBy = &reviewerID
 	account.RejectReason = strings.TrimSpace(reason)
 	account.Schedulable = false
-	if err := s.accountRepo.Update(ctx, account); err != nil {
-		return nil, err
-	}
-	if pendingPricing, err := s.supplierRepo.GetPendingPricingRevision(ctx, account.ID); err == nil && pendingPricing != nil {
-		if _, reviewErr := s.supplierRepo.ReviewPricingRevision(ctx, pendingPricing.ID, SupplierPricingRevisionStatusRejected, reviewerID, strings.TrimSpace(reason), nil); reviewErr != nil {
-			return nil, reviewErr
-		}
-	} else if err != nil && !isSupplierPricingNotFound(err) {
+	if err := s.accountRepo.ReviewSupply(ctx, account, pricingID); err != nil {
 		return nil, err
 	}
 	return account, nil
+}
+
+// WithdrawAccount is available even when further submissions are suspended.
+func (s *SupplierService) WithdrawAccount(ctx context.Context, userID, accountID int64) error {
+	profile, account, err := s.getOwnedSupplierAccount(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	if account.OwnerType != AccountOwnerTypeSupplier {
+		return ErrSupplierAccountDenied
+	}
+	return s.accountRepo.WithdrawSupply(ctx, account.ID, profile.ID)
 }
 
 func (s *SupplierService) RequestAccountEdit(ctx context.Context, userID int64, accountID int64, reason string) (*Account, error) {
@@ -1506,14 +1566,21 @@ func (s *SupplierService) ApprovePricingRevision(ctx context.Context, revisionID
 	if err != nil {
 		return nil, err
 	}
-	effectiveAt := time.Now()
-	if revision.RevisionKind == SupplierPricingRevisionKindChange {
-		effectiveAt = supplierPricingChangeApprovedEffectiveAt(revision.CreatedAt, effectiveAt)
+	if revision.RevisionKind != SupplierPricingRevisionKindChange {
+		return nil, ErrSupplyReviewChanged
 	}
+	effectiveAt := supplierPricingChangeApprovedEffectiveAt(revision.CreatedAt, time.Now())
 	return s.supplierRepo.ReviewPricingRevision(ctx, revisionID, SupplierPricingRevisionStatusApproved, reviewerID, strings.TrimSpace(reviewNote), &effectiveAt)
 }
 
 func (s *SupplierService) RejectPricingRevision(ctx context.Context, revisionID int64, reviewerID int64, reviewNote string) (*SupplierAccountPricingRevision, error) {
+	revision, err := s.supplierRepo.GetPricingRevisionByID(ctx, revisionID)
+	if err != nil {
+		return nil, err
+	}
+	if revision.RevisionKind != SupplierPricingRevisionKindChange {
+		return nil, ErrSupplyReviewChanged
+	}
 	return s.supplierRepo.ReviewPricingRevision(ctx, revisionID, SupplierPricingRevisionStatusRejected, reviewerID, strings.TrimSpace(reviewNote), nil)
 }
 

@@ -249,6 +249,25 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		GroupIDs:                      a.GroupIDs,
 	}
 
+	// Never return a contributor's authorization (including legacy tokens) or
+	// untrusted upstream error bodies through user, admin or nested account DTOs.
+	if a.OwnerType == service.AccountOwnerTypeSupplier || a.SupplierID != nil {
+		if kind, _ := a.Extra["supply_kind"].(string); kind == "api" || kind == "service_account" {
+			out.ConnectionKind = kind
+			if value, ok := a.Extra["supply_authorized_at"].(string); ok {
+				if _, err := time.Parse(time.RFC3339, value); err == nil {
+					out.AuthorizedAt = value
+				}
+			}
+		}
+		out.Credentials = nil
+		out.Extra = nil
+		out.ErrorMessage = ""
+		out.TempUnschedulableReason = ""
+		out.ProxyID = nil
+		return out
+	}
+
 	// 提取 5h 窗口费用控制和会话数量控制配置（仅 Anthropic OAuth/SetupToken 账号有效）
 	if a.IsAnthropicOAuthOrSetupToken() {
 		if limit := a.GetWindowCostLimit(); limit > 0 {
@@ -383,7 +402,9 @@ func AccountFromService(a *service.Account) *Account {
 		return nil
 	}
 	out := AccountFromServiceShallow(a)
-	out.Proxy = ProxyFromService(a.Proxy)
+	if a.OwnerType != service.AccountOwnerTypeSupplier && a.SupplierID == nil {
+		out.Proxy = ProxyFromService(a.Proxy)
+	}
 	out.Supplier = SupplierProfileFromService(a.Supplier)
 	if len(a.AccountGroups) > 0 {
 		out.AccountGroups = make([]AccountGroup, 0, len(a.AccountGroups))
@@ -584,6 +605,22 @@ func ChannelModelPricingFromService(p *service.ChannelModelPricing) ChannelModel
 		PerRequestPrice:  p.PerRequestPrice,
 		Intervals:        intervals,
 	}
+}
+
+type SupplierPoolAccount struct {
+	*Account
+	Pricing []*SupplierAccountPricingRevision `json:"pricing_revisions,omitempty"`
+}
+
+func SupplierPoolAccountsFromService(accounts []service.SupplierPoolAccount) []SupplierPoolAccount {
+	items := make([]SupplierPoolAccount, len(accounts))
+	for i := range accounts {
+		items[i].Account = AccountFromService(&accounts[i].Account)
+		for j := range accounts[i].Pricing {
+			items[i].Pricing = append(items[i].Pricing, SupplierAccountPricingRevisionFromService(&accounts[i].Pricing[j]))
+		}
+	}
+	return items
 }
 
 func SupplierAccountPricingRevisionFromService(revision *service.SupplierAccountPricingRevision) *SupplierAccountPricingRevision {

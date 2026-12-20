@@ -267,7 +267,7 @@ func TestApiKeyAuthWithSubscriptionGoogleSetsGroupContext(t *testing.T) {
 	}
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -331,6 +331,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_QueryKeyAllowedOnV1Beta(t *testing.T) 
 				Key:    key,
 				Status: service.StatusActive,
 				User: &service.User{
+					Role:   service.RoleAdmin,
 					ID:     123,
 					Status: service.StatusActive,
 				},
@@ -409,6 +410,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_DisabledKey(t *testing.T) {
 				Key:    key,
 				Status: service.StatusDisabled,
 				User: &service.User{
+					Role:   service.RoleAdmin,
 					ID:     123,
 					Status: service.StatusActive,
 				},
@@ -442,6 +444,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_InsufficientBalance(t *testing.T) {
 				Key:    key,
 				Status: service.StatusActive,
 				User: &service.User{
+					Role:    service.RoleAdmin,
 					ID:      123,
 					Status:  service.StatusActive,
 					Balance: 0,
@@ -470,7 +473,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedOnSuccess(t *testing.T)
 
 	user := &service.User{
 		ID:          11,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -519,7 +522,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchFailureDoesNotBlock(t *testing.T)
 
 	user := &service.User{
 		ID:          12,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -565,7 +568,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedInStandardMode(t *testi
 
 	user := &service.User{
 		ID:          13,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -621,7 +624,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_SubscriptionLimitExceededReturns429(t 
 	}
 	user := &service.User{
 		ID:          999,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,

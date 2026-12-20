@@ -53,16 +53,22 @@ describe('supplier routes', () => {
     expect(router.getRoutes().some((record) => record.path === '/supplier/apply')).toBe(false)
   })
 
-  it('allows pending suppliers with a profile to land on dashboard and usage routes', async () => {
+  it('offers the whole workspace without a separate supplier application', async () => {
     const { default: router } = await import('@/router')
-    const dashboard = router.getRoutes().find((record) => record.name === 'SupplierDashboard')
-    const usage = router.getRoutes().find((record) => record.name === 'SupplierUsage')
-    const accounts = router.getRoutes().find((record) => record.name === 'SupplierAccounts')
+    for (const path of ['/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
+      '/supplier/settlements', '/tickets']) {
+      const route = router.resolve(path)
+      expect(route.meta.requiresAuth).toBe(true)
+      expect(route.meta.requiresAdmin).not.toBe(true)
+      expect(route.meta.requiresSupplierProfile).not.toBe(true)
+      expect(route.meta.requiresSupplier).not.toBe(true)
+    }
+  })
 
-    expect(dashboard?.meta.requiresSupplierProfile).toBe(true)
-    expect(dashboard?.meta.requiresSupplier).not.toBe(true)
-    expect(usage?.meta.requiresSupplierProfile).toBe(true)
-    expect(usage?.meta.requiresSupplier).not.toBe(true)
-    expect(accounts?.meta.requiresSupplier).toBe(true)
+  it('reserves gateway and buyer pages for administrators', async () => {
+    const { default: router } = await import('@/router')
+    for (const path of ['/keys', '/usage', '/subscriptions', '/supplier-marketplace', '/redeem', '/purchase', '/orders']) {
+      expect(router.resolve(path).meta.requiresAdmin, path).toBe(true)
+    }
   })
 })

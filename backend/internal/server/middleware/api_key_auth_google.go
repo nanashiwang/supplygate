@@ -54,6 +54,11 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			abortWithGoogleError(c, 401, "User account is not active")
 			return
 		}
+		// 历史普通用户 Key 也不能绕过工作区权限，简易模式同样生效。
+		if !apiKey.User.IsAdmin() {
+			abortWithGoogleError(c, 403, "An administrator gateway key is required")
+			return
+		}
 
 		// 简易模式：跳过余额和订阅检查
 		if cfg.RunMode == config.RunModeSimple {

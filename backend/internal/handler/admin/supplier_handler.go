@@ -58,10 +58,7 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	items := make([]*dto.Account, 0, len(accounts))
-	for i := range accounts {
-		items = append(items, dto.AccountFromService(&accounts[i]))
-	}
+	items := dto.SupplierPoolAccountsFromService(accounts)
 	response.Success(c, response.PaginatedData{
 		Items:    items,
 		Total:    page.Total,

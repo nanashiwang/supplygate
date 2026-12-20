@@ -3,30 +3,36 @@
     <div class="space-y-6">
       <div class="workspace-heading">
         <div>
-          <h1>供应商管理</h1>
-          <p>审核供应商入驻资料，并处理供应商提交的上游账号。</p>
+          <h1>资源审核</h1>
+          <p>审核用户授权的服务账号和 API，确认模型与报价后分组调用。</p>
         </div>
-        <select v-model="status" class="input w-40" @change="loadProfiles">
+        <RouterLink to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="tabs">
+          <button class="tab" :class="{ 'tab-active': !showProfiles }" @click="showProfiles = false">账号与 API</button>
+          <button class="tab" :class="{ 'tab-active': showProfiles }" @click="showProfiles = true">用户资料</button>
+        </div>
+        <div v-if="showProfiles" class="max-w-48">
+        <select v-model="status" class="input w-40">
           <option value="pending">待审核</option>
           <option value="approved">已通过</option>
           <option value="rejected">已驳回</option>
           <option value="">全部状态</option>
         </select>
+        </div>
       </div>
 
-      <section>
-        <div class="workspace-section">
-          <h2>供应商结算</h2>
-          <RouterLink to="/admin/supplier-settlements" class="workspace-tool">查看结算单 <ArrowRight /></RouterLink>
+      <div v-if="lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 font-medium"><CheckCircle2 :size="16" class="text-emerald-600" />{{ lastApproved.name }} 已入池</div>
+          <p class="workspace-caption mt-1">已绑定该用户的 {{ platformLabel(lastApproved.platform) }} 分组，可以创建独立调用密钥。</p>
         </div>
-        <RouterLink to="/admin/supplier-settlements" class="workspace-grid three">
-          <MetricCard compact label="待确认" :value="'$' + formatSettlementAmount(settlementSummary.draft)" />
-          <MetricCard compact label="待付款" :value="'$' + formatSettlementAmount(settlementSummary.confirmed)" />
-          <MetricCard compact label="已付款" :value="'$' + formatSettlementAmount(settlementSummary.paid)" />
-        </RouterLink>
-      </section>
+        <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建调用 Key</button>
+      </div>
 
-      <div class="card overflow-x-auto">
+      <div v-if="showProfiles" class="card overflow-x-auto">
         <table class="w-full min-w-[760px] divide-y divide-gray-200 dark:divide-dark-700">
           <thead class="bg-gray-50 dark:bg-dark-700/50">
             <tr>
@@ -55,19 +61,20 @@
               </td>
             </tr>
             <tr v-if="profiles.length === 0">
-              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500">暂无供应商资料</td>
+              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500">暂无用户资料</td>
             </tr>
           </tbody>
         </table>
+        <Pagination v-if="profileTotal > pageSize" v-model:page="profilePage" :total="profileTotal" :page-size="pageSize" :show-page-size-selector="false" />
       </div>
 
-      <div class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-dark-700 dark:bg-dark-800">
+      <div v-else class="workspace-panel">
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 class="text-lg font-medium text-gray-900 dark:text-white">供应商账号审核</h2>
-            <p class="mt-1 text-sm text-gray-500">供应商提交的账号在批准前不会进入调度池。</p>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">接入资源</h2>
+            <p class="mt-1 text-sm text-gray-500">批准后自动按用户和平台分组。调用密钥独立于用户的服务授权。</p>
           </div>
-          <select v-model="accountStatus" class="input w-40" @change="loadAccounts">
+          <select v-model="accountStatus" class="input w-40">
             <option value="pending">待审核</option>
             <option value="approved">已通过</option>
             <option value="rejected">已驳回</option>
@@ -79,7 +86,7 @@
         <div class="mt-4 overflow-hidden rounded-lg border border-gray-200 dark:border-dark-700">
           <div class="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_120px_120px_90px] gap-3 bg-gray-50 px-4 py-3 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50 max-lg:hidden">
             <div>账号</div>
-            <div>供应商</div>
+            <div>提供者</div>
             <div>账号状态</div>
             <div>报价状态</div>
             <div class="text-right">详情</div>
@@ -98,7 +105,7 @@
                   <span v-if="account.supplier_edit_request_status === 'pending'" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">退回申请</span>
                 </div>
                 <div class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
-                  <span>{{ platformLabel(account.platform) }} / {{ account.type }}</span>
+                  <span>{{ platformLabel(account.platform) }} / {{ sourceLabel(account) }}</span>
                   <span>{{ modelSummary(account) }}</span>
                 </div>
               </div>
@@ -119,12 +126,24 @@
               <div class="text-right text-sm font-medium text-primary-600 dark:text-primary-400">查看</div>
             </button>
           </div>
-          <div v-else class="px-4 py-8 text-center text-sm text-gray-500">暂无供应商账号</div>
+          <div v-else class="px-4 py-8 text-center text-sm text-gray-500">当前筛选条件下暂无资源</div>
         </div>
+        <Pagination v-if="accountTotal > pageSize" v-model:page="accountPage" :total="accountTotal" :page-size="pageSize" :show-page-size-selector="false" />
       </div>
+      <section>
+        <div class="workspace-section">
+          <h2>用户结算</h2>
+          <RouterLink to="/admin/supplier-settlements" class="workspace-tool">查看结算单 <ArrowRight /></RouterLink>
+        </div>
+        <RouterLink to="/admin/supplier-settlements" class="workspace-grid three">
+          <MetricCard compact label="待确认" :value="'$' + formatSettlementAmount(settlementSummary.draft)" />
+          <MetricCard compact label="待付款" :value="'$' + formatSettlementAmount(settlementSummary.confirmed)" />
+          <MetricCard compact label="已付款" :value="'$' + formatSettlementAmount(settlementSummary.paid)" />
+        </RouterLink>
+      </section>
     </div>
 
-    <BaseDialog :show="showRejectProfileDialog" title="驳回供应商资料" @close="closeRejectProfileDialog">
+    <BaseDialog :show="showRejectProfileDialog" title="驳回用户资料" @close="closeRejectProfileDialog">
       <div class="space-y-4">
         <p class="text-sm text-gray-500 dark:text-dark-400">填写驳回原因后，这条待审核申请会从当前列表中移除。</p>
         <textarea
@@ -143,7 +162,7 @@
 
     <BaseDialog
       :show="!!selectedAccount"
-      :title="selectedAccount ? `供应商账号 #${selectedAccount.id}` : '供应商账号详情'"
+      :title="selectedAccount ? `接入资源 #${selectedAccount.id}` : '接入资源详情'"
       width="wide"
       :z-index="40"
       @close="closeAccountDetail"
@@ -153,18 +172,18 @@
           <div>
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">账号</div>
             <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.name }}</div>
-            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ platformLabel(selectedAccount.platform) }} / {{ selectedAccount.type }}</div>
+            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ platformLabel(selectedAccount.platform) }} / {{ sourceLabel(selectedAccount) }}</div>
           </div>
           <div>
-            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">供应商</div>
+            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">提供者</div>
             <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.company_name || selectedAccount.supplier_id || '-' }}</div>
             <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.email || '-' }}</div>
           </div>
           <div>
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">状态</div>
             <div class="mt-2 flex flex-wrap gap-2">
-              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="statusClass(selectedAccount.approval_status || '')">{{ statusLabel(selectedAccount.approval_status || '') }}</span>
-              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="pricingClass(pendingPricing(selectedAccount.id)?.status || effectivePricing(selectedAccount.id)?.status || scheduledPricing(selectedAccount.id)?.status)">{{ pricingLabel(selectedAccount.id) }}</span>
+              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="statusClass(selectedAccount.approval_status || '')">资源{{ statusLabel(selectedAccount.approval_status || '') }}</span>
+              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="pricingClass(pendingPricing(selectedAccount.id)?.status || effectivePricing(selectedAccount.id)?.status || scheduledPricing(selectedAccount.id)?.status)">报价{{ pricingLabel(selectedAccount.id) }}</span>
             </div>
           </div>
         </div>
@@ -174,7 +193,7 @@
           <div v-if="selectedAccount.supplier_edit_request_status === 'pending'">退回申请：{{ selectedAccount.supplier_edit_request_reason || '-' }}</div>
         </div>
         <div v-if="!canApproveSelectedAccount" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-          请先通过该供应商主体审核，再批准供应商账号。
+          该用户的录入权限已暂停，请先核查用户资料。
         </div>
         <div v-if="accountDetailError" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
           {{ accountDetailError }}
@@ -186,10 +205,12 @@
             <span v-for="model in selectedAccount.supported_models" :key="model" class="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-700 dark:bg-dark-700 dark:text-dark-300">{{ model }}</span>
           </div>
           <p v-else class="mt-2 text-sm text-gray-500 dark:text-dark-400">未提交模型列表</p>
-          <p v-if="selectedAccount.supplier_tested_at" class="mt-2 text-xs text-green-600">测试通过：{{ formatDateTime(selectedAccount.supplier_tested_at) }}</p>
+          <p v-if="selectedAccount.authorized_at" class="mt-2 text-xs text-gray-500">授权时间 {{ formatDateTime(selectedAccount.authorized_at) }} · 并发 {{ selectedAccount.concurrency }}</p>
+          <p v-if="selectedAccount.expires_at" class="mt-2 text-xs text-amber-600">授权到期 {{ formatDateTime(new Date(selectedAccount.expires_at * 1000).toISOString()) }}</p>
+          <p v-if="selectedAccount.supplier_tested_at"  class="mt-2 text-xs text-green-600">测试通过：{{ formatDateTime(selectedAccount.supplier_tested_at) }}</p>
         </div>
 
-        <div class="grid gap-4 lg:grid-cols-3">
+        <div class="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(210px,1fr))]">
           <div v-if="pendingPricing(selectedAccount.id)" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
             <div class="font-medium">待审报价</div>
             <div class="mt-2 whitespace-pre-line text-xs leading-5">{{ pricingSummary(pendingPricing(selectedAccount.id)) }}</div>
@@ -209,7 +230,7 @@
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
           <div class="flex flex-col gap-1">
             <h3 class="text-sm font-medium text-gray-900 dark:text-white">批准策略</h3>
-            <p class="text-xs text-gray-500 dark:text-dark-400">批准后自动加入该供应商的 {{ platformLabel(selectedAccount.platform) }} 专属分组；这里只设置调度优先级和账号成本倍率。</p>
+            <p class="text-xs text-gray-500 dark:text-dark-400">批准后将加入该用户的 {{ platformLabel(selectedAccount.platform) }} 专属分组，按下方优先级调度。</p>
           </div>
           <div class="mt-3 grid gap-3 md:grid-cols-2">
             <label class="block">
@@ -220,7 +241,7 @@
                 placeholder="50"
                 type="number"
               />
-              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">数字越小越优先；默认 50。</span>
+              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">数字越小越优先，默认 50。</span>
             </label>
             <label class="block">
               <span class="text-xs font-medium text-gray-600 dark:text-dark-300">计费倍率</span>
@@ -231,7 +252,7 @@
                 type="number"
                 step="0.01"
               />
-              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">账号成本统计倍率；1 为原价，0 为不计费。</span>
+              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">账号成本统计倍率，1 为原价，0 为不计费。</span>
             </label>
           </div>
         </div>
@@ -239,17 +260,19 @@
       <template #footer>
         <div v-if="selectedAccount" class="flex flex-wrap justify-end gap-2">
           <button class="btn btn-secondary" @click="closeAccountDetail">关闭</button>
-          <template v-if="selectedAccount.approval_status === 'pending'">
+          <template v-if="selectedAccount.approval_status === 'pending' && selectedAccount.supplier_edit_request_status !== 'pending'">
             <button
               class="btn btn-primary"
-              :disabled="accountApproving || !canApproveSelectedAccount"
+              :disabled="accountApproving || !canApproveSelectedAccount || !pendingPricing(selectedAccount.id) || !!(selectedAccount.expires_at && selectedAccount.expires_at * 1000 <= Date.now())"
               @click="approveAccount(selectedAccount)"
             >
-              {{ accountApproving ? '批准中...' : '批准账号' }}
+              {{ accountApproving ? '批准中...' : '批准账号及报价' }}
             </button>
             <button class="btn btn-secondary text-red-600 hover:text-red-700" @click="rejectAccount(selectedAccount)">驳回账号</button>
           </template>
-          <template v-if="pendingPricing(selectedAccount.id)">
+          <button v-if="selectedAccount.approval_status === 'approved' && selectedAccount.schedulable && selectedAccount.group_ids?.length"
+            class="btn btn-primary" @click="createKey(selectedAccount)"><KeyRound />创建调用 Key</button>
+          <template v-if="selectedAccount.approval_status === 'approved' && pendingPricing(selectedAccount.id) && selectedAccount.supplier_edit_request_status !== 'pending'">
             <button class="btn btn-primary" :disabled="pricingApproving" @click="approvePricing(selectedAccount)">
               {{ pricingApproving ? '批准中...' : '批准报价' }}
             </button>
@@ -292,11 +315,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ArrowRight } from '@lucide/vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ArrowRight, CheckCircle2, KeyRound } from '@lucide/vue'
+import { useRouter } from 'vue-router'
 import MetricCard from '@/components/workspace/MetricCard.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
 import type { Account } from '@/types'
@@ -304,6 +329,29 @@ import type { SupplierProfile, SupplierStatus } from '@/api'
 import type { SupplierAccountPricingRevision, SupplierSettlementStatement } from '@/api/supplier'
 
 const appStore = useAppStore()
+const router = useRouter()
+const showProfiles = ref(false)
+const lastApproved = ref<Account | null>(null)
+
+function sourceLabel(account: Account) {
+  if (account.connection_kind === 'service_account') return '服务账号'
+  if (account.connection_kind === 'api') return '自有 API'
+  return account.type
+}
+
+function createKey(account: Account) {
+  const group = account.group_ids?.[0]
+  if (!group) return
+  void router.push({ path: '/keys', query: { supply: group } })
+}
+
+const pageSize = 20
+const profilePage = ref(1)
+const profileTotal = ref(0)
+const accountPage = ref(1)
+const accountTotal = ref(0)
+let profileSeq = 0
+let accountSeq = 0
 const profiles = ref<SupplierProfile[]>([])
 const status = ref<SupplierStatus | ''>('pending')
 const accountStatus = ref<'' | 'pending' | 'approved' | 'rejected' | 'returned'>('pending')
@@ -331,7 +379,7 @@ interface AccountActionConfig {
 
 const accountActionConfigs: Record<AccountActionKind, AccountActionConfig> = {
   'reject-account': {
-    title: '驳回供应商账号',
+    title: '驳回接入资源',
     description: '填写驳回原因后，这个账号会从待审核列表中移除。',
     placeholder: '请输入账号驳回原因',
     confirmText: '确认驳回',
@@ -339,27 +387,27 @@ const accountActionConfigs: Record<AccountActionKind, AccountActionConfig> = {
   },
   'return-account': {
     title: '批准退回修改',
-    description: '供应商将可以重新编辑并提交这个账号。',
+    description: '用户将可以重新编辑并提交这个账号。',
     placeholder: '请输入退回修改备注，可留空',
     confirmText: '确认退回',
     noteRequired: false
   },
   'reject-edit-request': {
     title: '驳回退回申请',
-    description: '供应商的退回修改申请会被驳回，账号保持当前状态。',
+    description: '用户的退回修改申请会被驳回，账号保持当前状态。',
     placeholder: '请输入驳回原因，可留空',
     confirmText: '确认驳回',
     noteRequired: false
   },
   'approve-pricing': {
-    title: '批准供应商报价',
+    title: '批准资源报价',
     description: '批准后报价会按生效时间启用；生效前仍使用原报价计费。',
     placeholder: '请输入报价审核备注，可留空',
     confirmText: '批准报价',
     noteRequired: false
   },
   'reject-pricing': {
-    title: '拒绝供应商报价',
+    title: '拒绝资源报价',
     description: '拒绝后这次报价不会生效，当前价格保持不变。',
     placeholder: '请输入拒绝原因',
     confirmText: '拒绝报价',
@@ -389,7 +437,7 @@ const activeAccountAction = computed<AccountActionConfig>(() => {
 const accountActionNoteInvalid = computed(() => activeAccountAction.value.noteRequired && !accountActionDialog.note.trim())
 const canApproveSelectedAccount = computed(() => {
   const supplier = selectedAccount.value?.supplier
-  return !supplier || supplier.account_submission_enabled === true || supplier.status === 'approved'
+  return !supplier || supplier.status === 'approved' || (supplier.status === 'pending' && supplier.account_submission_enabled === true)
 })
 const settlementSummary = computed(() => {
   return settlementStatements.value.reduce(
@@ -430,25 +478,44 @@ function formatSettlementAmount(value: number) {
 }
 
 async function loadProfiles() {
-  const data = await adminAPI.suppliers.listProfiles(1, 100, status.value)
-  profiles.value = data.items
+  const seq = ++profileSeq
+  try {
+    const data = await adminAPI.suppliers.listProfiles(profilePage.value, pageSize, status.value)
+    if (seq !== profileSeq) return
+    profileTotal.value = data.total
+    if (profilePage.value > 1 && !data.items.length) {
+      profilePage.value--
+      return
+    }
+    profiles.value = data.items
+  } catch (err) {
+    if (seq === profileSeq) appStore.showError(apiErrorMessage(err, '用户资料加载失败'))
+  }
 }
 
 async function loadAccounts() {
+  const seq = ++accountSeq
   try {
-    const data = await adminAPI.suppliers.listAccounts(1, 100, accountStatus.value)
+    const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, accountStatus.value)
+    if (seq !== accountSeq) return
+    accountTotal.value = data.total
+    if (accountPage.value > 1 && !data.items.length) {
+      accountPage.value--
+      return
+    }
+    if (lastApproved.value && !data.items.some(item => item.id === lastApproved.value?.id) && accountStatus.value === 'approved') {
+      lastApproved.value = null
+    }
     for (const account of data.items) {
+      revisionsByAccount[account.id] = account.pricing_revisions ?? []
       accountDrafts[account.id] = {
         priority: account.priority,
         rate_multiplier: account.rate_multiplier
       }
     }
     accounts.value = data.items
-    await Promise.all(data.items.map(async (account) => {
-      revisionsByAccount[account.id] = await adminAPI.suppliers.listPricingRevisions(account.id)
-    }))
-  } catch (err: any) {
-    appStore.showError(apiErrorMessage(err, '供应商账号加载失败'))
+  } catch (err) {
+    if (seq === accountSeq) appStore.showError(apiErrorMessage(err, '接入资源加载失败'))
   }
 }
 
@@ -464,7 +531,7 @@ async function loadSettlementSummary() {
 async function review(id: number, nextStatus: SupplierStatus, reviewNote = '') {
   try {
     await adminAPI.suppliers.reviewProfile(id, nextStatus, reviewNote)
-    appStore.showSuccess('供应商资料已更新')
+    appStore.showSuccess('用户资料已更新')
     await loadProfiles()
   } catch (err: any) {
     appStore.showError(err?.response?.data?.message || err?.message || '操作失败')
@@ -495,12 +562,12 @@ async function approveAccount(account: Account) {
   const draft = accountDrafts[account.id] || {}
   accountDetailError.value = ''
   if (!(account.supplier?.account_submission_enabled === true || account.supplier?.status === 'approved')) {
-    accountDetailError.value = '请先通过该供应商主体审核，再批准供应商账号。'
+    accountDetailError.value = '该用户的录入权限已暂停，请先核查用户资料。'
     return
   }
   accountApproving.value = true
   try {
-    await adminAPI.suppliers.approveAccount(account.id, {
+    lastApproved.value = await adminAPI.suppliers.approveAccount(account.id, {
       priority: draft.priority,
       rate_multiplier: draft.rate_multiplier,
       schedulable: true
@@ -613,7 +680,7 @@ async function approvePricing(account: Account) {
   pricingApproving.value = true
   try {
     await adminAPI.suppliers.approvePricingRevision(revision.id, '')
-    appStore.showSuccess('供应商报价已批准，将按生效时间启用')
+    appStore.showSuccess('资源报价已批准，将按生效时间启用')
     await loadAccounts()
     if (selectedAccount.value?.id === account.id) {
       selectedAccount.value = null
@@ -659,7 +726,7 @@ async function submitAccountAction() {
       appStore.showSuccess('账号已驳回')
     } else if (kind === 'return-account') {
       await adminAPI.suppliers.returnAccountForEdit(account.id, note)
-      appStore.showSuccess('账号已退回供应商修改')
+      appStore.showSuccess('账号已退回用户修改')
     } else if (kind === 'reject-edit-request') {
       await adminAPI.suppliers.rejectAccountEditRequest(account.id, note)
       appStore.showSuccess('退回修改申请已驳回')
@@ -670,7 +737,7 @@ async function submitAccountAction() {
         return
       }
       await adminAPI.suppliers.approvePricingRevision(revision.id, note)
-      appStore.showSuccess('供应商报价已批准，将按生效时间启用')
+      appStore.showSuccess('资源报价已批准，将按生效时间启用')
     } else if (kind === 'reject-pricing') {
       const revision = pendingPricing(account.id)
       if (!revision) {
@@ -678,7 +745,7 @@ async function submitAccountAction() {
         return
       }
       await adminAPI.suppliers.rejectPricingRevision(revision.id, note)
-      appStore.showSuccess('供应商报价已拒绝')
+      appStore.showSuccess('资源报价已拒绝')
     }
     accountActionDialog.show = false
     accountActionDialog.kind = null
@@ -699,9 +766,12 @@ function apiErrorMessage(err: any, fallback: string) {
   return err?.response?.data?.message || err?.response?.data?.detail || err?.message || fallback
 }
 
+watch(status, () => { profilePage.value = 1 }, { flush: 'sync' })
+watch(accountStatus, () => { accountPage.value = 1 }, { flush: 'sync' })
+watch([status, profilePage], loadProfiles, { immediate: true })
+watch([accountStatus, accountPage], loadAccounts, { immediate: true })
+
 onMounted(() => {
-  loadProfiles()
-  loadAccounts()
   loadSettlementSummary()
 })
 </script>

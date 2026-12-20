@@ -1,6 +1,6 @@
 # SupplyGate
 
-> 基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 改造的 AI API 中转与供应商接入平台。
+> 基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 的服务授权、调度与用量结算平台。
 
 <div align="center">
 
@@ -11,47 +11,40 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-LGPL_v3-blue.svg)](LICENSE)
 
-**让平台运营方管理用户、分组、计费和调度，同时允许第三方供应商提交自己的上游账号参与服务。**
+**普通用户提供服务账号或自有 API，管理员审核资源并创建调用 Key。**
 
 </div>
 
 ## 项目定位
 
-SupplyGate 保留了 Sub2API 的核心网关能力：用户通过平台生成的 API Key 调用 Claude、OpenAI、Gemini、Antigravity 等上游能力，平台负责鉴权、调度、计费、并发控制、用量记录和后台管理。
+普通用户登录后进入供给工作台，可授权自己有权提供的服务，查看运行状态、用量与结算，也可以随时撤回授权。管理员负责资源审核、分组、调用密钥和调度。网关沿用 Sub2API 的订阅、并发、鉴权、用量记录和计费机制。
 
-本项目在此基础上新增了供应商中心：供应商注册后提交主体资料，经管理员审核通过后，可以提交自有上游账号。账号必须先完成连通性预检和管理员审核，审核通过后才会进入调度池。这样平台不再只依赖运营方手工录入上游资源，而是可以形成可审核、可结算的供应商接入流程。
+二进制、模块名和 systemd 路径沿用 `sub2api`，发布镜像和 Docker Compose 使用 SupplyGate。
 
-代码模块名和二进制/systemd 安装路径仍保留 `sub2api` 命名，这是为了兼容上游项目结构和既有二进制部署；发布镜像和 Docker Compose 部署口径统一使用 SupplyGate。
+## 从录入到调用
 
-## 核心能力
+1. 普通用户登录。第一次进入工作台时系统自动建立个人供给资料。注册关闭时，管理员可以先在用户管理中创建普通用户。
+2. 在「录入任务」中选服务账号或自有 API，填写专用服务密钥，选择授权模型、并发数、截止时间和结算报价。每个模型会发起一次验证请求，可能产生费用。
+3. 管理员进入 `/admin/suppliers`，查看提供者、验证结果和价格。批准时，资源、分组和初始报价一起生效。管理员可以退回申请，由用户修改后重新提交。
+4. 点击「创建调用 Key」，核对自动选中的用户和平台分组，设置密钥名称、额度和有效期。分组中的已批准资源共享调度。客户端只使用管理员生成的网关 Key。
+5. 用户在账号池中撤回授权后，该资源停止接收新请求。历史用量和结算记录保留。同一分组有其他可用资源时，网关仍能调度它们。
 
-- **多协议网关**：支持 Claude Messages、OpenAI Responses / Chat Completions / Images、Gemini v1beta、Antigravity 专用入口，并按分组平台自动路由。
-- **上游账号池**：支持 OAuth、API Key、Setup Token、AWS Bedrock、Google Service Account 等账号类型，具备代理、TLS 指纹、限额、过载冷却、粘性会话和连接池隔离等调度能力。
-- **用户与 API Key 分发**：用户注册、登录、资料管理、API Key 创建、IP 限制、用量查询、可用渠道展示。
-- **分组与计费**：按分组管理平台、倍率、订阅模式、余额扣费、并发限制、模型定价和用量聚合。
-- **供应商中心**：供应商资料审核、账号预检、账号审核、退回修改、结算报价、报价修订审核、供应商用量与结算视图。
-- **支付与运营**：内置易支付、支付宝、微信支付、Stripe，支持订单、套餐、兑换码、优惠码、邀请返利。
-- **管理后台**：用户、账号、分组、渠道定价、渠道监控、代理、公告、系统设置、备份恢复、运维监控、错误重试和系统日志。
-- **登录与安全**：邮箱注册登录、TOTP、LinuxDo Connect、微信、通用 OIDC、Turnstile、CSP、响应头过滤、URL 白名单。
+| 普通用户入口 | 用途 |
+| --- | --- |
+| `/supplier/dashboard` | 实时监控和平台负载 |
+| `/supplier/accounts` | 账号池、调价、撤回授权 |
+| `/supplier/tasks` | 录入任务、审核状态与退回修改 |
+| `/supplier/usage` | 跑量结算与明细 |
+| `/supplier/settlements` | 结算单 |
+| `/tickets` | 工单 |
 
-## 供应商流程
+## 上线配置
 
-1. 供应商在注册页选择“供应商用户”，填写邮箱、密码和主体资料。
-2. 注册后可登录并维护供应商资料；未审核通过前不能提交或测试上游账号。
-3. 管理员在 `/admin/suppliers` 审核供应商主体资料。
-4. 已通过的供应商在 `/supplier/accounts` 提交上游账号，提交前必须完成模型连通性预检。
-5. 新账号默认不可调度，状态为待审核；管理员审核通过后才会绑定分组并进入调度池。
-6. 供应商可在看板查看账号、审核状态、模型用量、平台成本口径和供应商结算口径。
-7. 已通过账号支持结算报价修订；当前规则限制为每天 07:00-07:30 可提交一次，需管理员审核后生效。
-
-当前供应商账号支持范围：
-
-| 平台 | 账号类型 |
-|------|----------|
-| Anthropic / Claude | `oauth`、`setup-token`、`apikey`、`bedrock`、`service_account` |
-| OpenAI / Codex | `oauth`、`apikey` |
-| Gemini | `oauth`、`apikey`、`service_account` |
-| Antigravity | `oauth` |
+- 公网必须使用 HTTPS。反向代理应覆盖客户端传入的 `X-Forwarded-Proto`，向应用传递实际协议，并限制后端只接受可信代理连接。在 `server.trusted_proxies` 或 `SERVER_TRUSTED_PROXIES` 配置应用实际看到的代理 IP 或 CIDR。直连回环地址可用于本机开发。
+- 设置并备份固定的 `TOTP_ENCRYPTION_KEY`。新安装可用 `openssl rand -hex 32` 生成。已有部署应沿用原值。新授权使用独立派生的密钥加密。没有持久化加密配置时，服务拒绝保存新授权。不要把配置、密钥或数据库备份提交到 Git。
+- 服务账号只支持 OpenAI、Anthropic 和 Gemini 的官方 API。请在服务商处签发可撤销、限制模型和预算的专用密钥。平台不接收个人登录密码、Cookie 或会话令牌。
+- 自有 API 可选择官方地址或运营方核准的兼容 HTTPS 地址。使用 `SUPPLYGATE_API_ENDPOINTS` 增加地址，多项用英文逗号隔开，例如 `openai=https://api.example.com/v1,anthropic=https://claude.example.com`。如已启用全局上游地址白名单，也要将核准域名列入其中。变更后重建应用容器。
+- 升级前备份数据库和配置。旧版普通用户的调用 Key 会被网关拒绝，现有客户端需迁移到管理员创建的 Key。历史账号保留原有存储格式，需要迁移时由提供者撤回并重新授权。管理员的常规资源导出不包含用户提交的资源。
 
 ## 网关入口
 
@@ -180,7 +173,7 @@ cd backend && CGO_ENABLED=0 go build -tags embed -trimpath -o bin/server ./cmd/s
 
 ```text
 backend/        Go 后端、Ent schema、迁移、网关与业务服务
-frontend/       Vue 管理后台、用户端、供应商端
+frontend/       Vue 管理后台、普通用户供给工作台
 deploy/         Docker Compose、systemd、示例配置和部署脚本
 docs/           支付和后台集成相关文档
 assets/         README 与合作方展示素材
@@ -215,11 +208,9 @@ tools/          辅助检查脚本
 ## 从 Sub2API 的主要改造
 
 - 增加 `supplier_profiles`、供应商账号归属、账号审核状态和供应商结算报价修订。
-- 注册流程支持供应商类型，供应商注册时即提交主体资料。
-- 新增供应商端路由：`/supplier/dashboard`、`/supplier/accounts`、`/supplier/usage`、`/supplier/profile`。
-- 新增管理员供应商中心：供应商资料审核、供应商账号审核、退回修改、报价审核。
-- 供应商账号提交前必须通过服务端预检；审核通过前不会进入调度池。
-- 用量统计增加供应商归属和结算成本口径。
+- 普通用户可以直接维护自己的授权、报价和结算记录。原有供给资料的审核限制继续有效。
+- 管理员可集中审核资源与调价申请。网关只接受管理员拥有的调用密钥，按用户和平台隔离供给分组。
+- 网关记录供应方归属、平台计费和供给结算金额。
 
 ## 贡献
 

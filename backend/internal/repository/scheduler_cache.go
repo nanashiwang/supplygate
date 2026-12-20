@@ -70,6 +70,7 @@ return 1
 )
 
 type schedulerCache struct {
+	vault          *service.SupplyVault
 	rdb            *redis.Client
 	mgetChunkSize  int
 	writeChunkSize int
@@ -79,7 +80,7 @@ func NewSchedulerCache(rdb *redis.Client) service.SchedulerCache {
 	return newSchedulerCacheWithChunkSizes(rdb, defaultSchedulerSnapshotMGetChunkSize, defaultSchedulerSnapshotWriteChunkSize)
 }
 
-func newSchedulerCacheWithChunkSizes(rdb *redis.Client, mgetChunkSize, writeChunkSize int) service.SchedulerCache {
+func newSchedulerCacheWithChunkSizes(rdb *redis.Client, mgetChunkSize, writeChunkSize int) *schedulerCache {
 	if mgetChunkSize <= 0 {
 		mgetChunkSize = defaultSchedulerSnapshotMGetChunkSize
 	}
@@ -144,6 +145,7 @@ func (c *schedulerCache) GetSnapshot(ctx context.Context, bucket service.Schedul
 		if err != nil {
 			return nil, false, err
 		}
+		account.AttachSupplyVault(c.vault)
 		accounts = append(accounts, account)
 	}
 
@@ -217,7 +219,9 @@ func (c *schedulerCache) GetAccount(ctx context.Context, accountID int64) (*serv
 	if err != nil {
 		return nil, err
 	}
-	return decodeCachedAccount(val)
+	account, err := decodeCachedAccount(val)
+	account.AttachSupplyVault(c.vault)
+	return account, err
 }
 
 func (c *schedulerCache) SetAccount(ctx context.Context, account *service.Account) error {
@@ -437,6 +441,9 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		Priority:                account.Priority,
 		RateMultiplier:          account.RateMultiplier,
 		SupportedModels:         account.SupportedModels,
+		SupplierID:              account.SupplierID,
+		OwnerType:               account.OwnerType,
+		ApprovalStatus:          account.ApprovalStatus,
 		Status:                  account.Status,
 		LastUsedAt:              account.LastUsedAt,
 		ExpiresAt:               account.ExpiresAt,

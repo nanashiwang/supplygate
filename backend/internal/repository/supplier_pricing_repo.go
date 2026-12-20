@@ -282,12 +282,21 @@ func defaultSupplierPricingKind(kind string) string {
 // GetEffectivePricingRevisionAt, and the next scheduled change. Review order
 // and effective order can differ, so revision IDs only break ties.
 func (r *supplierRepository) PoolPricing(ctx context.Context, supplierID int64, accountIDs []int64) (map[int64][]service.SupplierAccountPricingRevision, error) {
+	return r.poolPricing(ctx, &supplierID, accountIDs)
+}
+
+// AdminPoolPricing is scoped to the page of accounts read by the review queue.
+func (r *supplierRepository) AdminPoolPricing(ctx context.Context, accountIDs []int64) (map[int64][]service.SupplierAccountPricingRevision, error) {
+	return r.poolPricing(ctx, nil, accountIDs)
+}
+
+func (r *supplierRepository) poolPricing(ctx context.Context, supplierID *int64, accountIDs []int64) (map[int64][]service.SupplierAccountPricingRevision, error) {
 	rows, err := r.sql.QueryContext(ctx, `
         SELECT `+supplierPricingRevisionColumns+`
         FROM (
             SELECT DISTINCT ON (account_id, status, (effective_at > NOW())) `+supplierPricingRevisionColumns+`
             FROM supplier_account_pricing_revisions
-            WHERE supplier_id = $1 AND account_id = ANY($2)
+            WHERE ($1::bigint IS NULL OR supplier_id = $1) AND account_id = ANY($2)
             ORDER BY account_id, status, (effective_at > NOW()),
                 CASE WHEN effective_at > NOW() THEN effective_at END ASC, effective_at DESC, id DESC
         ) AS revisions

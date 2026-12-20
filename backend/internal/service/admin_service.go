@@ -2266,6 +2266,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	// Operator adjustments must not redirect, copy, or extend a contributor's
+	// delegated access. Changes to a grant must go through re-submission.
+	if account.OwnerType == AccountOwnerTypeSupplier && (len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil ||
+		input.GroupIDs != nil || input.ExpiresAt != nil || input.AutoPauseOnExpired != nil || (input.Type != "" && input.Type != account.Type)) {
+		return nil, ErrSupplierAccountDenied
+	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
 
 	if input.Name != "" {
@@ -2417,13 +2423,16 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预加载账号平台信息（混合渠道检查需要）。
 	platformByID := map[int64]string{}
-	if needMixedChannelCheck {
+	if input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
 		accounts, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
 		}
 		for _, account := range accounts {
 			if account != nil {
+				if account.OwnerType == AccountOwnerTypeSupplier {
+					return nil, ErrSupplierAccountDenied
+				}
 				platformByID[account.ID] = account.Platform
 			}
 		}

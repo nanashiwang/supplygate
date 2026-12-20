@@ -12,11 +12,14 @@
           <Database v-if="tasks" /><ListChecks v-else />
           {{ t(tasks ? 'workspace.pool' : 'workspace.tasks') }}
         </RouterLink>
-        <button class="btn btn-primary" @click="startCreate">
+        <button class="btn btn-primary" :disabled="submissionPaused" @click="startCreate">
           <PlatformIcon v-if="load.platform" :platform="load.platform" /><Plus v-else />{{ t('pool.add') }}
         </button>
       </WorkspaceHeading>
 
+      <p v-if="submissionPaused" class="workspace-box text-sm">
+        {{ t('supply.paused') }} <RouterLink class="underline" to="/tickets">{{ t('workspace.tickets') }}</RouterLink>
+      </p>
       <div v-if="!tasks" class="workspace-grid five">
         <MetricCard compact :label="t('pool.total')" :value="current ? formatCount(current.accounts) : '—'" :unit="t('monitor.count')" />
         <MetricCard compact :label="t('pool.running')" :value="current ? formatCount(current.available) : '—'" :unit="t('monitor.count')" />
@@ -87,7 +90,8 @@
                   <div class="flex items-center gap-1.5">
                     <PlatformIcon :platform="account.platform" />{{ platformName(account.platform) }}
                   </div>
-                  <div class="workspace-caption mt-1">{{ accountTypes.find(item => item.id === account.type)?.name || account.type }}</div>
+                  <div class="workspace-caption mt-1">{{ account.connection_kind ? t('supply.' + account.connection_kind) : account.type }}</div>
+                  <div v-if="account.expires_at" class="workspace-caption mt-1">{{ t('supply.validUntil') }} {{ formatDateTime(new Date(account.expires_at * 1000).toISOString()) }}</div>
                 </td>
                 <td>
                   <span class="workspace-chip border-transparent" :class="approvalClass(account.approval_status)">{{ approvalLabel(account.approval_status) }}</span>
@@ -108,10 +112,11 @@
                 </td>
                 <td class="account-runtime"><SupplierAccountRuntimeStatus :account="account" /></td>
                 <td class="account-actions">
-                  <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" @click="startEdit(account)">{{ t('pool.edit') }}</button>
-                  <button v-else-if="account.approval_status === 'approved'" class="btn btn-secondary btn-sm" @click="openPricingChange(account)">{{ t('pool.changePrice') }}</button>
-                  <button v-else-if="account.supplier_edit_request_status !== 'pending'" class="btn btn-secondary btn-sm" @click="requestEdit(account)">{{ t('pool.requestEdit') }}</button>
+                  <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
+                  <button v-else-if="account.approval_status === 'approved'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="openPricingChange(account)">{{ t('pool.changePrice') }}</button>
+                  <button v-else-if="account.supplier_edit_request_status !== 'pending'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="requestEdit(account)">{{ t('pool.requestEdit') }}</button>
                   <span v-else class="workspace-caption">{{ t('pool.editPending') }}</span>
+                  <button class="ml-2 text-xs text-rose-600 hover:underline dark:text-rose-400" @click="withdrawTarget = account">{{ t('supply.withdraw') }}</button>
                 </td>
               </tr>
             </tbody>
@@ -120,20 +125,24 @@
         </div>
       </div>
 
-      <CreateAccountModal
-        :show="showCreate"
-        mode="supplier"
-        :title="editingAccount ? t('supplierQuote.resubmitTitle') : t('supplierQuote.create')"
-        :success-message="editingAccount ? t('supplierQuote.resubmitted') : t('supplierQuote.created')"
-        :proxies="[]"
-        :groups="[]"
-        :initial-account="editingAccount"
+      <SupplyConnectionDialog
+        v-if="showCreate"
+        :account="editingAccount"
         :initial-platform="load.platform"
-        :create-account="supplierAPI.createAccount"
-        :update-account="supplierAPI.updateAccount"
+        :pricing="editingAccount ? latestRevision(editingAccount.id)?.pricing : undefined"
         @close="closeModal"
-        @created="refresh"
+        @submitted="onSubmitted"
       />
+      <BaseDialog v-if="withdrawTarget" :show="true" :title="t('supply.withdraw')" width="narrow" @close="!withdrawing && (withdrawTarget = null)">
+        <p class="break-words font-medium">{{ withdrawTarget.name }}</p>
+        <p class="mt-2 text-sm leading-6 text-gray-500 dark:text-dark-300">{{ t('supply.withdrawHint') }}</p>
+        <template #footer>
+          <div class="flex justify-end gap-2">
+            <button class="btn btn-secondary" :disabled="withdrawing" @click="withdrawTarget = null">{{ t('common.cancel') }}</button>
+            <button class="btn btn-danger" :disabled="withdrawing" @click="withdraw">{{ t('supply.confirmWithdraw') }}</button>
+          </div>
+        </template>
+      </BaseDialog>
 
       <BaseDialog :show="showPricingDialog" :title="t('supplierQuote.change')" width="extra-wide" @close="closePricingDialog">
         <div class="space-y-4">
@@ -189,7 +198,8 @@ import LoadStatus from './components/LoadStatus.vue'
 import { formatAmount, formatCount } from '@/utils/supplierReport'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import { CreateAccountModal } from '@/components/account'
+import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import { useRouter } from 'vue-router'
 import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
 import { settlementPricing, perTokenToMTok, type SupplierPricingRow } from '@/utils/supplierPricing'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -203,6 +213,9 @@ import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/util
 const accounts = ref<Account[]>([])
 const showCreate = ref(false)
 const editingAccount = ref<Account | null>(null)
+const withdrawTarget = ref<Account | null>(null)
+const withdrawing = ref(false)
+const router = useRouter()
 const revisionsByAccount = ref<Record<number, SupplierAccountPricingRevision[]>>({})
 const showPricingDialog = ref(false)
 const pricingAccount = ref<Account | null>(null)
@@ -237,10 +250,11 @@ function runtimeInfoClass(tone: SupplierRuntimeTone): string {
   return 'text-gray-500 dark:text-dark-400'
 }
 
-const props = defineProps<{ tasks?: boolean }>()
+const props = defineProps<{ tasks?: boolean; connect?: boolean }>()
 const { t } = useI18n()
 const load = useWorkloadStore()
 const auth = useAuthStore()
+const submissionPaused = computed(() => !!auth.user?.supplier_status && !auth.user.has_supplier_access && auth.user.supplier_status !== 'approved')
 const current = computed(() => load.current)
 const scope = ref(props.tasks ? 'review' : 'pool')
 const tabs = computed(() => props.tasks ? [
@@ -250,11 +264,10 @@ const tabs = computed(() => props.tasks ? [
   { id: 'pool', label: t('pool.inPool') },
   { id: '', label: t('pool.all') }
 ])
-const accountTypes = [
-  { id: 'oauth', name: 'OAuth' }, { id: 'apikey', name: 'API Key' },
-  { id: 'setup-token', name: 'Setup Token' }, { id: 'upstream', name: 'Upstream' },
-  { id: 'bedrock', name: 'Bedrock' }, { id: 'service_account', name: 'Service Account' }
-]
+const accountTypes = computed(() => [
+  { id: 'service_account', name: t('supply.service_account') },
+  { id: 'api', name: t('supply.api') }
+])
 const statuses = computed(() => {
   const pool = ['available', 'limited', 'invalid', 'paused']
   const review = ['pending', 'returned', 'rejected']
@@ -321,6 +334,11 @@ watch(() => props.tasks, tasks => {
 watch(scope, () => { status.value = '' }, { flush: 'sync' })
 watch([scope, query, status, type, sort, () => load.platform], () => { page.value = 1 }, { flush: 'sync' })
 watch([page, scope, query, status, type, sort, () => load.platform], loadAccounts, { immediate: true })
+watch(() => props.connect, connect => {
+  if (!connect) return
+  if (!submissionPaused.value) startCreate()
+  void router.replace('/supplier/tasks')
+}, { immediate: true })
 onBeforeUnmount(() => pending?.abort())
 
 function startCreate() {
@@ -459,6 +477,31 @@ async function submitPricingChange() {
     appStore.showError(error.message || error.response?.data?.message || error.response?.data?.detail || t('supplierQuote.changeFailed'))
   } finally {
     pricingSubmitting.value = false
+  }
+}
+
+function onSubmitted(platform: Account['platform']) {
+  closeModal()
+  load.platform = platform
+  scope.value = 'review'
+  search.value = type.value = status.value = sort.value = ''
+  page.value = 1
+  if (!props.tasks) void router.push('/supplier/tasks')
+  refresh()
+}
+
+async function withdraw() {
+  if (!withdrawTarget.value || withdrawing.value) return
+  withdrawing.value = true
+  try {
+    await supplierAPI.withdrawAccount(withdrawTarget.value.id)
+    appStore.showSuccess(t('supply.withdrawn'))
+    withdrawTarget.value = null
+    refresh()
+  } catch {
+    appStore.showError(t('supply.withdrawFailed'))
+  } finally {
+    withdrawing.value = false
   }
 }
 

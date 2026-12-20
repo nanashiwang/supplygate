@@ -154,6 +154,8 @@ type AdminGroup struct {
 }
 
 type Account struct {
+	ConnectionKind                string         `json:"connection_kind,omitempty"`
+	AuthorizedAt                  string         `json:"authorized_at,omitempty"`
 	ID                            int64          `json:"id"`
 	Name                          string         `json:"name"`
 	Notes                         *string        `json:"notes"`

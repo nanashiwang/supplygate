@@ -193,6 +193,7 @@ type RateLimitCacheInvalidator interface {
 }
 
 type APIKeyService struct {
+	supply                *SupplierMarketplaceService
 	apiKeyRepo            APIKeyRepository
 	userRepo              UserRepository
 	groupRepo             GroupRepository
@@ -325,6 +326,35 @@ func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group 
 	return user.CanBindGroup(group.ID, group.IsExclusive)
 }
 
+// bindableSupplyGroup excludes empty platform groups created by the old market.
+// A gateway key always belongs to the operator, never to a contributor.
+func bindableSupplyGroup(user *User, group *Group) bool {
+	return user.IsAdmin() && group.SupplierProfileID != nil && group.IsActive() &&
+		group.IsSubscriptionType() && group.ActiveAccountCount > 0
+}
+
+// Bind only the selected group. Keep the subscription as the source of truth
+// for request limits, expiry and accounting in every gateway protocol.
+func (s *APIKeyService) authorizeKeyGroup(ctx context.Context, user *User, group *Group) error {
+	if group.SupplierProfileID != nil {
+		if !bindableSupplyGroup(user, group) {
+			return ErrGroupNotAllowed
+		}
+		if s.canUserBindGroup(ctx, user, group) {
+			return nil
+		}
+		if s.supply == nil {
+			return ErrGroupNotAllowed
+		}
+		_, err := s.supply.SubscribeGroup(ctx, user.ID, group.ID)
+		return err
+	}
+	if !s.canUserBindGroup(ctx, user, group) {
+		return ErrGroupNotAllowed
+	}
+	return nil
+}
+
 // Create 创建API Key
 func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIKeyRequest) (*APIKey, error) {
 	// 验证用户存在
@@ -355,8 +385,8 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 
 		// 检查用户是否可以绑定该分组
-		if !s.canUserBindGroup(ctx, user, group) {
-			return nil, ErrGroupNotAllowed
+		if err := s.authorizeKeyGroup(ctx, user, group); err != nil {
+			return nil, err
 		}
 	}
 
@@ -553,8 +583,8 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 			return nil, fmt.Errorf("get group: %w", err)
 		}
 
-		if !s.canUserBindGroup(ctx, user, group) {
-			return nil, ErrGroupNotAllowed
+		if err := s.authorizeKeyGroup(ctx, user, group); err != nil {
+			return nil, err
 		}
 
 		apiKey.GroupID = req.GroupID
@@ -767,6 +797,12 @@ func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([
 	// 过滤出用户有权限的分组
 	availableGroups := make([]Group, 0)
 	for _, group := range allGroups {
+		if group.SupplierProfileID != nil {
+			if bindableSupplyGroup(user, &group) {
+				availableGroups = append(availableGroups, group)
+			}
+			continue
+		}
 		if s.canUserBindGroupInternal(user, &group, subscribedGroupIDs) {
 			availableGroups = append(availableGroups, group)
 		}

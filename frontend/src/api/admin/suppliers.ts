@@ -5,6 +5,7 @@ import {
   normalizeSupplierPricingRevisions,
   type SupplierAccountPricingRevision,
   type SupplierProfile,
+  type SupplierPoolAccount,
   type SupplierSettlementStatement,
   type SupplierSettlementStatus,
   type SupplierStatus
@@ -58,10 +59,13 @@ export const suppliersAPI = {
     return data
   },
 
-  async listAccounts(page = 1, pageSize = 20, approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned'): Promise<PaginatedResponse<Account>> {
-    const { data } = await apiClient.get<PaginatedResponse<Account>>('/admin/supplier-accounts', {
+  async listAccounts(page = 1, pageSize = 20, approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned'): Promise<PaginatedResponse<SupplierPoolAccount>> {
+    const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/admin/supplier-accounts', {
       params: { page, page_size: pageSize, approval_status: approvalStatus || undefined }
     })
+    for (const item of data.items) {
+      item.pricing_revisions = normalizeSupplierPricingRevisions(item.pricing_revisions ?? [])
+    }
     return data
   },
 

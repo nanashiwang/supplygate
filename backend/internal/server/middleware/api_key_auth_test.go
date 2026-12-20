@@ -32,7 +32,7 @@ func TestSimpleModeBypassesQuotaCheck(t *testing.T) {
 	}
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -189,7 +189,7 @@ func TestAPIKeyAuthSetsGroupContext(t *testing.T) {
 	}
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -247,7 +247,7 @@ func TestAPIKeyAuthOverwritesInvalidContextGroup(t *testing.T) {
 	}
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -305,7 +305,7 @@ func TestAPIKeyAuthIPRestrictionDoesNotTrustSpoofedForwardHeaders(t *testing.T) 
 
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -356,7 +356,7 @@ func TestAPIKeyAuthTouchesLastUsedOnSuccess(t *testing.T) {
 
 	user := &service.User{
 		ID:          7,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -405,7 +405,7 @@ func TestAPIKeyAuthTouchLastUsedFailureDoesNotBlock(t *testing.T) {
 
 	user := &service.User{
 		ID:          8,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,
@@ -451,7 +451,7 @@ func TestAPIKeyAuthTouchesLastUsedInStandardMode(t *testing.T) {
 
 	user := &service.User{
 		ID:          9,
-		Role:        service.RoleUser,
+		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
 		Balance:     10,
 		Concurrency: 3,

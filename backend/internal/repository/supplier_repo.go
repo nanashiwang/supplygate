@@ -25,6 +25,18 @@ func NewSupplierRepository(client *dbent.Client, sqlDB *sql.DB) service.Supplier
 	return &supplierRepository{client: client, sql: sqlDB}
 }
 
+// Concurrent dashboard requests may all be the first visit. Never overwrite a
+// profile, especially a suspended one, if another request has already created it.
+func (r *supplierRepository) CreateWorkspaceIfMissing(ctx context.Context, userID int64) error {
+	_, err := r.sql.ExecContext(ctx, `INSERT INTO supplier_profiles
+		(user_id, company_name, status, account_submission_enabled)
+		SELECT id, '用户 #' || id, $2, TRUE FROM users
+		WHERE id = $1 AND role IN ($3, $4) AND status = $5 AND deleted_at IS NULL
+		ON CONFLICT (user_id) DO NOTHING`,
+		userID, service.SupplierStatusApproved, service.RoleUser, service.RoleSupplier, service.StatusActive)
+	return err
+}
+
 func (r *supplierRepository) UpsertProfile(ctx context.Context, profile *service.SupplierProfile) error {
 	if profile == nil {
 		return nil
@@ -144,9 +156,7 @@ func (r *supplierRepository) UpdateProfileStatus(ctx context.Context, id int64, 
 		SetReviewNote(reviewNote).
 		SetReviewedAt(now).
 		SetReviewedBy(reviewerID)
-	if status == service.SupplierStatusApproved {
-		update.SetAccountSubmissionEnabled(true)
-	}
+	update.SetAccountSubmissionEnabled(status == service.SupplierStatusApproved)
 	updated, err := update.Save(ctx)
 	if err != nil {
 		return nil, translatePersistenceError(err, service.ErrSupplierProfileNotFound, nil)

@@ -25,12 +25,15 @@ const createMockRouter = (): Router => {
 
   const routes: Partial<RouteRecordNormalized>[] = [
     { path: '/admin/dashboard', components: { default: mockImportFn } },
+    { path: '/admin/suppliers', components: { default: mockImportFn } },
+    { path: '/supplier/accounts', components: { default: mockImportFn } },
+    { path: '/supplier/tasks', components: { default: mockImportFn } },
     { path: '/admin/accounts', components: { default: mockImportFn } },
     { path: '/admin/users', components: { default: mockImportFn } },
     { path: '/admin/groups', components: { default: mockImportFn } },
     { path: '/admin/subscriptions', components: { default: mockImportFn } },
     { path: '/admin/redeem', components: { default: mockImportFn } },
-    { path: '/dashboard', components: { default: mockImportFn } },
+    { path: '/supplier/dashboard', components: { default: mockImportFn } },
     { path: '/keys', components: { default: mockImportFn } },
     { path: '/usage', components: { default: mockImportFn } },
     { path: '/redeem', components: { default: mockImportFn } },
@@ -79,7 +82,7 @@ describe('useRoutePrefetch', () => {
 
     it('应该正确识别非管理员路由', () => {
       const { _isAdminRoute } = useRoutePrefetch(mockRouter)
-      expect(_isAdminRoute('/dashboard')).toBe(false)
+      expect(_isAdminRoute('/supplier/dashboard')).toBe(false)
       expect(_isAdminRoute('/keys')).toBe(false)
       expect(_isAdminRoute('/usage')).toBe(false)
     })
@@ -96,7 +99,7 @@ describe('useRoutePrefetch', () => {
 
     it('普通用户 dashboard 应该返回正确的预加载配置', () => {
       const { _getPrefetchConfig } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/dashboard')
+      const route = createMockRoute('/supplier/dashboard')
       const config = _getPrefetchConfig(route)
 
       expect(config).toHaveLength(2)
@@ -194,8 +197,8 @@ describe('useRoutePrefetch', () => {
     })
 
     it('用户预加载映射表应该包含正确的路由', () => {
-      expect(_userPrefetchMap).toHaveProperty('/dashboard')
-      expect(_userPrefetchMap['/dashboard']).toHaveLength(2)
+      expect(_userPrefetchMap).toHaveProperty('/supplier/dashboard')
+      expect(_userPrefetchMap['/supplier/dashboard']).toHaveLength(2)
     })
   })
 
@@ -208,14 +211,14 @@ describe('useRoutePrefetch', () => {
       })
 
       const { triggerPrefetch, prefetchedRoutes } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/dashboard')
+      const route = createMockRoute('/supplier/dashboard')
 
       triggerPrefetch(route)
 
       // 等待超时执行
       await new Promise((resolve) => setTimeout(resolve, 2100))
 
-      expect(prefetchedRoutes.value.has('/dashboard')).toBe(true)
+      expect(prefetchedRoutes.value.has('/supplier/dashboard')).toBe(true)
     })
   })
 

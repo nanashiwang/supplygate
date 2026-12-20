@@ -17,16 +17,16 @@
     <div v-if="open" class="account-popup" :class="{ compact }">
       <div class="border-b px-3 py-2 text-sm">
         <p class="truncate font-medium">{{ user.email }}</p>
-        <div class="mt-1 flex items-center justify-between text-xs">
+        <div v-if="auth.isAdmin" class="mt-1 flex items-center justify-between text-xs">
           <span class="workspace-caption">{{ t('common.balance') }}</span>
           <span class="tabular-nums">${{ (user.balance || 0).toFixed(2) }}</span>
         </div>
       </div>
       <div class="space-y-0.5 p-1">
         <RouterLink to="/profile" class="sidebar-link" @click="close"><UserRound />{{ t('nav.profile') }}</RouterLink>
-        <RouterLink v-if="auth.hasSupplierProfile && !auth.isAdmin" to="/supplier/profile" class="sidebar-link" @click="close"><Building2 />{{ t('supplier.dashboard.profile') }}</RouterLink>
-        <RouterLink to="/keys" class="sidebar-link" @click="close"><KeyRound />{{ t('nav.apiKeys') }}</RouterLink>
-        <RouterLink v-if="!auth.isSimpleMode" to="/subscriptions" class="sidebar-link" @click="close"><CreditCard />{{ t('nav.mySubscriptions') }}</RouterLink>
+        <RouterLink v-if="!auth.isAdmin" to="/supplier/profile" class="sidebar-link" @click="close"><Building2 />{{ t('supplier.dashboard.profile') }}</RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/keys" class="sidebar-link" @click="close"><KeyRound />{{ t('workspace.gatewayKeys') }}</RouterLink>
+        <RouterLink v-if="auth.isAdmin && !auth.isSimpleMode" to="/subscriptions" class="sidebar-link" @click="close"><CreditCard />{{ t('nav.mySubscriptions') }}</RouterLink>
         <a v-if="auth.isAdmin" href="https://github.com/hlaym129-stack/supplygate" target="_blank" rel="noopener noreferrer" class="sidebar-link" @click="close"><ExternalLink />GitHub</a>
         <button class="sidebar-link" @click="toggleTheme">
           <Sun v-if="isDark" /><Moon v-else />{{ t(isDark ? 'nav.lightMode' : 'nav.darkMode') }}
@@ -61,8 +61,6 @@ const app = useAppStore()
 const user = computed(() => auth.user)
 const roleLabel = computed(() => {
   if (auth.isAdmin) return t('profile.administrator')
-  if (auth.isSupplier) return t('profile.supplier')
-  if (auth.hasSupplierProfile) return t('profile.supplier') + ' · ' + t('workspace.review')
   return t('profile.user')
 })
 const menu = ref<HTMLElement>()

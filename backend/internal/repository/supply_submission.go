@@ -1,0 +1,146 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
+	dbaccountgroup "github.com/Wei-Shaw/sub2api/ent/accountgroup"
+	dbgroup "github.com/Wei-Shaw/sub2api/ent/group"
+	dbsupplier "github.com/Wei-Shaw/sub2api/ent/supplierprofile"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+// A connection, its initial price and its routing scope must become visible
+// together. Keep cache writes outside the transaction and outbox writes inside.
+func (r *accountRepository) saveSupply(ctx context.Context, a *service.Account, previous string, save func(*accountRepository, *supplierRepository) error) error {
+	if a == nil || a.SupplierID == nil || a.OwnerType != service.AccountOwnerTypeSupplier {
+		return service.ErrSupplierAccountDenied
+	}
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	client := tx.Client()
+	if a.ApprovalStatus != service.AccountApprovalStatusRejected {
+		_, err := client.SupplierProfile.Query().Where(
+			dbsupplier.IDEQ(*a.SupplierID),
+			dbsupplier.Or(dbsupplier.StatusEQ(service.SupplierStatusApproved),
+				dbsupplier.And(dbsupplier.StatusEQ(service.SupplierStatusPending), dbsupplier.AccountSubmissionEnabledEQ(true))),
+		).ForShare().OnlyID(ctx)
+		if dbent.IsNotFound(err) {
+			return service.ErrSupplierAccountDenied
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if a.ID != 0 {
+		// Recheck ownership and state under lock, including the version read
+		// by the reviewer. A concurrent withdrawal or resubmission wins.
+		_, err := client.Account.Query().Where(
+			dbaccount.IDEQ(a.ID), dbaccount.SupplierIDEQ(*a.SupplierID),
+			dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.DeletedAtIsNil(),
+			dbaccount.ApprovalStatusEQ(previous), dbaccount.UpdatedAtEQ(a.UpdatedAt),
+		).ForUpdate().OnlyID(ctx)
+		if dbent.IsNotFound(err) {
+			return service.ErrSupplyReviewChanged
+		}
+		if err != nil {
+			return err
+		}
+	}
+	accounts := newAccountRepositoryWithSQL(client, client, nil)
+	if err := save(accounts, &supplierRepository{client: client, sql: client}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.syncSchedulerAccountSnapshot(ctx, a.ID)
+	return nil
+}
+
+func (r *accountRepository) SubmitSupply(ctx context.Context, a *service.Account, pricing *service.SupplierAccountPricingRevision) error {
+	return r.saveSupply(ctx, a, service.AccountApprovalStatusReturned, func(accounts *accountRepository, suppliers *supplierRepository) error {
+		if pricing == nil || pricing.SupplierID != *a.SupplierID || a.ApprovalStatus != service.AccountApprovalStatusPending || a.Schedulable || len(a.GroupIDs) != 0 {
+			return service.ErrSupplierAccountDenied
+		}
+		if a.ID == 0 {
+			if err := accounts.Create(ctx, a); err != nil {
+				return err
+			}
+		} else {
+			if err := accounts.Update(ctx, a); err != nil {
+				return err
+			}
+			if _, err := accounts.client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(a.ID)).Exec(ctx); err != nil {
+				return err
+			}
+			// A returned application may still have a pending quote. Preserve
+			// its history and release the single pending slot for the new one.
+			if _, err := accounts.sql.ExecContext(ctx, `UPDATE supplier_account_pricing_revisions
+				SET status = $2, review_note = '已由重新提交的报价替代', updated_at = NOW()
+				WHERE account_id = $1 AND status = $3`, a.ID, service.SupplierPricingRevisionStatusRejected, service.SupplierPricingRevisionStatusPending); err != nil {
+				return err
+			}
+		}
+		pricing.AccountID = a.ID
+		return suppliers.CreatePricingRevision(ctx, pricing)
+	})
+}
+
+func (r *accountRepository) ReviewSupply(ctx context.Context, a *service.Account, pricingID int64) error {
+	return r.saveSupply(ctx, a, service.AccountApprovalStatusPending, func(accounts *accountRepository, suppliers *supplierRepository) error {
+		if a.ID == 0 || a.ApprovedBy == nil || a.ApprovedAt == nil {
+			return service.ErrSupplyReviewChanged
+		}
+		var effectiveAt *time.Time
+		status := service.SupplierPricingRevisionStatusRejected
+		switch a.ApprovalStatus {
+		case service.AccountApprovalStatusApproved:
+			if pricingID <= 0 || len(a.GroupIDs) != 1 || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+				return service.ErrSupplyReviewChanged
+			}
+			groupID, err := accounts.client.Group.Query().Where(
+				dbgroup.IDEQ(a.GroupIDs[0]), dbgroup.SupplierProfileIDEQ(*a.SupplierID),
+				dbgroup.PlatformEQ(a.Platform), dbgroup.StatusEQ(service.StatusActive),
+				dbgroup.SubscriptionTypeEQ(service.SubscriptionTypeSubscription), dbgroup.DeletedAtIsNil(),
+			).ForShare().OnlyID(ctx)
+			if dbent.IsNotFound(err) {
+				return service.ErrSupplierDefaultGroupMissing
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := accounts.client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(a.ID)).Exec(ctx); err != nil {
+				return err
+			}
+			if err := accounts.client.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(groupID).SetPriority(1).Exec(ctx); err != nil {
+				return err
+			}
+			status = service.SupplierPricingRevisionStatusApproved
+			effectiveAt = a.ApprovedAt
+		case service.AccountApprovalStatusRejected:
+			a.Schedulable = false
+		default:
+			return service.ErrSupplyReviewChanged
+		}
+		if err := accounts.Update(ctx, a); err != nil {
+			return err
+		}
+		if pricingID == 0 {
+			return nil // Legacy application without a quote can only be rejected.
+		}
+		revision, err := suppliers.ReviewPricingRevision(ctx, pricingID, status, *a.ApprovedBy, a.RejectReason, effectiveAt)
+		if err != nil {
+			return err
+		}
+		if revision.AccountID != a.ID || revision.SupplierID != *a.SupplierID || revision.RevisionKind != service.SupplierPricingRevisionKindInitial {
+			return service.ErrSupplyReviewChanged
+		}
+		return nil
+	})
+}

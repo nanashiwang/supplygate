@@ -35,8 +35,8 @@
         v-if="docUrl" :href="docUrl" target="_blank" rel="noopener noreferrer"
         class="workspace-tool" :aria-label="t('nav.docs')"
       ><BookOpen /><span class="hidden xl:inline">{{ t('nav.docs') }}</span></a>
-      <RouterLink v-else :to="app.cachedPublicSettings?.home_content ? '/keys' : '/home#quick-start'" class="workspace-tool" :aria-label="t('workspace.apiDocs')">
-        <BookOpen /><span class="hidden xl:inline">{{ t('workspace.apiDocs') }}</span>
+      <RouterLink v-else :to="supplier ? '/supplier/tasks' : '/keys'" class="workspace-tool" :aria-label="t(supplier ? 'workspace.tasks' : 'workspace.gatewayKeys')">
+        <BookOpen /><span class="hidden xl:inline">{{ t(supplier ? 'workspace.tasks' : 'workspace.gatewayKeys') }}</span>
       </RouterLink>
     </div>
     <PlatformTabs v-if="filterable && narrow" class="basis-full" />
@@ -61,7 +61,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Activity, BookOpen, Building2, ChevronRight, Compass, CreditCard, Database, KeyRound, MessageSquareText, PanelLeft, ReceiptText } from '@lucide/vue'
+import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, KeyRound, MessageSquareText, PanelLeft, ReceiptText } from '@lucide/vue'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -78,11 +78,11 @@ const route = useRoute()
 const isMobile = useMediaQuery('(max-width: 1023px)')
 const narrow = useMediaQuery('(max-width: 1150px)')
 const docUrl = computed(() => sanitizeUrl(app.docUrl || '', { allowRelative: true }))
-const supplier = computed(() => !auth.isAdmin && auth.hasSupplierProfile)
+const supplier = computed(() => !auth.isAdmin)
 const guideOpen = ref(false)
 const guideItems = computed(() => [
   { to: '/supplier/profile', icon: Building2, label: 'supplier.dashboard.profile', note: 'guideProfile' },
-  ...(auth.isSupplier ? [{ to: '/supplier/accounts', icon: Database, label: 'workspace.pool', note: 'guidePool' }] : []),
+  { to: '/supplier/tasks', icon: Database, label: 'workspace.tasks', note: 'guidePool' },
   { to: '/supplier/dashboard', icon: Activity, label: 'monitor.title', note: 'guideLive' },
   { to: '/supplier/usage', icon: ReceiptText, label: 'workspace.usage', note: 'guideSettle' },
   { to: '/tickets', icon: MessageSquareText, label: 'workspace.tickets', note: 'guideHelp' }
@@ -90,19 +90,11 @@ const guideItems = computed(() => [
 const filterable = computed(() => supplier.value && [
   'SupplierDashboard', 'SupplierAccounts', 'SupplierTasks', 'SupplierUsage'
 ].includes(String(route.name)))
-const shortcuts = computed(() => {
-  if (auth.isSimpleMode) return []
-  if (auth.isAdmin) return [
-    { to: '/admin/dashboard', label: t('nav.dashboard'), icon: Activity },
-    { to: '/admin/accounts', label: t('nav.accounts'), icon: Database },
-    { to: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCard }
-  ]
-  return [
-    { to: '/dashboard', label: t('nav.dashboard'), icon: Activity },
-    { to: '/keys', label: t('nav.apiKeys'), icon: KeyRound },
-    { to: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCard }
-  ]
-})
+const shortcuts = computed(() => auth.isAdmin ? [
+  { to: '/admin/dashboard', label: t('nav.dashboard'), icon: Activity },
+  { to: '/admin/suppliers', label: t('workspace.suppliers'), icon: Database },
+  { to: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound }
+] : [])
 </script>
 
 <style scoped>

@@ -51,7 +51,7 @@ function refresh() {
   if (auth.user && visibility.value === 'visible') void load.refresh(auth.user.id)
 }
 const poll = useIntervalFn(refresh, workloadRefresh, { immediate: false })
-watch([() => auth.user?.id, () => auth.hasSupplierProfile && !auth.isAdmin, visibility],
+watch([() => auth.user?.id, () => !auth.isAdmin, visibility],
   ([id, supplier, visible]) => {
     if (!supplier || !id) load.reset()
     if (id && supplier && visible === 'visible') {

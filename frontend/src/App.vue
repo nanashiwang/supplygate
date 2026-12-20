@@ -56,11 +56,12 @@ watch(
   () => authStore.isAuthenticated,
   (isAuthenticated, oldValue) => {
     if (isAuthenticated) {
-      // User logged in: preload subscriptions and start polling
-      subscriptionStore.fetchActiveSubscriptions().catch((error) => {
-        console.error('Failed to preload subscriptions:', error)
-      })
-      subscriptionStore.startPolling()
+      if (authStore.isAdmin) {
+        subscriptionStore.fetchActiveSubscriptions().catch((error) => {
+          console.error('Failed to preload subscriptions:', error)
+        })
+        subscriptionStore.startPolling()
+      }
 
       // Announcements: new login vs page refresh restore
       if (oldValue === false) {

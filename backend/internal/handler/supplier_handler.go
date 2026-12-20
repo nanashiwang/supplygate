@@ -131,17 +131,7 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	type poolAccount struct {
-		*dto.Account
-		Pricing []*dto.SupplierAccountPricingRevision `json:"pricing_revisions,omitempty"`
-	}
-	items := make([]poolAccount, len(accounts))
-	for i := range accounts {
-		items[i].Account = dto.AccountFromService(&accounts[i].Account)
-		for j := range accounts[i].Pricing {
-			items[i].Pricing = append(items[i].Pricing, dto.SupplierAccountPricingRevisionFromService(&accounts[i].Pricing[j]))
-		}
-	}
+	items := dto.SupplierPoolAccountsFromService(accounts)
 	response.Success(c, response.PaginatedData{
 		Items:    items,
 		Total:    page.Total,
@@ -281,6 +271,23 @@ func (h *SupplierHandler) UpdateAccount(c *gin.Context) {
 		return
 	}
 	response.Success(c, dto.AccountFromService(account))
+}
+
+func (h *SupplierHandler) WithdrawAccount(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "invalid account id")
+		return
+	}
+	if response.ErrorFrom(c, h.supplierService.WithdrawAccount(c.Request.Context(), subject.UserID, id)) {
+		return
+	}
+	response.Success(c, gin.H{"withdrawn": true})
 }
 
 func (h *SupplierHandler) RequestAccountEdit(c *gin.Context) {

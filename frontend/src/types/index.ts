@@ -830,6 +830,8 @@ export interface TempUnschedulableStatus {
 }
 
 export interface Account {
+  connection_kind?: 'service_account' | 'api'
+  authorized_at?: string
   id: number
   name: string
   notes?: string | null

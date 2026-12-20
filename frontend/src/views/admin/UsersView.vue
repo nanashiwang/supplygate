@@ -35,18 +35,6 @@
               />
             </div>
 
-            <div v-if="visibleFilters.has('user_type')" class="w-full sm:w-36">
-              <Select
-                v-model="filters.user_type"
-                :options="[
-                  { value: '', label: '全部类型' },
-                  { value: 'regular', label: '普通用户' },
-                  { value: 'supplier', label: '供应商用户' }
-                ]"
-                @change="applyFilter"
-              />
-            </div>
-
             <!-- Status Filter (visible when enabled) -->
             <div v-if="visibleFilters.has('status')" class="w-full sm:w-32">
               <Select
@@ -310,15 +298,10 @@
             </span>
           </template>
 
-          <template #cell-user_type="{ row }">
-            <div class="flex flex-wrap items-center gap-2">
-              <span :class="['badge', resolveUserType(row) === 'supplier' ? 'badge-primary' : resolveUserType(row) === 'admin' ? 'badge-purple' : 'badge-gray']">
-                {{ userTypeLabel(row) }}
-              </span>
-              <span v-if="resolveUserType(row) === 'supplier' && row.supplier_status" class="badge badge-warning">
-                {{ supplierStatusLabel(row.supplier_status) }}
-              </span>
-            </div>
+          <template #cell-supply="{ row }">
+            <span v-if="row.role === 'admin'" class="workspace-caption">—</span>
+            <span v-else-if="row.has_supplier_access || !row.supplier_status" class="badge badge-success">可录入</span>
+            <span v-else class="badge badge-warning">暂停录入</span>
           </template>
 
           <template #cell-groups="{ row }">
@@ -720,38 +703,6 @@ const getAttributeValue = (userId: number, attrId: number): string => {
   return value
 }
 
-const resolveUserType = (user: AdminUser): 'admin' | 'regular' | 'supplier' => {
-  if (user.user_type) return user.user_type
-  if (user.role === 'admin') return 'admin'
-  return user.supplier_status ? 'supplier' : 'regular'
-}
-
-const userTypeLabel = (user: AdminUser): string => {
-  switch (resolveUserType(user)) {
-    case 'admin':
-      return '管理员'
-    case 'supplier':
-      return '供应商用户'
-    default:
-      return '普通用户'
-  }
-}
-
-const supplierStatusLabel = (status?: string | null): string => {
-  switch (status) {
-    case 'approved':
-      return '已通过'
-    case 'pending':
-      return '待审核'
-    case 'rejected':
-      return '已拒绝'
-    case 'returned':
-      return '已退回'
-    default:
-      return status || '-'
-  }
-}
-
 // All possible columns (for column settings)
 const allColumns = computed<Column[]>(() => [
   { key: 'email', label: t('admin.users.columns.user'), sortable: true },
@@ -761,7 +712,7 @@ const allColumns = computed<Column[]>(() => [
   // Dynamic attribute columns
   ...attributeColumns.value,
   { key: 'role', label: t('admin.users.columns.role'), sortable: true },
-  { key: 'user_type', label: '用户类型', sortable: false },
+  { key: 'supply', label: '资源录入', sortable: false },
   { key: 'groups', label: t('admin.users.columns.groups'), sortable: false },
   { key: 'subscriptions', label: t('admin.users.columns.subscriptions'), sortable: false },
   { key: 'balance', label: t('admin.users.columns.balance'), sortable: true },
@@ -920,7 +871,6 @@ const groupFilterOptions = computed(() => {
 // Filter values (role, status, and custom attributes)
 const filters = reactive({
   role: '',
-  user_type: '',
   status: '',
   group: ''  // group name for fuzzy match, '' = all
 })
@@ -950,7 +900,6 @@ const filterableAttributes = computed(() =>
 // Built-in filter definitions
 const builtInFilters = computed(() => [
   { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
-  { key: 'user_type', name: '用户类型', type: 'select' as const },
   { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
   { key: 'group', name: t('admin.users.columns.groups'), type: 'select' as const }
 ])
@@ -969,7 +918,6 @@ const loadSavedFilters = () => {
     if (savedValues) {
       const parsed = JSON.parse(savedValues)
       if (parsed.role) filters.role = parsed.role
-      if (parsed.user_type) filters.user_type = parsed.user_type
       if (parsed.status) filters.status = parsed.status
       if (parsed.group) filters.group = parsed.group
       if (parsed.attributes) {
@@ -989,7 +937,6 @@ const saveFiltersToStorage = () => {
     // Save filter values
     const values = {
       role: filters.role,
-      user_type: filters.user_type,
       status: filters.status,
       group: filters.group,
       attributes: activeAttributeFilters
@@ -1228,7 +1175,6 @@ const loadUsers = async () => {
       pagination.page_size,
       {
         role: filters.role as any,
-        user_type: filters.user_type as any,
         status: filters.status as any,
         search: searchQuery.value || undefined,
         group_name: filters.group || undefined,
@@ -1312,7 +1258,6 @@ const toggleBuiltInFilter = (key: string) => {
   if (visibleFilters.has(key)) {
     visibleFilters.delete(key)
     if (key === 'role') filters.role = ''
-    if (key === 'user_type') filters.user_type = ''
     if (key === 'status') filters.status = ''
     if (key === 'group') filters.group = ''
   } else {

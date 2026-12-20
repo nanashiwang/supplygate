@@ -31,8 +31,8 @@ func RegisterUserRoutes(
 			user.GET("/profile", h.User.GetProfile)
 			user.PUT("/password", h.User.ChangePassword)
 			user.PUT("", h.User.UpdateProfile)
-			user.GET("/aff", h.User.GetAffiliate)
-			user.POST("/aff/transfer", h.User.TransferAffiliateQuota)
+			user.GET("/aff", middleware.AdminOnly(), h.User.GetAffiliate)
+			user.POST("/aff/transfer", middleware.AdminOnly(), h.User.TransferAffiliateQuota)
 			user.POST("/account-bindings/email/send-code", h.User.SendEmailBindingCode)
 			user.POST("/account-bindings/email", h.User.BindEmailIdentity)
 			user.DELETE("/account-bindings/:provider", h.User.UnbindIdentity)
@@ -60,7 +60,9 @@ func RegisterUserRoutes(
 		}
 
 		// API Key管理
-		keys := authenticated.Group("/keys")
+		// 调用、订阅和消费数据属于管理员工作区。普通用户仅管理自己的供给和结算。
+		operator := authenticated.Group("", middleware.AdminOnly())
+		keys := operator.Group("/keys")
 		{
 			keys.GET("", h.APIKey.List)
 			keys.GET("/:id", h.APIKey.GetByID)
@@ -70,19 +72,19 @@ func RegisterUserRoutes(
 		}
 
 		// 用户可用分组（非管理员接口）
-		groups := authenticated.Group("/groups")
+		groups := operator.Group("/groups")
 		{
 			groups.GET("/available", h.APIKey.GetAvailableGroups)
 			groups.GET("/rates", h.APIKey.GetUserGroupRates)
 		}
 
 		// 用户可用渠道（非管理员接口）
-		channels := authenticated.Group("/channels")
+		channels := operator.Group("/channels")
 		{
 			channels.GET("/available", h.AvailableChannel.List)
 		}
 
-		marketplace := authenticated.Group("/marketplace")
+		marketplace := operator.Group("/marketplace")
 		{
 			marketplace.GET("/suppliers", h.SupplierMarketplace.ListSuppliers)
 			marketplace.GET("/suppliers/:supplierId", h.SupplierMarketplace.GetSupplierDetail)
@@ -91,7 +93,7 @@ func RegisterUserRoutes(
 		}
 
 		// 使用记录
-		usage := authenticated.Group("/usage")
+		usage := operator.Group("/usage")
 		{
 			usage.GET("", h.Usage.List)
 			usage.GET("/:id", h.Usage.GetByID)
@@ -111,14 +113,14 @@ func RegisterUserRoutes(
 		}
 
 		// 卡密兑换
-		redeem := authenticated.Group("/redeem")
+		redeem := operator.Group("/redeem")
 		{
 			redeem.POST("", h.Redeem.Redeem)
 			redeem.GET("/history", h.Redeem.GetHistory)
 		}
 
 		// 用户订阅
-		subscriptions := authenticated.Group("/subscriptions")
+		subscriptions := operator.Group("/subscriptions")
 		{
 			subscriptions.GET("", h.Subscription.List)
 			subscriptions.GET("/active", h.Subscription.GetActive)
@@ -127,7 +129,7 @@ func RegisterUserRoutes(
 		}
 
 		// 渠道监控（用户只读）
-		monitors := authenticated.Group("/channel-monitors")
+		monitors := operator.Group("/channel-monitors")
 		{
 			monitors.GET("", h.ChannelMonitor.List)
 			monitors.GET("/:id/status", h.ChannelMonitor.GetStatus)

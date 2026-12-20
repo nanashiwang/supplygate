@@ -33,4 +33,10 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/dashboard/stats"])
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/usage/summary"])
 	require.True(t, routes[http.MethodPost+" /api/v1/supplier/accounts"])
+	require.True(t, routes[http.MethodDelete+" /api/v1/supplier/accounts/:id"])
+	for route := range routes {
+		for _, forbidden := range []string{"/oauth", "/exchange-code", "/cookie-auth", "/refresh-token", "/generate-auth-url", "/groups", "/proxies"} {
+			require.NotContains(t, route, forbidden)
+		}
+	}
 }

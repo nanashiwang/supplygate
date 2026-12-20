@@ -18,6 +18,7 @@ type supplierApprovalAccountRepo struct {
 	boundAccountID int64
 	boundGroupIDs  []int64
 	bindCalls      int
+	pricingID      int64
 }
 
 func (r *supplierApprovalAccountRepo) GetByID(ctx context.Context, id int64) (*Account, error) {
@@ -27,6 +28,17 @@ func (r *supplierApprovalAccountRepo) GetByID(ctx context.Context, id int64) (*A
 	cp := *r.account
 	cp.GroupIDs = append([]int64(nil), r.account.GroupIDs...)
 	return &cp, nil
+}
+
+func (r *supplierApprovalAccountRepo) ReviewSupply(ctx context.Context, account *Account, pricingID int64) error {
+	r.pricingID = pricingID
+	if err := r.Update(ctx, account); err != nil {
+		return err
+	}
+	if account.ApprovalStatus == AccountApprovalStatusApproved {
+		return r.BindGroups(ctx, account.ID, account.GroupIDs)
+	}
+	return nil
 }
 
 func (r *supplierApprovalAccountRepo) Update(ctx context.Context, account *Account) error {
@@ -45,10 +57,8 @@ func (r *supplierApprovalAccountRepo) BindGroups(ctx context.Context, accountID 
 
 type supplierApprovalSupplierRepo struct {
 	SupplierRepository
-	pending      *SupplierAccountPricingRevision
-	profile      *SupplierProfile
-	reviewCalls  int
-	reviewStatus string
+	pending *SupplierAccountPricingRevision
+	profile *SupplierProfile
 }
 
 func (r *supplierApprovalSupplierRepo) UpdateProfileStatus(ctx context.Context, id int64, status string, reviewerID int64, reviewNote string) (*SupplierProfile, error) {
@@ -77,18 +87,6 @@ func (r *supplierApprovalSupplierRepo) GetPendingPricingRevision(ctx context.Con
 		return nil, ErrSupplierPricingNotFound
 	}
 	cp := *r.pending
-	return &cp, nil
-}
-
-func (r *supplierApprovalSupplierRepo) ReviewPricingRevision(ctx context.Context, revisionID int64, status string, reviewerID int64, reviewNote string, effectiveAt *time.Time) (*SupplierAccountPricingRevision, error) {
-	r.reviewCalls++
-	r.reviewStatus = status
-	cp := *r.pending
-	cp.ID = revisionID
-	cp.Status = status
-	cp.ReviewedBy = &reviewerID
-	cp.ReviewNote = reviewNote
-	cp.EffectiveAt = effectiveAt
 	return &cp, nil
 }
 
@@ -178,8 +176,7 @@ func TestApproveAccount_DefaultGroupByPlatform(t *testing.T) {
 	require.Equal(t, 1, accountRepo.bindCalls)
 	require.Equal(t, int64(7), accountRepo.boundAccountID)
 	require.Equal(t, []int64{8}, accountRepo.boundGroupIDs)
-	require.Equal(t, 1, supplierRepo.reviewCalls)
-	require.Equal(t, SupplierPricingRevisionStatusApproved, supplierRepo.reviewStatus)
+	require.Equal(t, supplierRepo.pending.ID, accountRepo.pricingID)
 }
 
 func TestApproveAccount_DefaultAnthropicGroupUsesFirstSortedStandardGroup(t *testing.T) {
@@ -264,7 +261,7 @@ func TestApproveAccount_NoDefaultGroupFailsWithoutMutation(t *testing.T) {
 	require.ErrorIs(t, err, ErrSupplierDefaultGroupMissing)
 	require.Nil(t, accountRepo.updated)
 	require.Zero(t, accountRepo.bindCalls)
-	require.Zero(t, supplierRepo.reviewCalls)
+	require.Zero(t, accountRepo.pricingID)
 }
 
 func TestReviewProfile_ApprovedEnsuresMarketplaceGroups(t *testing.T) {
@@ -359,4 +356,28 @@ func (r *supplierApprovalGroupRepo) BindAccountsToGroup(context.Context, int64, 
 }
 func (r *supplierApprovalGroupRepo) UpdateSortOrders(context.Context, []GroupSortOrderUpdate) error {
 	return nil
+}
+
+func TestSupplyReviewRequiresPendingUnexpiredApplication(t *testing.T) {
+	ctx := context.Background()
+	account := supplierApprovalAccount(PlatformOpenAI)
+	accounts := &supplierApprovalAccountRepo{account: account}
+	svc := newSupplierApprovalService(accounts, &supplierApprovalSupplierRepo{pending: supplierApprovalPendingRevision(account.ID)}, &supplierApprovalGroupRepo{})
+	account.ApprovalStatus = AccountApprovalStatusApproved
+	_, err := svc.ApproveAccount(ctx, account.ID, 501, SupplierAccountApprovalInput{})
+	require.ErrorIs(t, err, ErrSupplyReviewChanged)
+	_, err = svc.RejectAccount(ctx, account.ID, 501, "duplicate")
+	require.ErrorIs(t, err, ErrSupplyReviewChanged)
+	account.ApprovalStatus = AccountApprovalStatusPending
+	expired := time.Now().Add(-time.Hour)
+	account.ExpiresAt = &expired
+	_, err = svc.ApproveAccount(ctx, account.ID, 501, SupplierAccountApprovalInput{})
+	require.Error(t, err)
+	require.Nil(t, accounts.updated)
+	rejected, err := svc.RejectAccount(ctx, account.ID, 501, "授权到期")
+	require.NoError(t, err)
+	require.Equal(t, AccountApprovalStatusRejected, rejected.ApprovalStatus)
+	require.False(t, rejected.Schedulable)
+	require.Equal(t, int64(101), accounts.pricingID)
+	require.Zero(t, accounts.bindCalls)
 }

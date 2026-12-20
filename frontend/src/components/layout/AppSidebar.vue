@@ -9,7 +9,7 @@
       <RouterLink to="/home" :aria-label="appStore.siteName" @click="closeMobile"><BrandMark /></RouterLink>
       <div v-if="!sidebarCollapsed" class="sidebar-brand">
         <div class="truncate text-sm font-semibold">{{ appStore.siteName }}</div>
-        <div class="workspace-caption truncate">{{ t(isAdmin ? 'workspace.admin' : hasSupplierProfile ? 'workspace.supplier' : 'workspace.personal') }}</div>
+        <div class="workspace-caption truncate">{{ t(isAdmin ? 'workspace.admin' : 'workspace.supplier') }}</div>
       </div>
       <VersionBadge v-if="isAdmin && !sidebarCollapsed && !isMobile" :version="appStore.siteVersion" />
       <button v-if="isMobile" class="workspace-icon" :aria-label="t('common.close')" @click="closeMobile"><X /></button>
@@ -57,7 +57,7 @@
           </RouterLink>
         </template>
       </div>
-      <div v-if="hasSupplierProfile && !isAdmin && !sidebarCollapsed" class="sidebar-section">
+      <div v-if="!isAdmin && !sidebarCollapsed" class="sidebar-section">
         <div class="sidebar-section-title">{{ t('workspace.platforms') }}</div>
         <button
           v-for="source in platforms" :key="source.id"
@@ -74,11 +74,11 @@
     </nav>
 
     <div class="sidebar-bottom">
-      <RouterLink v-if="!sidebarCollapsed && !authStore.isSimpleMode && !appStore.backendModeEnabled" class="account-summary" to="/subscriptions" @click="closeMobile">
-        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-gray-900 text-white dark:bg-gray-100 dark:text-black"><CreditCard :size="16" /></span>
+      <RouterLink v-if="!isAdmin && !sidebarCollapsed" class="account-summary" to="/tickets" @click="closeMobile">
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gray-100 dark:bg-dark-700"><MessageSquareText :size="16" /></span>
         <span class="min-w-0 flex-1">
-          <span class="block truncate text-xs font-semibold">{{ t('nav.mySubscriptions') }}</span>
-          <span class="workspace-caption block truncate">{{ t('common.balance') }} · ${{ (authStore.user?.balance ?? 0).toFixed(2) }}</span>
+          <span class="block truncate text-xs font-semibold">{{ t('workspace.help') }}</span>
+          <span class="workspace-caption block truncate">{{ t('workspace.helpHint') }}</span>
         </span>
         <ArrowUpRight :size="14" />
       </RouterLink>
@@ -106,7 +106,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Activity, ArrowUpRight, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder, Gift,
   KeyRound, Layers, ListChecks, MessageSquareText, Network, Radio, ReceiptText, Server,
-  Settings, ShieldCheck, ShoppingBag, Tag, Ticket, UserRound, UsersRound, Wallet, X
+  Settings, ShieldCheck, ShoppingBag, Tag, Ticket, UsersRound, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { platforms, useWorkloadStore } from '@/stores/workload'
@@ -156,8 +156,6 @@ const isMobile = useMediaQuery('(max-width: 1023px)')
 const sidebarCollapsed = computed(() => !isMobile.value && appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
-const isSupplier = computed(() => authStore.isSupplier)
-const hasSupplierProfile = computed(() => authStore.hasSupplierProfile)
 
 const expandedGroups = ref<Set<string>>(new Set())
 
@@ -165,90 +163,18 @@ const expandedGroups = ref<Set<string>>(new Set())
 // which handles the opt-in vs opt-out fallback when settings haven't loaded
 // yet. Admin-only flags (not in public settings) stay inline below.
 const flagChannelMonitor = makeSidebarFlag(FeatureFlags.channelMonitor)
-const flagPayment = makeSidebarFlag(FeatureFlags.payment)
-const flagAffiliate = makeSidebarFlag(FeatureFlags.affiliate)
 const flagRiskControl = makeSidebarFlag(FeatureFlags.riskControl)
 const flagOpsMonitoring = () => adminSettingsStore.opsMonitoringEnabled
 const flagAdminPayment = () => adminSettingsStore.paymentEnabled
 
-// buildSelfNavItems 构造用户自己的导航项（用户端主菜单和管理员的"我的账户"子菜单共享这组声明）。
-// withDashboard=true 时包含仪表盘（用户端），false 时不含（管理员的个人区已经有独立仪表盘入口）。
-//
-// 条目顺序：密钥 → 用量 → 可用渠道 → 渠道状态 → 订阅/支付 → 兑换/资料。
-// 可用渠道紧挨渠道状态之上，让用户"先看自己能用什么、再看对应状态"。
-function buildSelfNavItems(withDashboard: boolean): NavItem[] {
-  const items: NavItem[] = []
-  if (withDashboard) {
-    items.push({ path: '/dashboard', label: t('nav.dashboard'), icon: Activity })
-  }
-  items.push(
-    { path: '/keys', label: t('nav.apiKeys'), icon: KeyRound },
-    { path: '/usage', label: t('nav.usage'), icon: ChartColumn, hideInSimpleMode: true },
-    { path: '/supplier-marketplace', label: t('nav.supplierMarketplace'), icon: Network, hideInSimpleMode: true },
-    { path: '/monitor', label: t('nav.channelStatus'), icon: Radio, featureFlag: flagChannelMonitor },
-    { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCard, hideInSimpleMode: true },
-    { path: '/purchase', label: t('nav.buySubscription'), icon: Wallet, hideInSimpleMode: true, featureFlag: flagPayment },
-    { path: '/orders', label: t('nav.myOrders'), icon: ReceiptText, hideInSimpleMode: true, featureFlag: flagPayment },
-    { path: '/redeem', label: t('nav.redeem'), icon: Gift, hideInSimpleMode: true },
-    { path: '/affiliate', label: t('nav.affiliate'), icon: UsersRound, hideInSimpleMode: true, featureFlag: flagAffiliate },
-    ...(withDashboard ? [{ path: '/tickets', label: t('workspace.tickets'), icon: MessageSquareText }] : []),
-    { path: '/profile', label: t('nav.profile'), icon: UserRound },
-    ...customMenuItemsForUser.value.map((item): NavItem => ({
-      path: `/custom/${item.id}`,
-      label: item.label,
-      icon: null,
-      iconSvg: item.icon_svg,
-    })),
-  )
-  return items
-}
-
-// finalizeNav 合并三重过滤：featureFlag 过滤 + simple 模式过滤。
-function finalizeNav(items: NavItem[]): NavItem[] {
-  const visible = applyFeatureFlags(items)
-  return authStore.isSimpleMode ? visible.filter(item => !item.hideInSimpleMode) : visible
-}
-
-// User navigation items (for regular users)
-const userNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems(true)))
-
-
-const supplierNavItems = computed((): NavItem[] => {
-  const profileItem = { path: '/supplier/profile', label: t('supplier.dashboard.profile'), icon: UserRound }
-  const ticketItem = { path: '/tickets', label: t('workspace.tickets'), icon: MessageSquareText }
-  if (!isSupplier.value) {
-    return [
-      { path: '/supplier/dashboard', label: t('supplier.dashboard.title'), icon: Activity },
-      { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn },
-      { path: '/supplier/settlements', label: t('workspace.bills'), icon: ReceiptText },
-      ticketItem,
-      profileItem,
-    ]
-  }
-  return finalizeNav([
-    { path: '/supplier/dashboard', label: t('supplier.dashboard.title'), icon: Activity },
-    { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
-    { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
-    { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn },
-    { path: '/supplier/settlements', label: t('workspace.bills'), icon: ReceiptText },
-    ticketItem,
-    { path: '/supplier-marketplace', label: t('nav.supplierMarketplace'), icon: Network, hideInSimpleMode: true },
-    profileItem
-  ])
-})
-
-// Personal navigation items (for admin's "My Account" section, without Dashboard).
-// Admins access 可用渠道 from this section just like regular users — there is no
-// separate admin entry, since the page is purely a user-facing view.
-const personalNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems(false)))
-
-// Custom menu items filtered by visibility
-const customMenuItemsForUser = computed(() => {
-  const items = appStore.cachedPublicSettings?.custom_menu_items ?? []
-  return items
-    .filter((item) => item.visibility === 'user')
-    .sort((a, b) => a.sort_order - b.sort_order)
-})
+const supplierNavItems = computed((): NavItem[] => [
+  { path: '/supplier/dashboard', label: t('monitor.title'), icon: Activity },
+  { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
+  { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
+  { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn },
+  { path: '/supplier/settlements', label: t('workspace.bills'), icon: ReceiptText },
+  { path: '/tickets', label: t('workspace.tickets'), icon: MessageSquareText }
+])
 
 const customMenuItemsForAdmin = computed(() => {
   return adminSettingsStore.customMenuItems
@@ -260,6 +186,8 @@ const customMenuItemsForAdmin = computed(() => {
 const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: Activity },
+    { path: '/admin/suppliers', label: t('workspace.suppliers'), icon: ListChecks },
+    { path: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartColumn, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersRound, hideInSimpleMode: true },
     { path: '/admin/groups', label: t('nav.groups'), icon: Folder, hideInSimpleMode: true },
@@ -275,7 +203,6 @@ const adminNavItems = computed((): NavItem[] => {
     },
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: Database },
-    { path: '/admin/suppliers', label: t('workspace.suppliers'), icon: UsersRound, hideInSimpleMode: true },
     { path: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/tickets', label: t('workspace.tickets'), icon: MessageSquareText },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: Bell },
@@ -303,7 +230,6 @@ const adminNavItems = computed((): NavItem[] => {
   // 简单模式下，在系统设置前插入 API密钥
   if (authStore.isSimpleMode) {
     const filtered = visible.filter(item => !item.hideInSimpleMode)
-    filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyRound })
     filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: Settings })
     for (const cm of customMenuItemsForAdmin.value) {
       filtered.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
@@ -359,15 +285,10 @@ const tourIds: Record<string, string> = {
   '/admin/redeem': 'sidebar-wallet'
 }
 
-const sections = computed(() => {
-  if (isAdmin.value) {
-    const groups = [{ name: '', items: adminNavItems.value }]
-    if (!authStore.isSimpleMode) groups.push({ name: t('nav.myAccount'), items: personalNavItems.value })
-    return groups
-  }
-  if (hasSupplierProfile.value) return [{ name: '', items: supplierNavItems.value }]
-  return appStore.backendModeEnabled ? [] : [{ name: '', items: userNavItems.value }]
-})
+const sections = computed(() => [{
+  name: '',
+  items: isAdmin.value ? adminNavItems.value : supplierNavItems.value
+}])
 
 function openPlatform(id: AccountPlatform) {
   load.platform = id

@@ -148,52 +148,30 @@ describe('RegisterView supplier signup', () => {
     })
   })
 
-  it('requires supplier company name before submitting', async () => {
+  it('shows one registration path without a supplier application', async () => {
     const wrapper = mountRegisterView()
     await flushPromises()
-
-    await wrapper.findAll('button[type="button"]').find((button) => button.text().includes('供应商用户'))!.trigger('click')
-    await wrapper.get('#email').setValue('supplier@example.com')
-    await wrapper.get('#password').setValue('secret-123')
-    await wrapper.get('form').trigger('submit.prevent')
-
-    expect(registerMock).not.toHaveBeenCalled()
-    expect(showErrorMock).toHaveBeenCalledWith('请输入供应商主体名称')
+    expect(wrapper.find('#email').exists()).toBe(true)
+    expect(wrapper.find('#password').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('注册类型')
+    expect(wrapper.find('[data-testid="register-supplier-company-name"]').exists()).toBe(false)
   })
 
-  it('submits supplier profile and redirects pending supplier to dashboard', async () => {
-    registerMock.mockImplementation(async () => {
-      authState.hasSupplierProfile = true
-      return {}
-    })
+  it('opens the supply dashboard after ordinary registration without a profile', async () => {
+    registerMock.mockResolvedValue({})
     const wrapper = mountRegisterView()
     await flushPromises()
-
-    await wrapper.findAll('button[type="button"]').find((button) => button.text().includes('供应商用户'))!.trigger('click')
     await wrapper.get('#email').setValue(' supplier@example.com ')
     await wrapper.get('#password').setValue('secret-123')
-    await wrapper.get('[data-testid="register-supplier-company-name"]').setValue('  Example Supplier  ')
-    await wrapper.get('[data-testid="register-supplier-contact-name"]').setValue('  Alice  ')
-    await wrapper.get('[data-testid="register-supplier-contact-email"]').setValue(' contact@example.com ')
-    await wrapper.get('[data-testid="register-supplier-contact-phone"]').setValue(' 13800000000 ')
-    await wrapper.get('[data-testid="register-supplier-notes"]').setValue('  OpenAI resources  ')
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
 
-    expect(registerMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        email: 'supplier@example.com',
-        password: 'secret-123',
-        account_type: 'supplier',
-        supplier_profile: {
-          company_name: 'Example Supplier',
-          contact_name: 'Alice',
-          contact_email: 'contact@example.com',
-          contact_phone: '13800000000',
-          notes: 'OpenAI resources',
-        },
-      })
-    )
+    expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'supplier@example.com',
+      password: 'secret-123',
+      account_type: 'user',
+    }))
+    expect(registerMock.mock.calls[0][0]).not.toHaveProperty('supplier_profile')
     expect(pushMock).toHaveBeenCalledWith('/supplier/dashboard')
   })
 })

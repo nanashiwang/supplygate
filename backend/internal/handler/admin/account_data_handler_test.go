@@ -275,3 +275,21 @@ func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
 	require.Len(t, adminSvc.createdAccounts, 1)
 	require.True(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
 }
+
+func TestExportExcludesContributedResources(t *testing.T) {
+	router, svc := setupAccountDataRouter()
+	svc.accounts = []service.Account{
+		{ID: 1, Name: "Operator", OwnerType: service.AccountOwnerTypePlatform, Credentials: map[string]any{"api_key": "platform-key"}},
+		{ID: 2, Name: "Provider", OwnerType: service.AccountOwnerTypeSupplier, Credentials: map[string]any{"api_key": "private-upstream"}},
+	}
+	for path, code := range map[string]int{"/api/v1/admin/accounts/data": 200, "/api/v1/admin/accounts/data?ids=2": 403} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, code, w.Code)
+		require.NotContains(t, w.Body.String(), "private-upstream")
+		if code == 200 {
+			require.Contains(t, w.Body.String(), "platform-key")
+		}
+	}
+}

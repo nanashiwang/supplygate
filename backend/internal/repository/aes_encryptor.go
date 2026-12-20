@@ -3,7 +3,9 @@ package repository
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -92,4 +94,21 @@ func (e *AESEncryptor) Decrypt(ciphertext string) (string, error) {
 	}
 
 	return string(plaintext), nil
+}
+
+// NewSupplyVault derives a separate application key. An auto-generated TOTP
+// key changes on restart, so never accept a durable grant under that key.
+func NewSupplyVault(cfg *config.Config) (*service.SupplyVault, error) {
+	if !cfg.Totp.EncryptionKeyConfigured {
+		return &service.SupplyVault{}, nil
+	}
+	root, err := hex.DecodeString(cfg.Totp.EncryptionKey)
+	if err != nil || len(root) != 32 {
+		return nil, fmt.Errorf("invalid supply key configuration")
+	}
+	key, err := hkdf.Key(sha256.New, root, nil, "supplygate/upstream/v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	return &service.SupplyVault{Encryptor: &AESEncryptor{key: key}}, nil
 }

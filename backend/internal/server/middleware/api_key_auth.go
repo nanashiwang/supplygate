@@ -108,6 +108,11 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
 			return
 		}
+		// 历史普通用户 Key 也不能绕过工作区权限，简易模式同样生效。
+		if !apiKey.User.IsAdmin() {
+			AbortWithError(c, 403, "ADMIN_KEY_REQUIRED", "An administrator gateway key is required")
+			return
+		}
 
 		// ── 4. SimpleMode → early return ─────────────────────────────
 
