@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
+
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
 	dbaccountgroup "github.com/Wei-Shaw/sub2api/ent/accountgroup"
@@ -143,4 +146,46 @@ func (r *accountRepository) ReviewSupply(ctx context.Context, a *service.Account
 		}
 		return nil
 	})
+}
+
+// LoadSupplyOAuth intentionally skips group and proxy lookups. The scheduler
+// may still hold an encrypted snapshot of a since-withdrawn authorization.
+func (r *accountRepository) LoadSupplyOAuth(ctx context.Context, id int64) (*service.Account, error) {
+	row, err := r.client.Account.Query().Where(
+		dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(), dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
+		dbaccount.PlatformEQ(service.PlatformGemini), dbaccount.TypeEQ(service.AccountTypeOAuth),
+		dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
+	).Only(ctx)
+	if err != nil {
+		return nil, translatePersistenceError(err, service.ErrAccountNotFound, nil)
+	}
+	account := accountEntityToService(row)
+	account.AttachSupplyVault(r.vault)
+	return account, nil
+}
+
+// Only replace the encrypted material read before contacting the provider.
+// A withdrawal, expiry or another refresh makes the compare-and-swap fail.
+func (r *accountRepository) RenewSupplyOAuth(ctx context.Context, id, supplierID int64, expected string, credentials map[string]any) error {
+	if expected == "" || credentials["supply_authorization_v1"] == nil {
+		return service.ErrSupplierAccountDenied
+	}
+	n, err := r.client.Account.Update().Where(
+		dbaccount.IDEQ(id), dbaccount.SupplierIDEQ(supplierID), dbaccount.DeletedAtIsNil(),
+		dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.PlatformEQ(service.PlatformGemini),
+		dbaccount.TypeEQ(service.AccountTypeOAuth), dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
+		dbaccount.StatusEQ(service.StatusActive), dbaccount.SchedulableEQ(true),
+		dbaccount.Or(dbaccount.ExpiresAtIsNil(), dbaccount.ExpiresAtGT(time.Now())),
+		func(sel *entsql.Selector) {
+			sel.Where(sqljson.ValueEQ(dbaccount.FieldCredentials, expected, sqljson.Path("supply_authorization_v1")))
+		},
+	).SetCredentials(credentials).Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return service.ErrSupplyReviewChanged
+	}
+	r.syncSchedulerAccountSnapshot(ctx, id)
+	return nil
 }

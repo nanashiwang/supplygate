@@ -26,7 +26,7 @@
 ## 从录入到调用
 
 1. 普通用户登录。第一次进入工作台时系统自动建立个人供给资料。注册关闭时，管理员可以先在用户管理中创建普通用户。
-2. 在「录入任务」中选服务账号或自有 API，填写专用服务密钥，选择授权模型、并发数、截止时间和结算报价。每个模型会发起一次验证请求，可能产生费用。
+2. 在「录入任务」点击「录入账号 / API」。选择「账号授权」后在 Google 授权自己的 Gemini API 项目，或选择「API 接入」并填写专用 API Key。选择可调用模型、并发数、截止时间和结算报价。每个模型会发起一次验证请求，可能产生费用。
 3. 管理员进入 `/admin/suppliers`，查看提供者、验证结果和价格。批准时，资源、分组和初始报价一起生效。管理员可以退回申请，由用户修改后重新提交。
 4. 点击「创建调用 Key」，核对自动选中的用户和平台分组，设置密钥名称、额度和有效期。分组中的已批准资源共享调度。客户端只使用管理员生成的网关 Key。
 5. 用户在账号池中撤回授权后，该资源停止接收新请求。历史用量和结算记录保留。同一分组有其他可用资源时，网关仍能调度它们。
@@ -55,8 +55,9 @@
 
 - 公网必须使用 HTTPS。反向代理应覆盖客户端传入的 `X-Forwarded-Proto`，向应用传递实际协议，并限制后端只接受可信代理连接。在 `server.trusted_proxies` 或 `SERVER_TRUSTED_PROXIES` 配置应用实际看到的代理 IP 或 CIDR。直连回环地址可用于本机开发。
 - 设置并备份固定的 `TOTP_ENCRYPTION_KEY`。新安装可用 `openssl rand -hex 32` 生成。已有部署应沿用原值。新授权使用独立派生的密钥加密。没有持久化加密配置时，服务拒绝保存新授权。不要把配置、密钥或数据库备份提交到 Git。
-- 服务账号只支持 OpenAI、Anthropic 和 Gemini 的官方 API。请在服务商处签发可撤销、限制模型和预算的专用密钥。平台不接收个人登录密码、Cookie 或会话令牌。
-- 自有 API 可选择官方地址或运营方核准的兼容 HTTPS 地址。使用 `SUPPLYGATE_API_ENDPOINTS` 增加地址，多项用英文逗号隔开，例如 `openai=https://api.example.com/v1,anthropic=https://claude.example.com`。如已启用全局上游地址白名单，也要将核准域名列入其中。变更后重建应用容器。
+- 「账号授权」复用 Sub2API 的 Gemini AI Studio Web 客户端。应用启动时从已有站点地址生成 `/supplier/oauth/callback`。若已有可用 Web 客户端，沿用 `GEMINI_OAUTH_CLIENT_ID` 和 `GEMINI_OAUTH_CLIENT_SECRET`。在 Google 登记完整的回调地址，例如 `https://starpool.vip/supplier/oauth/callback`。未配置时页面标记未启用，用户仍可选择 API 接入。详见[授权范围与启用条件](deploy/STARPOOL.md#账号授权与-api-接入)。
+- 「API 接入」支持 OpenAI、Anthropic 和 Gemini。请在服务商处签发可撤销、限制模型和预算的专用密钥。普通用户入口不接收个人登录密码、Cookie、会话或手动粘贴的 OAuth 令牌。
+- API 接入可选择官方地址或运营方核准的兼容 HTTPS 地址。使用 `SUPPLYGATE_API_ENDPOINTS` 增加地址，多项用英文逗号隔开，例如 `openai=https://api.example.com/v1,anthropic=https://claude.example.com`。如已启用全局上游地址白名单，也要将核准域名列入其中。变更后重建应用容器。
 - 升级前备份数据库和配置。旧版普通用户的调用 Key 会被网关拒绝，现有客户端需迁移到管理员创建的 Key。历史账号保留原有存储格式，需要迁移时由提供者撤回并重新授权。管理员的常规资源导出不包含用户提交的资源。
 
 ## 网关入口

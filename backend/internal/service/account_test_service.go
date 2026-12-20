@@ -979,7 +979,7 @@ func (s *AccountTestService) buildGeminiOAuthRequest(ctx context.Context, accoun
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+accessToken)
+		setGeminiOAuthHeaders(req, account, accessToken)
 		return req, nil
 	}
 

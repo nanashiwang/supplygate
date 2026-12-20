@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
@@ -48,14 +50,13 @@ func SupplyEndpoints() []SupplyEndpoint {
 
 var supplyModelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 
-// prepareSupplyConnection is applied to both the preflight and the durable
-// submission. Only dedicated, revocable service API keys are accepted. Nothing
-// from a client-provided extra map or a personal login session is persisted.
+// prepareSupplyConnection validates the API key path, including legacy
+// service_account submissions. A browser can never submit OAuth tokens here.
 func prepareSupplyConnection(input *SupplierAccountInput) error {
 	if !input.Authorized {
 		return supplierAccountInvalid("请确认你有权授权平台调用该服务")
 	}
-	if input.Type != AccountTypeAPIKey || (input.ConnectionKind != "service_account" && input.ConnectionKind != "api") {
+	if input.OAuthGrantID != "" || input.Type != AccountTypeAPIKey || (input.ConnectionKind != "service_account" && input.ConnectionKind != "api") {
 		return supplierAccountInvalid("请使用服务账号专用密钥或自有 API 授权")
 	}
 	if len(input.Credentials) != 2 {
@@ -76,6 +77,47 @@ func prepareSupplyConnection(input *SupplierAccountInput) error {
 	if selected == nil || (input.ConnectionKind == "service_account" && !selected.Official) {
 		return supplierAccountInvalid("请选择平台已核准的接口地址")
 	}
+	input.Credentials = map[string]any{"api_key": key, "base_url": selected.BaseURL}
+	return prepareSupplyParameters(input, key)
+}
+
+func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, input *SupplierAccountInput) error {
+	if input.ConnectionKind != "oauth" {
+		return prepareSupplyConnection(input)
+	}
+	if !input.Authorized || input.Platform != PlatformGemini || input.Type != AccountTypeOAuth ||
+		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil {
+		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
+	}
+	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
+	if err != nil {
+		return err
+	}
+	input.oauthGrant = &t.Tokens
+	input.Credentials = map[string]any{
+		"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
+		"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
+	}
+	return prepareSupplyParameters(input, input.OAuthGrantID)
+}
+
+// Only consume after ownership, test receipt, pricing and expiry checks pass.
+// GETDEL makes the final submission single-use even across multiple replicas.
+func (s *SupplierService) protectSubmission(ctx context.Context, userID int64, input SupplierAccountInput, account *Account) error {
+	if input.oauthGrant == nil {
+		return s.vault.protect(account)
+	}
+	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
+	if err != nil {
+		return err
+	}
+	if t.Tokens != *input.oauthGrant {
+		return errSupplyOAuthExpired
+	}
+	return s.vault.protectOAuth(account, &t.Tokens)
+}
+
+func prepareSupplyParameters(input *SupplierAccountInput, key string) error {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.Contains(input.Name, key) {
 		return supplierAccountInvalid("请填写 1 至 80 字的资源名称，请勿包含密钥")
@@ -97,7 +139,6 @@ func prepareSupplyConnection(input *SupplierAccountInput) error {
 	input.AutoPauseOnExpired = nil
 	input.SubmitNote = ""
 	input.Notes = nil
-	input.Credentials = map[string]any{"api_key": key, "base_url": selected.BaseURL}
 	input.Extra = map[string]any{"supply_kind": input.ConnectionKind, "supply_authorized_at": time.Now().UTC().Format(time.RFC3339)}
 	return nil
 }

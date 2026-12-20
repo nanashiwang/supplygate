@@ -18,6 +18,8 @@ func RegisterSupplierRoutes(
 	workspace.Use(gin.HandlerFunc(jwtAuth), middleware.SupplyWorkspace(h.SupplierService))
 
 	workspace.GET("/endpoints", func(c *gin.Context) { response.Success(c, service.SupplyEndpoints()) })
+	workspace.GET("/oauth/providers", h.Supplier.SupplyOAuthProviders)
+	workspace.POST("/oauth/cancel", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.CancelSupplyOAuth)
 	workspace.GET("/model-pricing", h.Supplier.ModelPricing)
 	workspace.GET("/profile", h.Supplier.GetProfile)
 	workspace.PUT("/profile", h.Supplier.ApplyProfile)
@@ -39,6 +41,8 @@ func RegisterSupplierRoutes(
 	{
 		supplier.GET("/models", h.Supplier.ListModels)
 		secure := supplier.Group("", middleware.SecureSupplyTransport(trustedProxies))
+		secure.POST("/oauth/start", h.Supplier.StartSupplyOAuth)
+		secure.POST("/oauth/complete", h.Supplier.CompleteSupplyOAuth)
 		secure.POST("/accounts/test", h.Supplier.TestAccount)
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)

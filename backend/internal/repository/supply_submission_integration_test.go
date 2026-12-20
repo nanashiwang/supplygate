@@ -89,3 +89,45 @@ func TestSupplySubmissionAndReviewAreAtomic(t *testing.T) {
 		FROM accounts WHERE id=$1`, grant.ID).Scan(&wiped))
 	require.True(t, wiped)
 }
+
+func TestSupplierOAuthRenewalMustNotRestoreWithdrawnGrant(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	accounts := newAccountRepositoryWithSQL(client, integrationDB, nil)
+	owners := NewSupplierRepository(client, integrationDB)
+	owner := mustCreateUser(t, client, &service.User{})
+	require.NoError(t, owners.CreateWorkspaceIfMissing(ctx, owner.ID))
+	profile, err := owners.GetProfileByUserID(ctx, owner.ID)
+	require.NoError(t, err)
+	credentials := func(blob string) map[string]any {
+		return map[string]any{
+			"base_url": "https://generativelanguage.googleapis.com", "supply_quota_project": "test-project",
+			"oauth_type": "ai_studio", "supply_authorization_v1": blob,
+		}
+	}
+	grant := &service.Account{
+		Name: "Gemini project", Platform: service.PlatformGemini, Type: service.AccountTypeOAuth,
+		OwnerType: service.AccountOwnerTypeSupplier, SupplierID: &profile.ID, Status: service.StatusActive,
+		ApprovalStatus: service.AccountApprovalStatusApproved, Concurrency: 1, Priority: 50, Schedulable: true,
+		Credentials: credentials("before"), SupportedModels: []string{"gemini-test"},
+		Extra: map[string]any{"supply_kind": "oauth"},
+	}
+	require.NoError(t, accounts.Create(ctx, grant))
+	active, err := accounts.LoadSupplyOAuth(ctx, grant.ID)
+	require.NoError(t, err)
+	require.Equal(t, grant.SupportedModels, active.SupportedModels)
+	require.Equal(t, "test-project", buildSchedulerMetadataAccount(*active).Credentials["supply_quota_project"])
+	require.ErrorIs(t, accounts.RenewSupplyOAuth(ctx, grant.ID, profile.ID+1, "before", credentials("foreign")), service.ErrSupplyReviewChanged)
+	require.NoError(t, accounts.RenewSupplyOAuth(ctx, grant.ID, profile.ID, "before", credentials("after")))
+	require.ErrorIs(t, accounts.RenewSupplyOAuth(ctx, grant.ID, profile.ID, "before", credentials("stale")), service.ErrSupplyReviewChanged)
+	active, err = accounts.LoadSupplyOAuth(ctx, grant.ID)
+	require.NoError(t, err)
+	require.Equal(t, "after", active.Credentials["supply_authorization_v1"])
+	require.NoError(t, accounts.WithdrawSupply(ctx, grant.ID, profile.ID))
+	require.ErrorIs(t, accounts.RenewSupplyOAuth(ctx, grant.ID, profile.ID, "after", credentials("withdrawn")), service.ErrSupplyReviewChanged)
+	_, err = accounts.LoadSupplyOAuth(ctx, grant.ID)
+	require.ErrorIs(t, err, service.ErrAccountNotFound)
+	var wiped bool
+	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT credentials = '{}'::jsonb AND deleted_at IS NOT NULL FROM accounts WHERE id=$1", grant.ID).Scan(&wiped))
+	require.True(t, wiped)
+}

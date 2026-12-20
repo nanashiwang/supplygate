@@ -40,7 +40,23 @@ export interface SupplierProfileInput {
   settlement_config?: Record<string, unknown>
 }
 
-export type SupplyKind = 'service_account' | 'api'
+export type SupplyKind = 'oauth' | 'api'
+
+export interface SupplyOAuthStart {
+  authorization_url: string
+  state: string
+}
+
+export interface SupplyOAuthGrant {
+  grant_id: string
+  project_id: string
+  expires_at: string
+}
+
+export interface SupplyOAuthProvider {
+  platform: AccountPlatform
+  redirect_uri: string
+}
 
 export interface SupplyEndpoint {
   platform: AccountPlatform
@@ -55,7 +71,8 @@ export interface SupplierAccountInput {
   notes?: string | null
   platform: AccountPlatform
   type: AccountType
-  credentials: Record<string, unknown>
+  credentials?: Record<string, unknown>
+  oauth_grant_id?: string
   extra?: Record<string, unknown>
   proxy_id?: number | null
   concurrency?: number
@@ -264,6 +281,27 @@ export function normalizeSupplierPricingRevisions(revisions: SupplierAccountPric
 export type SupplierPoolAccount = Account & { pricing_revisions?: SupplierAccountPricingRevision[] }
 
 export const supplierAPI = {
+  async oauthProviders(): Promise<SupplyOAuthProvider[]> {
+    const { data } = await apiClient.get<SupplyOAuthProvider[]>('/supplier/oauth/providers')
+    return data
+  },
+
+  async startOAuth(projectID: string): Promise<SupplyOAuthStart> {
+    const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', {
+      platform: 'gemini', project_id: projectID, consent: true
+    })
+    return data
+  },
+
+  async completeOAuth(state: string, code: string): Promise<SupplyOAuthGrant> {
+    const { data } = await apiClient.post<SupplyOAuthGrant>('/supplier/oauth/complete', { state, code })
+    return data
+  },
+
+  async cancelOAuth(grantID: string): Promise<void> {
+    await apiClient.post('/supplier/oauth/cancel', { grant_id: grantID })
+  },
+
   async endpoints(): Promise<SupplyEndpoint[]> {
     const { data } = await apiClient.get<SupplyEndpoint[]>('/supplier/endpoints')
     return data

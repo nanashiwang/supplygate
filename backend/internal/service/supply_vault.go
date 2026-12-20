@@ -6,6 +6,7 @@ import (
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 )
 
 // SupplyVault uses a separate key from other application secrets. Only sealed
@@ -23,6 +24,7 @@ type supplyAuthorization struct {
 	Models     []string
 	ExpiresAt  int64
 	Key        string
+	OAuth      *supplyOAuthTokens `json:",omitempty"`
 }
 
 func (a *Account) supplyScope() supplyAuthorization {
@@ -46,6 +48,22 @@ func (v *SupplyVault) protect(a *Account) error {
 	if a.OwnerType != AccountOwnerTypeSupplier || a.Type != AccountTypeAPIKey || scope.SupplierID < 1 || scope.Key == "" || scope.BaseURL == "" || len(scope.Models) == 0 {
 		return ErrSupplierAccountInvalid
 	}
+	return v.seal(a, scope)
+}
+
+func (v *SupplyVault) protectOAuth(a *Account, tokens *supplyOAuthTokens) error {
+	scope := a.supplyScope()
+	if v == nil || v.Encryptor == nil || tokens == nil || tokens.Access == "" || tokens.Refresh == "" ||
+		tokens.ClientID == "" || !supplyProjectID.MatchString(tokens.Project) || a.OwnerType != AccountOwnerTypeSupplier ||
+		scope.SupplierID < 1 || a.Type != AccountTypeOAuth || a.Platform != PlatformGemini ||
+		scope.BaseURL != geminicli.AIStudioBaseURL || len(scope.Models) == 0 {
+		return ErrSupplierAccountInvalid
+	}
+	scope.OAuth = tokens
+	return v.seal(a, scope)
+}
+
+func (v *SupplyVault) seal(a *Account, scope supplyAuthorization) error {
 	data, err := json.Marshal(scope)
 	if err != nil {
 		return err
@@ -55,6 +73,10 @@ func (v *SupplyVault) protect(a *Account) error {
 		return err
 	}
 	a.Credentials = map[string]any{"base_url": scope.BaseURL, sealedSupplyKey: sealed}
+	if scope.OAuth != nil {
+		a.Credentials["oauth_type"] = "ai_studio"
+		a.Credentials["supply_quota_project"] = scope.OAuth.Project
+	}
 	a.AttachSupplyVault(v)
 	return nil
 }
@@ -68,24 +90,49 @@ func (a *Account) AttachSupplyVault(v *SupplyVault) {
 }
 
 func (a *Account) openSupplyKey(sealed string) string {
-	if a.supplyVault == nil || a.supplyVault.Encryptor == nil || a.OwnerType != AccountOwnerTypeSupplier || a.Type != AccountTypeAPIKey {
+	if a.Type != AccountTypeAPIKey {
 		return ""
 	}
-	if a.ApprovalStatus != AccountApprovalStatusApproved || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+	bound := a.openSupply(sealed)
+	if bound == nil || bound.OAuth != nil {
 		return ""
+	}
+	return bound.Key
+}
+
+func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
+	sealed, _ := a.Credentials[sealedSupplyKey].(string)
+	if sealed == "" || a.Type != AccountTypeOAuth || a.Platform != PlatformGemini ||
+		a.GetCredential("oauth_type") != "ai_studio" || a.GetCredential("project_id") != "" ||
+		a.GetCredential("base_url") != geminicli.AIStudioBaseURL || a.ProxyID != nil || a.Proxy != nil {
+		return nil
+	}
+	bound := a.openSupply(sealed)
+	if bound == nil || bound.OAuth == nil || bound.OAuth.Project != a.GetCredential("supply_quota_project") {
+		return nil
+	}
+	return bound.OAuth
+}
+
+func (a *Account) openSupply(sealed string) *supplyAuthorization {
+	if a.supplyVault == nil || a.supplyVault.Encryptor == nil || a.OwnerType != AccountOwnerTypeSupplier {
+		return nil
+	}
+	if a.ApprovalStatus != AccountApprovalStatusApproved || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+		return nil
 	}
 	data, err := a.supplyVault.Encryptor.Decrypt(sealed)
 	if err != nil {
-		return ""
+		return nil
 	}
 	var bound supplyAuthorization
 	if json.Unmarshal([]byte(data), &bound) != nil {
-		return ""
+		return nil
 	}
 	scope := a.supplyScope()
 	if bound.SupplierID != scope.SupplierID || bound.BaseURL != scope.BaseURL || bound.Platform != scope.Platform ||
 		bound.ExpiresAt != scope.ExpiresAt || !slices.Equal(bound.Models, scope.Models) {
-		return ""
+		return nil
 	}
-	return bound.Key
+	return &bound
 }

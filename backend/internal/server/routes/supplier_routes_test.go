@@ -34,7 +34,19 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/usage/summary"])
 	require.True(t, routes[http.MethodPost+" /api/v1/supplier/accounts"])
 	require.True(t, routes[http.MethodDelete+" /api/v1/supplier/accounts/:id"])
+	allowed := map[string]bool{
+		"GET /api/v1/supplier/oauth/providers": true,
+		"POST /api/v1/supplier/oauth/start":    true,
+		"POST /api/v1/supplier/oauth/complete": true,
+		"POST /api/v1/supplier/oauth/cancel":   true,
+	}
+	for route := range allowed {
+		require.True(t, routes[route], route)
+	}
 	for route := range routes {
+		if allowed[route] {
+			continue
+		}
 		for _, forbidden := range []string{"/oauth", "/exchange-code", "/cookie-auth", "/refresh-token", "/generate-auth-url", "/groups", "/proxies"} {
 			require.NotContains(t, route, forbidden)
 		}

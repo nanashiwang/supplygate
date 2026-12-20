@@ -80,6 +80,8 @@ type SupplierProfileInput struct {
 }
 
 type SupplierAccountInput struct {
+	OAuthGrantID       string `json:"oauth_grant_id,omitempty"`
+	oauthGrant         *supplyOAuthTokens
 	Authorized         bool                  `json:"authorized"`
 	ConnectionKind     string                `json:"connection_kind"`
 	Name               string                `json:"name"`
@@ -339,6 +341,7 @@ type SupplierService struct {
 	billingService     *BillingService
 	testTokenSecret    []byte
 	vault              *SupplyVault
+	oauth              *supplyOAuth
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {
@@ -556,6 +559,10 @@ func (s *SupplierService) ListDefaultModels(platform string, accountType string)
 }
 
 func (s *SupplierService) TestSupplierAccount(c *gin.Context, userID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {
+	return s.testSupply(c, userID, "create", 0, input)
+}
+
+func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation string, accountID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {
 	profile, err := s.supplierRepo.GetProfileByUserID(c.Request.Context(), userID)
 	if err != nil {
 		return nil, err
@@ -563,7 +570,7 @@ func (s *SupplierService) TestSupplierAccount(c *gin.Context, userID int64, inpu
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
 	}
-	if err := prepareSupplyConnection(&input.SupplierAccountInput); err != nil {
+	if err := s.prepareSupplyInput(c.Request.Context(), userID, &input.SupplierAccountInput); err != nil {
 		return nil, err
 	}
 	input.SupplierAccountInput = sanitizeSupplierAccountInput(input.SupplierAccountInput)
@@ -585,8 +592,6 @@ func (s *SupplierService) TestSupplierAccount(c *gin.Context, userID int64, inpu
 	}
 	now := time.Now()
 	expiresAt := now.Add(supplierTestTokenTTL)
-	operation := "create"
-	accountID := int64(0)
 	token, err := s.signSupplierTestToken(supplierTestTokenPayload{
 		SupplierID:      profile.ID,
 		Operation:       operation,
@@ -625,33 +630,7 @@ func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64
 	if account.ApprovalStatus != AccountApprovalStatusReturned {
 		return nil, ErrSupplierAccountDenied
 	}
-	result, err := s.TestSupplierAccount(c, userID, input)
-	if err != nil {
-		return nil, err
-	}
-	models, _ := validateAndNormalizeSupplierModels(input.SupportedModels)
-	profile, err := s.supplierRepo.GetProfileByUserID(c.Request.Context(), userID)
-	if err != nil {
-		return nil, err
-	}
-	expiresAt := time.Now().Add(supplierTestTokenTTL)
-	token, err := s.signSupplierTestToken(supplierTestTokenPayload{
-		SupplierID:      profile.ID,
-		Operation:       "update",
-		AccountID:       accountID,
-		Platform:        strings.TrimSpace(input.Platform),
-		Type:            strings.TrimSpace(input.Type),
-		CredentialsHash: supplierCredentialsHash(input.Credentials),
-		SupportedModels: models,
-		IssuedAtUnix:    result.TestedAt.Unix(),
-		ExpiresAtUnix:   expiresAt.Unix(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	result.TestToken = token
-	result.ExpiresAt = expiresAt
-	return result, nil
+	return s.testSupply(c, userID, "update", accountID, input)
 }
 
 func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int64, input SupplierAccountInput) (*Account, error) {
@@ -662,7 +641,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
 	}
-	if err := prepareSupplyConnection(&input); err != nil {
+	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
 	}
 	input = sanitizeSupplierAccountInput(input)
@@ -717,7 +696,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if input.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
 	}
-	if err := s.vault.protect(account); err != nil {
+	if err := s.protectSubmission(ctx, userID, input, account); err != nil {
 		return nil, err
 	}
 	if err := s.accountRepo.SubmitSupply(ctx, account, &SupplierAccountPricingRevision{
@@ -737,7 +716,10 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
-	if err := prepareSupplyConnection(&input); err != nil {
+	if !supplierAccountSubmissionEnabled(profile) {
+		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
+	}
+	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
 	}
 	input = sanitizeSupplierAccountInput(input)
@@ -796,7 +778,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.SupplierEditRequestedAt = nil
 	account.SupplierEditRequestReviewedAt = nil
 	account.SupplierEditRequestReviewedBy = nil
-	if err := s.vault.protect(account); err != nil {
+	if err := s.protectSubmission(ctx, userID, input, account); err != nil {
 		return nil, err
 	}
 	if err := s.accountRepo.SubmitSupply(ctx, account, &SupplierAccountPricingRevision{
@@ -829,6 +811,10 @@ func normalizeSupplierAccountApprovalStatus(status string) string {
 func validateSupplierAccountInput(input SupplierAccountInput) error {
 	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Platform) == "" || strings.TrimSpace(input.Type) == "" {
 		return supplierAccountInvalid("account name, platform, and type are required")
+	}
+	if input.oauthGrant != nil {
+		// Only prepareSupplyInput can supply this private, verified grant.
+		return nil
 	}
 	credentials := input.Credentials
 	if credentials == nil {
@@ -1119,6 +1105,7 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		concurrency = 1
 	}
 	return &Account{
+		supplyPreflight:    input.oauthGrant,
 		ID:                 0,
 		Name:               strings.TrimSpace(input.Name),
 		Notes:              normalizeAccountNotes(input.Notes),

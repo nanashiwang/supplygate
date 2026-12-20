@@ -17,7 +17,9 @@ import (
 )
 
 type Account struct {
-	supplyVault *SupplyVault
+	supplyVault     *SupplyVault
+	supplyPreflight *supplyOAuthTokens
+
 	ID          int64
 	Name        string
 	Notes       *string

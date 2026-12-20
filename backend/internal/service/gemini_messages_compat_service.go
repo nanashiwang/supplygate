@@ -710,7 +710,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 					return nil, "", err
 				}
 				upstreamReq.Header.Set("Content-Type", "application/json")
-				upstreamReq.Header.Set("Authorization", "Bearer "+accessToken)
+				setGeminiOAuthHeaders(upstreamReq, account, accessToken)
 				return upstreamReq, "x-request-id", nil
 			}
 		}
@@ -1241,7 +1241,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 					return nil, "", err
 				}
 				upstreamReq.Header.Set("Content-Type", "application/json")
-				upstreamReq.Header.Set("Authorization", "Bearer "+accessToken)
+				setGeminiOAuthHeaders(upstreamReq, account, accessToken)
 				return upstreamReq, "x-request-id", nil
 			}
 		}
@@ -2649,7 +2649,7 @@ func (s *GeminiMessagesCompatService) ForwardAIStudioGET(ctx context.Context, ac
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+accessToken)
+		setGeminiOAuthHeaders(req, account, accessToken)
 	default:
 		return nil, fmt.Errorf("unsupported account type: %s", account.Type)
 	}

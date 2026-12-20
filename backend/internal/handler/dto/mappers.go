@@ -253,7 +253,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	// Never return a contributor's authorization (including legacy tokens) or
 	// untrusted upstream error bodies through user, admin or nested account DTOs.
 	if a.OwnerType == service.AccountOwnerTypeSupplier || a.SupplierID != nil {
-		if kind, _ := a.Extra["supply_kind"].(string); kind == "api" || kind == "service_account" {
+		if kind, _ := a.Extra["supply_kind"].(string); kind == "api" || kind == "service_account" || kind == "oauth" {
 			out.ConnectionKind = kind
 			if value, ok := a.Extra["supply_authorized_at"].(string); ok {
 				if _, err := time.Parse(time.RFC3339, value); err == nil {

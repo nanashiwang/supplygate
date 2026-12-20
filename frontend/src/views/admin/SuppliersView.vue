@@ -338,8 +338,9 @@ const showProfiles = ref(false)
 const lastApproved = ref<Account | null>(null)
 
 function sourceLabel(account: Account) {
-  if (account.connection_kind === 'service_account') return '服务账号'
-  if (account.connection_kind === 'api') return '自有 API'
+  if (account.connection_kind === 'oauth') return '账号授权 · OAuth'
+  if (account.connection_kind === 'service_account') return '服务账号（旧版密钥）'
+  if (account.connection_kind === 'api') return 'API Key'
   return account.type
 }
 

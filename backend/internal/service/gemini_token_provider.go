@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -17,6 +19,7 @@ const (
 
 // GeminiTokenProvider manages access_token for Gemini OAuth and Vertex service account accounts.
 type GeminiTokenProvider struct {
+	supplyRefresh      singleflight.Group
 	accountRepo        AccountRepository
 	tokenCache         GeminiTokenCache
 	geminiOAuthService *GeminiOAuthService
@@ -60,6 +63,12 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		return p.getServiceAccountAccessToken(ctx, account)
 	}
 
+	if account.OwnerType == AccountOwnerTypeSupplier || account.SupplierID != nil {
+		if account.OwnerType != AccountOwnerTypeSupplier {
+			return "", errSupplyOAuthInactive
+		}
+		return p.supplyAccessToken(ctx, account)
+	}
 	cacheKey := GeminiTokenCacheKey(account)
 
 	// 1) Try cache first.

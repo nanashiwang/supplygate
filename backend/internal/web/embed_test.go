@@ -768,3 +768,23 @@ func BenchmarkFrontendServerServeIndexHTML(b *testing.B) {
 		server.serveIndexHTML(c)
 	}
 }
+
+func TestSupplyOAuthCallbackDoesNotCacheOrSendReferrer(t *testing.T) {
+	server, err := NewFrontendServer(&mockSettingsProvider{settings: map[string]string{"site_name": "StarPool"}})
+	require.NoError(t, err)
+	router := gin.New()
+	router.Use(server.Middleware())
+	for range 2 {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/supplier/oauth/callback?code=one-time-code&state=random", nil)
+		if cached := server.cache.Get(); cached != nil {
+			req.Header.Set("If-None-Match", cached.ETag)
+		}
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Equal(t, "no-referrer", w.Header().Get("Referrer-Policy"))
+		require.Empty(t, w.Header().Get("ETag"))
+		require.NotContains(t, w.Body.String(), "one-time-code")
+	}
+}

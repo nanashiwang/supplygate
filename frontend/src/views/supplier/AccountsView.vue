@@ -135,7 +135,8 @@
       />
       <BaseDialog v-if="withdrawTarget" :show="true" :title="t('supply.withdraw')" width="narrow" @close="!withdrawing && (withdrawTarget = null)">
         <p class="break-words font-medium">{{ withdrawTarget.name }}</p>
-        <p class="mt-2 text-sm leading-6 text-gray-500 dark:text-dark-300">{{ t('supply.withdrawHint') }}</p>
+        <p class="mt-2 text-sm leading-6 text-gray-500 dark:text-dark-300">{{ t(withdrawTarget.connection_kind === 'oauth' ? 'supply.oauthWithdrawHint' : 'supply.withdrawHint') }}</p>
+        <a v-if="withdrawTarget.connection_kind === 'oauth'" class="mt-2 inline-block text-sm underline" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">{{ t('supply.manageGoogle') }} ↗</a>
         <template #footer>
           <div class="flex justify-end gap-2">
             <button class="btn btn-secondary" :disabled="withdrawing" @click="withdrawTarget = null">{{ t('common.cancel') }}</button>
@@ -265,6 +266,7 @@ const tabs = computed(() => props.tasks ? [
   { id: '', label: t('pool.all') }
 ])
 const accountTypes = computed(() => [
+  { id: 'oauth', name: t('supply.oauth') },
   { id: 'service_account', name: t('supply.service_account') },
   { id: 'api', name: t('supply.api') }
 ])

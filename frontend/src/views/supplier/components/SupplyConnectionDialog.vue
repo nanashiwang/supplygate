@@ -1,63 +1,107 @@
 <template>
-  <BaseDialog :show="true" :title="t(account ? 'supplierQuote.resubmitTitle' : 'pool.add')" :width="step === 1 ? 'wide' : 'extra-wide'" @close="close">
+  <BaseDialog :show="true" :title="t(accountId ? 'supplierQuote.resubmitTitle' : 'pool.add')" :width="step === 1 ? 'wide' : 'extra-wide'" @close="close">
     <form id="supply-connection" class="space-y-5" autocomplete="off" @submit.prevent="proceed">
       <div class="steps" aria-live="polite">
         <span :class="{ current: step === 1 }"><i>1</i>{{ t('supply.connection') }}</span>
         <span class="h-px flex-1 bg-gray-200 dark:bg-dark-600" />
         <span :class="{ current: step === 2 }"><i>2</i>{{ t('supply.models') }}</span>
       </div>
-      <fieldset v-if="step === 1" class="min-w-0 space-y-4">
+      <fieldset v-if="step === 1" class="min-w-0 space-y-4" :disabled="saving">
         <div class="grid grid-cols-2 gap-2">
-          <button v-for="item in kinds" :key="item.id" type="button" class="choice" :aria-pressed="kind === item.id" @click="kind = item.id">
+          <button v-for="item in kinds" :key="item.id" type="button" class="choice" :aria-pressed="kind === item.id" @click="changeKind(item.id)">
             <span class="flex items-center gap-2 text-sm font-semibold">
               <component :is="item.icon" :size="16" />{{ t('supply.' + item.id) }}
+              <span v-if="item.id === 'oauth'" class="choice-tag">OAuth</span>
               <Check v-if="kind === item.id" :size="15" class="ml-auto" />
             </span>
-            <span class="workspace-caption mt-1.5 block leading-5">{{ t('supply.' + item.id + 'Hint') }}</span>
+            <span class="workspace-caption mt-1.5 block leading-5">{{ t(item.id === 'oauth' && oauthStatus === 'disabled' ? 'supply.oauthDisabled' : 'supply.' + item.id + 'Hint') }}</span>
           </button>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label>
-            <span class="input-label">{{ t('supply.name') }}</span>
-            <input v-model.trim="name" class="input" required maxlength="80" :placeholder="t('supply.nameHint')" />
-          </label>
-          <label>
-            <span class="input-label">{{ t('supply.platform') }}</span>
-            <select v-model="platform" class="input">
-              <option v-for="item in supportedPlatforms" :key="item" :value="item">{{ platformName(item) }}</option>
-            </select>
-          </label>
+        <div v-if="isOAuth && !canAuthorize" class="notice">
+          <ShieldCheck :size="17" class="mt-0.5 shrink-0" />
+          <div role="status">
+            <p class="mb-1 font-semibold">Google · Gemini API</p>
+            <p>{{ t(oauthStatusText) }}</p>
+            <button v-if="oauthStatus === 'failed'" type="button" class="mt-2 underline" @click="loadProviders">{{ t('supply.oauthRetry') }}</button>
+          </div>
         </div>
-        <label class="block">
-          <span class="input-label">{{ t('supply.endpoint') }}</span>
-          <select v-model="baseUrl" class="input" required :disabled="!choices.length">
-            <option v-for="item in choices" :key="item.base_url" :value="item.base_url">
-              {{ item.base_url }}{{ item.official ? ' · ' + t('supply.official') : '' }}
-            </option>
-          </select>
-          <span v-if="kind === 'api'" class="workspace-caption mt-1.5 block">{{ t('supply.endpointHint') }}</span>
-        </label>
-        <div class="grid grid-cols-[minmax(0,1fr)_100px] gap-3">
-          <label>
-            <span class="input-label">{{ t('supply.secret') }}</span>
-            <input v-model.trim="secret" type="password" class="input" required autocomplete="new-password" minlength="8" maxlength="1024"
-              :placeholder="t('supply.secretHint')" :disabled="!secure" spellcheck="false" />
-          </label>
-          <label>
-            <span class="input-label">{{ t('supply.limit') }}</span>
-            <input v-model.number="concurrency" class="input" type="number" required min="1" max="100" />
-          </label>
-        </div>
-        <div :class="['notice', { warning: !secure }]">
-          <ShieldCheck :size="16" class="mt-0.5 shrink-0" />
-          <span>{{ t(secure ? 'supply.privacy' : 'supply.https') }}</span>
-        </div>
+        <template v-else>
+          <div class="grid grid-cols-[minmax(0,1fr)_100px] gap-3">
+            <label>
+              <span class="input-label">{{ t('supply.name') }}</span>
+              <input v-model.trim="name" class="input" required maxlength="80" :placeholder="t('supply.nameHint')" />
+            </label>
+            <label>
+              <span class="input-label">{{ t('supply.limit') }}</span>
+              <input v-model.number="concurrency" class="input" type="number" required min="1" max="100" />
+            </label>
+          </div>
+          <template v-if="isOAuth">
+            <div class="oauth-panel">
+              <div class="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                <PlatformIcon platform="gemini" /> Google · Gemini API
+                <button v-if="grant" type="button" class="ml-auto text-xs font-normal underline" @click="discardGrant">
+                  {{ t('supply.oauthChange') }}
+                </button>
+              </div>
+              <p class="workspace-caption">{{ t('supply.oauthPlatforms') }}</p>
+              <label class="mt-3 block">
+                <span class="input-label">{{ t('supply.oauthProject') }}</span>
+                <input v-model.trim="project" :readonly="!!grant" class="input" required maxlength="30"
+                  placeholder="my-gemini-project" autocomplete="off" spellcheck="false" />
+              </label>
+              <p v-if="!grant" class="workspace-caption mt-1">{{ t('supply.oauthProjectHint') }}</p>
+              <p v-else class="mt-2 flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-300">
+                <Check :size="16" />{{ t('supply.oauthReady') }}
+              </p>
+            </div>
+            <div v-if="!grant" class="notice">
+              <ShieldCheck :size="16" class="mt-0.5 shrink-0" />
+              <div>
+                <p>{{ t('supply.oauthExplain') }}</p>
+                <label class="mt-2 flex cursor-pointer items-start gap-2 font-medium">
+                  <input v-model="oauthConsent" type="checkbox" required class="mt-0.5 shrink-0 accent-gray-900" />
+                  <span>{{ t('supply.oauthConsent') }}</span>
+                </label>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <label class="block">
+              <span class="input-label">{{ t('supply.platform') }}</span>
+              <select v-model="apiPlatform" class="input">
+                <option v-for="item in supportedPlatforms" :key="item" :value="item">{{ platformName(item) }}</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="input-label">{{ t('supply.endpoint') }}</span>
+              <select v-model="baseUrl" class="input" required :disabled="!choices.length">
+                <option v-for="item in choices" :key="item.base_url" :value="item.base_url">
+                  {{ item.base_url }}{{ item.official ? ' · ' + t('supply.official') : '' }}
+                </option>
+              </select>
+              <span class="workspace-caption mt-1 block">{{ t('supply.endpointHint') }}</span>
+            </label>
+            <label class="block">
+              <span class="input-label">{{ t('supply.secret') }}</span>
+              <input v-model.trim="secret" type="password" class="input" required autocomplete="new-password" minlength="8" maxlength="1024"
+                :placeholder="t('supply.secretHint')" :disabled="!secure" spellcheck="false" />
+            </label>
+            <div :class="['notice', { warning: !secure }]">
+              <ShieldCheck :size="16" class="mt-0.5 shrink-0" />
+              <span>{{ t(secure ? 'supply.privacy' : 'supply.https') }}</span>
+            </div>
+          </template>
+        </template>
       </fieldset>
 
       <fieldset v-else class="min-w-0 space-y-4" :disabled="saving">
         <div class="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
           <PlatformIcon :platform="platform" /><b class="break-all">{{ name }}</b>
-          <span class="workspace-caption break-all">{{ baseUrl }}</span>
+          <span class="workspace-caption break-all">{{ grant ? grant.project_id : baseUrl }}</span>
+          <span v-if="grant" class="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
+            <Check :size="15" />{{ t('supply.oauthReady') }}
+          </span>
         </div>
         <div>
           <label for="supply-model" class="input-label">{{ t('supplierQuote.supported') }}</label>
@@ -90,6 +134,7 @@
           {{ t('supply.expiry') }}
           <input v-model="expiry" class="input max-w-full sm:w-auto" type="datetime-local" />
         </label>
+        <p v-if="grant" class="workspace-caption">{{ t('supply.oauthDeadline', { time: grantDeadline }) }}</p>
         <label class="notice cursor-pointer">
           <input v-model="authorized" required type="checkbox" class="mt-0.5 shrink-0 accent-gray-900" />
           <span>{{ t('supply.consent') }}</span>
@@ -100,8 +145,11 @@
     <template #footer>
       <div class="flex items-center justify-end gap-2">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="step === 1 ? close() : back()">{{ t(step === 1 ? 'common.cancel' : 'supply.back') }}</button>
-        <button type="submit" form="supply-connection" class="btn btn-primary" :disabled="saving || prefilling || !secure || !baseUrl || (step === 2 && (!rows.length || !authorized))">
-          {{ t(saving ? 'supplierQuote.testing' : step === 1 ? 'supply.next' : 'supply.submit') }}<ArrowRight v-if="!saving" />
+        <button v-if="isOAuth && !canAuthorize && oauthStatus !== 'loading'" type="button" class="btn btn-primary" @click="changeKind('api')">
+          {{ t('supply.useApi') }}<ArrowRight />
+        </button>
+        <button v-else type="submit" form="supply-connection" class="btn btn-primary" :disabled="!canContinue">
+          {{ t(actionLabel) }}<ArrowRight v-if="!saving" />
         </button>
       </div>
     </template>
@@ -115,8 +163,9 @@ import { ArrowRight, Check, Cloud, KeyRound, Plus, ShieldCheck, X } from '@lucid
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
-import { supplierAPI, type SupplierAccountInput, type SupplyEndpoint, type SupplyKind } from '@/api/supplier'
+import { supplierAPI, type SupplierAccountInput, type SupplyEndpoint, type SupplyKind, type SupplyOAuthGrant } from '@/api/supplier'
 import { useAppStore } from '@/stores'
+import { beginSupplyOAuth, supplyCallbackURL, takeSupplyOAuthReturn } from '@/utils/supplyOAuth'
 import { platformName } from '@/stores/workload'
 import type { Account, AccountPlatform, ChannelModelPricing } from '@/types'
 import { perTokenToMTok, settlementPricing, type SupplierPricingRow } from '@/utils/supplierPricing'
@@ -129,51 +178,144 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; submitted: [platform: AccountPlatform] }>()
 const { t } = useI18n()
 const app = useAppStore()
-const kinds = [{ id: 'service_account', icon: Cloud }, { id: 'api', icon: KeyRound }] as const
+const kinds = [{ id: 'oauth', icon: Cloud }, { id: 'api', icon: KeyRound }] as const
 const supportedPlatforms: AccountPlatform[] = ['openai', 'anthropic', 'gemini']
 const initial = props.account?.platform || props.initialPlatform || 'openai'
 const secure = window.isSecureContext
-const kind = ref<SupplyKind>(props.account?.connection_kind ?? 'service_account')
-const platform = ref<AccountPlatform>(supportedPlatforms.includes(initial) ? initial : 'openai')
-const name = ref(props.account?.name || '')
-const concurrency = ref(props.account?.concurrency || 1)
+const callback = takeSupplyOAuthReturn()
+const draft = callback && callback.status !== 'invalid' ? callback.draft : undefined
+const accountId = props.account?.id ?? draft?.accountId
+const autoChoose = !callback && !props.account && (!props.initialPlatform || initial === 'gemini')
+const kind = ref<SupplyKind>(callback || props.account?.type === 'oauth' || autoChoose ? 'oauth' : 'api')
+let selectedManually = false
+const isOAuth = computed(() => kind.value === 'oauth')
+const apiPlatform = ref<AccountPlatform>(supportedPlatforms.includes(initial) ? initial : 'openai')
+const platform = computed<AccountPlatform>(() => isOAuth.value ? 'gemini' : apiPlatform.value)
+const name = ref(draft?.name ?? props.account?.name ?? '')
+const concurrency = ref(draft?.concurrency ?? props.account?.concurrency ?? 1)
 const endpoints = ref<SupplyEndpoint[]>([])
-const choices = computed(() => endpoints.value.filter(item =>
-  item.platform === platform.value && (kind.value === 'api' || item.official)
-))
+const choices = computed(() => endpoints.value.filter(item => item.platform === apiPlatform.value))
 const baseUrl = ref('')
 const secret = ref('')
+const project = ref(draft?.project ?? '')
+const grant = ref<SupplyOAuthGrant>()
+const grantDeadline = computed(() => grant.value ? new Date(grant.value.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+const oauthConsent = ref(false)
+const oauthStatus = ref<'loading' | 'ready' | 'wrongOrigin' | 'disabled' | 'failed'>('loading')
+const canAuthorize = computed(() => secure && oauthStatus.value === 'ready')
+const oauthStatusText = computed(() => !secure ? 'supply.https' : ({
+  loading: 'supply.oauthLoading', ready: 'supply.oauthReady', wrongOrigin: 'supply.oauthOrigin',
+  disabled: 'supply.oauthUnavailable', failed: 'supply.oauthNetwork'
+})[oauthStatus.value])
 const model = ref('')
 const models = ref<string[]>([])
-const rows = ref<SupplierPricingRow[]>((props.account?.supported_models ?? []).map(id =>
+const rows = ref<SupplierPricingRow[]>(draft?.rows ?? (props.account?.supported_models ?? []).map(id =>
   quote(id, props.pricing?.find(entry => entry.models.includes(id)))
 ))
 const availableModels = computed(() => models.value.filter(id => !rows.value.some(row => row.model === id)))
-const expiry = ref('')
+const expiry = ref(draft?.expiry ?? '')
 const authorized = ref(false)
 const step = ref(1)
 const error = ref('')
 const saving = ref(false)
 const prefilling = ref(false)
+const canContinue = computed(() => {
+  if (saving.value || prefilling.value || !secure) return false
+  if (step.value === 2 && (!rows.value.length || !authorized.value)) return false
+  if (!isOAuth.value) return !!baseUrl.value
+  return canAuthorize.value && (!!grant.value || (oauthConsent.value && step.value === 1))
+})
+const actionLabel = computed(() => {
+  if (saving.value) return step.value === 1 ? 'supply.oauthLoading' : 'supplierQuote.testing'
+  if (step.value === 2) return 'supply.submit'
+  return isOAuth.value && !grant.value ? 'supply.oauthStart' : 'supply.next'
+})
+let expiredTimer: ReturnType<typeof setTimeout> | undefined
+let unmounted = false
 
 watch(choices, options => { baseUrl.value = options[0]?.base_url ?? '' })
 watch([baseUrl, kind], () => {
   secret.value = ''
   authorized.value = false
 })
+watch(project, () => { oauthConsent.value = false })
 watch(platform, () => {
   rows.value = []
   models.value = []
   model.value = ''
 })
-onMounted(async () => {
+
+function discardGrant() {
+  clearTimeout(expiredTimer)
+  if (grant.value) void supplierAPI.cancelOAuth(grant.value.grant_id).catch(() => {})
+  grant.value = undefined
+  oauthConsent.value = false
+  authorized.value = false
+}
+
+function changeKind(next: SupplyKind) {
+  if (saving.value) return
+  selectedManually = true
+  if (next === kind.value) return
+  discardGrant()
+  error.value = ''
+  kind.value = next
+}
+
+async function loadProviders() {
+  oauthStatus.value = 'loading'
   try {
-    endpoints.value = await supplierAPI.endpoints()
+    const providers = await supplierAPI.oauthProviders()
+    const google = providers.find(p => p.platform === 'gemini')
+    oauthStatus.value = !google ? 'disabled' : google.redirect_uri === supplyCallbackURL() ? 'ready' : 'wrongOrigin'
   } catch {
-    error.value = t('workspace.loadFailed')
+    oauthStatus.value = 'failed'
   }
+}
+
+function expired() {
+  discardGrant()
+  step.value = 1
+  error.value = t('supply.oauthInvalid')
+}
+
+async function resumeOAuth() {
+  if (!callback) return
+  if (callback.status !== 'complete') {
+    error.value = t(callback.status === 'cancelled' ? 'supply.oauthCancelled' : 'supply.oauthInvalid')
+    return
+  }
+  try {
+    if (!canAuthorize.value) return
+    const result = await supplierAPI.completeOAuth(callback.state, callback.code)
+    grant.value = result
+    if (unmounted || result.project_id !== project.value) return expired()
+    const remaining = Date.parse(result.expires_at) - Date.now()
+    if (!(remaining > 0)) return expired()
+    expiredTimer = setTimeout(() => { if (!saving.value) expired() }, remaining)
+    showModels()
+  } catch {
+    error.value = t('supply.oauthFailed')
+  } finally {
+    callback.code = ''
+  }
+}
+
+onMounted(async () => {
+  saving.value = !!callback
+  void supplierAPI.endpoints().then(data => { endpoints.value = data }).catch(() => {
+    if (!isOAuth.value) error.value = t('workspace.loadFailed')
+  })
+  await loadProviders()
+  if (autoChoose && !selectedManually && !canAuthorize.value) kind.value = 'api'
+  if (!unmounted) await resumeOAuth()
+  saving.value = false
 })
-onBeforeUnmount(() => { secret.value = '' })
+onBeforeUnmount(() => {
+  unmounted = true
+  secret.value = ''
+  discardGrant()
+})
 
 function quote(id: string, price?: ChannelModelPricing): SupplierPricingRow {
   return {
@@ -232,17 +374,41 @@ function close() {
   emit('close')
 }
 
-async function proceed() {
-  if (!secure || saving.value || !baseUrl.value || !secret.value || !name.value) return
-  error.value = ''
-  if (step.value === 1) {
-    step.value = 2
-    const current = platform.value
-    supplierAPI.listModels(current, 'apikey').then(items => {
-      if (platform.value === current) models.value = items
-    }).catch(() => { models.value = [] })
+function showModels() {
+  step.value = 2
+  const current = platform.value
+  supplierAPI.listModels(current, isOAuth.value ? 'oauth' : 'apikey').then(items => {
+    if (platform.value === current) models.value = items
+  }).catch(() => { models.value = [] })
+}
+
+async function startAuthorization() {
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project.value)) {
+    error.value = t('supply.oauthProjectError')
     return
   }
+  saving.value = true
+  try {
+    const start = await supplierAPI.startOAuth(project.value)
+    if (!unmounted) beginSupplyOAuth(start, {
+      accountId, name: name.value, concurrency: concurrency.value, project: project.value, rows: rows.value, expiry: expiry.value
+    })
+  } catch {
+    error.value = t('supply.oauthFailed')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function proceed() {
+  if (!canContinue.value || !name.value || (!isOAuth.value && !secret.value)) return
+  error.value = ''
+  if (step.value === 1) {
+    if (isOAuth.value && !grant.value) return startAuthorization()
+    showModels()
+    return
+  }
+  if (isOAuth.value && (!grant.value || Date.parse(grant.value.expires_at) <= Date.now())) return expired()
   if (!authorized.value || prefilling.value || !rows.value.length) return
   if (model.value) {
     error.value = t('supply.unadded')
@@ -257,24 +423,30 @@ async function proceed() {
   try {
     const payload: SupplierAccountInput = {
       authorized: true, name: name.value, connection_kind: kind.value,
-      type: 'apikey', platform: platform.value, concurrency: concurrency.value,
-      credentials: { api_key: secret.value, base_url: baseUrl.value },
+      platform: platform.value, concurrency: concurrency.value,
+      ...(grant.value
+        ? { type: 'oauth', oauth_grant_id: grant.value.grant_id }
+        : { type: 'apikey', credentials: { api_key: secret.value, base_url: baseUrl.value } }),
       supported_models: rows.value.map(row => row.model),
       settlement_pricing: settlementPricing(rows.value, platform.value, t),
       expires_at: expiresAt
     }
-    const id = props.account?.id
+    const id = accountId
     const test = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
     if (!test.test_token) throw new Error(t('supply.submitFailed'))
     payload.test_token = test.test_token
     if (id) await supplierAPI.updateAccount(id, payload)
     else await supplierAPI.createAccount(payload)
+    grant.value = undefined
+    clearTimeout(expiredTimer)
     secret.value = ''
     app.showSuccess(t(id ? 'supplierQuote.resubmitted' : 'supplierQuote.created'))
     emit('submitted', platform.value)
   } catch (cause) {
-    const message = (cause as { message?: string })?.message
-    error.value = message && !message.includes(secret.value) ? message : t('supply.submitFailed')
+    const { message, reason } = cause as { message?: string; reason?: string }
+    if (grant.value && (reason === 'SUPPLY_OAUTH_EXPIRED' || Date.parse(grant.value.expires_at) <= Date.now())) return expired()
+    const hidden = grant.value?.grant_id || secret.value
+    error.value = message && !message.includes(hidden) ? message : t('supply.submitFailed')
   } finally {
     saving.value = false
   }
@@ -287,7 +459,14 @@ async function proceed() {
 .steps i { display: grid; place-items: center; height: 21px; width: 21px; border-radius: 50%; font-size: 12px; font-style: normal; background: var(--soft); }
 .steps .current { color: var(--ink); font-weight: 600; }
 .steps .current i { background: #18181b; color: white; }
-.choice { border: 1px solid var(--line); border-radius: 12px; text-align: left; padding: 13px; }
+.choice-tag { font-size: 10px; font-weight: 500; color: var(--muted); }
+.oauth-panel { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.choice { min-width: 0; border: 1px solid var(--line); border-radius: 12px; text-align: left; padding: 13px; }
+.choice > span:first-child { display: flex; flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .choice { padding: 10px; }
+  .choice-tag { display: none; }
+}
 .choice[aria-pressed=true] { border-color: currentColor; background: var(--soft); }
 .notice { align-items: flex-start; border-radius: 10px; padding: 12px; color: var(--muted); background: var(--soft); line-height: 1.65; font-size: 12px; }
 .warning { background: #fffbeb; color: #92400e; }
