@@ -342,6 +342,7 @@ type SupplierService struct {
 	testTokenSecret    []byte
 	vault              *SupplyVault
 	oauth              *supplyOAuth
+	personal           *personalOAuth
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {

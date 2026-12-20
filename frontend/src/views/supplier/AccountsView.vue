@@ -29,6 +29,7 @@
         <MetricCard compact :label="t('pool.yesterday')" :value="current ? formatAmount(current.yesterday_amount) : '—'" :hint="t('pool.yesterdayHint')" />
       </div>
       <LoadStatus v-if="load.failed" />
+      <PersonalOAuthLinks :key="auth.user?.id" ref="connections" :paused="submissionPaused" />
 
       <div>
         <div class="tabs">
@@ -129,9 +130,11 @@
         v-if="showCreate"
         :account="editingAccount"
         :initial-platform="load.platform"
+        :requested-provider="requestedProvider"
         :pricing="editingAccount ? latestRevision(editingAccount.id)?.pricing : undefined"
         @close="closeModal"
         @submitted="onSubmitted"
+        @linked="onLinked"
       />
       <BaseDialog v-if="withdrawTarget" :show="true" :title="t('supply.withdraw')" width="narrow" @close="!withdrawing && (withdrawTarget = null)">
         <p class="break-words font-medium">{{ withdrawTarget.name }}</p>
@@ -200,7 +203,8 @@ import { formatAmount, formatCount } from '@/utils/supplierReport'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
-import { useRouter } from 'vue-router'
+import PersonalOAuthLinks from './components/PersonalOAuthLinks.vue'
+import { useRouter, useRoute } from 'vue-router'
 import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
 import { settlementPricing, perTokenToMTok, type SupplierPricingRow } from '@/utils/supplierPricing'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -208,7 +212,7 @@ import SupplierAccountRuntimeStatus from './components/SupplierAccountRuntimeSta
 import { supplierAPI } from '@/api'
 import { useAppStore, useAuthStore } from '@/stores'
 import type { Account, ChannelModelPricing } from '@/types'
-import type { SupplierAccountPricingRevision } from '@/api/supplier'
+import type { SupplierAccountPricingRevision, SupplyOAuthPlatform } from '@/api/supplier'
 import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/utils/supplierAccountRuntime'
 
 const accounts = ref<Account[]>([])
@@ -217,6 +221,8 @@ const editingAccount = ref<Account | null>(null)
 const withdrawTarget = ref<Account | null>(null)
 const withdrawing = ref(false)
 const router = useRouter()
+const route = useRoute()
+const requestedProvider = ref<SupplyOAuthPlatform>()
 const revisionsByAccount = ref<Record<number, SupplierAccountPricingRevision[]>>({})
 const showPricingDialog = ref(false)
 const pricingAccount = ref<Account | null>(null)
@@ -255,6 +261,7 @@ const props = defineProps<{ tasks?: boolean; connect?: boolean }>()
 const { t } = useI18n()
 const load = useWorkloadStore()
 const auth = useAuthStore()
+const connections = ref<InstanceType<typeof PersonalOAuthLinks>>()
 const submissionPaused = computed(() => !!auth.user?.supplier_status && !auth.user.has_supplier_access && auth.user.supplier_status !== 'approved')
 const current = computed(() => load.current)
 const scope = ref(props.tasks ? 'review' : 'pool')
@@ -323,6 +330,7 @@ async function loadAccounts() {
 }
 
 function refresh() {
+  void connections.value?.refresh()
   void loadAccounts()
   if (auth.user) void load.refresh(auth.user.id)
 }
@@ -338,6 +346,8 @@ watch([scope, query, status, type, sort, () => load.platform], () => { page.valu
 watch([page, scope, query, status, type, sort, () => load.platform], loadAccounts, { immediate: true })
 watch(() => props.connect, connect => {
   if (!connect) return
+  const platform = route.query.oauth
+  requestedProvider.value = platform === 'openai' || platform === 'anthropic' || platform === 'gemini' ? platform : undefined
   if (!submissionPaused.value) startCreate()
   void router.replace('/supplier/tasks')
 }, { immediate: true })
@@ -482,6 +492,11 @@ async function submitPricingChange() {
   }
 }
 
+function onLinked() {
+  closeModal()
+  void connections.value?.refresh()
+}
+
 function onSubmitted(platform: Account['platform']) {
   closeModal()
   load.platform = platform
@@ -509,6 +524,7 @@ async function withdraw() {
 
 function closeModal() {
   showCreate.value = false
+  requestedProvider.value = undefined
   editingAccount.value = null
 }
 </script>

@@ -27,7 +27,7 @@ const (
 var (
 	supplyProjectID        = regexp.MustCompile("^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 	supplyOAuthID          = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
-	errSupplyOAuthNotReady = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_UNAVAILABLE", "暂未启用 Gemini OAuth，请联系管理员或使用 API 接入")
+	errSupplyOAuthNotReady = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_UNAVAILABLE", "本站暂未启用此平台的 OAuth，请联系管理员或使用 API 接入")
 	errSupplyOAuthExpired  = infraerrors.BadRequest("SUPPLY_OAUTH_EXPIRED", "授权已失效或已使用，请重新授权")
 	errSupplyOAuthExchange = infraerrors.BadRequest("SUPPLY_OAUTH_FAILED", "未能完成授权，请重新授权并确认所需权限")
 	errSupplyOAuthStore    = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_STORE", "授权服务暂时不可用，请稍后重试")
@@ -47,21 +47,26 @@ type supplyOAuth struct {
 	redirect string
 }
 
-func newSupplyOAuth(gemini *GeminiOAuthService, store SupplyOAuthStore, vault *SupplyVault, frontendURL string) *supplyOAuth {
+func supplyRedirect(frontendURL string) string {
 	// Only use the operator's existing site URL. Never trust a browser Host,
 	// a redirect_uri parameter or a forwarded host supplied by the client.
 	redirect := strings.TrimRight(strings.TrimSpace(frontendURL), "/") + supplyOAuthCallback
 	u, err := url.Parse(redirect)
 	if err != nil {
-		return nil
+		return ""
 	}
 	loopback := u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")
 	if u.Hostname() == "" || u.User != nil || u.Path != supplyOAuthCallback ||
 		redirect != u.Scheme+"://"+u.Host+supplyOAuthCallback ||
 		(u.Scheme != "https" && !loopback) {
-		return nil
+		return ""
 	}
-	if store == nil || vault == nil || vault.Encryptor == nil || gemini == nil || gemini.cfg == nil ||
+	return redirect
+}
+
+func newSupplyOAuth(gemini *GeminiOAuthService, store SupplyOAuthStore, vault *SupplyVault, frontendURL string) *supplyOAuth {
+	redirect := supplyRedirect(frontendURL)
+	if redirect == "" || store == nil || vault == nil || vault.Encryptor == nil || gemini == nil || gemini.cfg == nil ||
 		gemini.oauthClient == nil || !gemini.GetOAuthConfig().AIStudioOAuthEnabled {
 		return nil
 	}
@@ -71,13 +76,20 @@ func newSupplyOAuth(gemini *GeminiOAuthService, store SupplyOAuthStore, vault *S
 type SupplyOAuthProvider struct {
 	Platform    string `json:"platform"`
 	RedirectURI string `json:"redirect_uri"`
+	Mode        string `json:"mode,omitempty"`
 }
 
 func (s *SupplierService) SupplyOAuthProviders() []SupplyOAuthProvider {
-	if s.oauth == nil {
-		return []SupplyOAuthProvider{}
+	out := []SupplyOAuthProvider{}
+	for _, platform := range []string{PlatformOpenAI, PlatformAnthropic} {
+		if p := s.personal.provider(platform); p != nil {
+			out = append(out, SupplyOAuthProvider{Platform: platform, RedirectURI: p.redirect, Mode: p.mode})
+		}
 	}
-	return []SupplyOAuthProvider{{Platform: PlatformGemini, RedirectURI: s.oauth.redirect}}
+	if s.oauth != nil {
+		out = append(out, SupplyOAuthProvider{Platform: PlatformGemini, RedirectURI: s.oauth.redirect})
+	}
+	return out
 }
 
 type SupplyOAuthStart struct {
@@ -156,6 +168,12 @@ func (o *supplyOAuth) read(ctx context.Context, userID int64, stage, id string, 
 }
 
 func (s *SupplierService) StartSupplyOAuth(ctx context.Context, userID int64, platform, project string, consent bool) (*SupplyOAuthStart, error) {
+	if platform == PlatformOpenAI || platform == PlatformAnthropic {
+		if userID <= 0 || !consent || project != "" {
+			return nil, supplierAccountInvalid("请确认账号授权范围")
+		}
+		return s.personal.start(ctx, userID, platform)
+	}
 	o := s.oauth
 	if o == nil {
 		return nil, errSupplyOAuthNotReady

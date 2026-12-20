@@ -115,6 +115,8 @@ func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		suppliers.GET("", h.Admin.Supplier.ListProfiles)
 		suppliers.GET("/operations", h.Admin.Supplier.SupplyReport)
 		suppliers.GET("/operations/:id", h.Admin.Supplier.SupplyDetail)
+		suppliers.GET("/oauth", h.Admin.Supplier.ListOAuthLinks)
+		suppliers.POST("/oauth/:id/review", h.Admin.Supplier.ReviewOAuthLink)
 		suppliers.PUT("/:id/review", h.Admin.Supplier.ReviewProfile)
 	}
 

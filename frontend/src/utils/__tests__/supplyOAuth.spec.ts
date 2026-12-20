@@ -40,4 +40,35 @@ describe('供给 OAuth 回调', () => {
       expect(() => beginSupplyOAuth({ state, authorization_url: 'https://' + host + '/o/oauth2/v2/auth?' + params }, draft)).toThrow()
     }
   })
+
+  it.each([
+    ['openai', 'openai', 'https://auth.openai.com', 'complete'],
+    ['anthropic', 'anthropic', 'https://identity.anthropic.com/users', 'complete'],
+    ['anthropic', 'openai', 'https://auth.openai.com', 'invalid'],
+    ['anthropic', 'anthropic', '', 'invalid'],
+    ['openai', 'openai', 'https://other.test', 'invalid']
+  ])('校验发起平台 %s、返回路径 %s 和签发方 %s', async (platform, path, issuer, status) => {
+    const linked = { ...draft, platform, project: '' }
+    sessionStorage.setItem(draftKey, JSON.stringify({ draft: linked, state, until: Date.now() + 30000 }))
+    const params = new URLSearchParams({ state, code: 'for-one-use' })
+    if (issuer) params.set('iss', issuer)
+    history.replaceState(null, '', '/supplier/oauth/callback/' + path + '?' + params)
+    const { takeSupplyOAuthReturn } = await import('../supplyOAuth')
+    expect(takeSupplyOAuthReturn()?.status).toBe(status)
+    expect(takeSupplyOAuthReturn()).toBeUndefined()
+    expect(location.pathname + location.search).toBe('/supplier/tasks?connect=1')
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it('拒绝混用提供方、伪造 PAR 或不安全跳转', async () => {
+    const { beginSupplyOAuth } = await import('../supplyOAuth')
+    for (const authorization_url of [
+      'https://auth.openai.com/api/accounts/authorize?client_id=a&request_uri=b',
+      'https://auth.claude.com/oauth/authorize?client_id=a',
+      'https://auth.claude.com/oauth/authorize?client_id=a&request_uri=b&redirect_uri=https://other.test',
+      'http://auth.claude.com/oauth/authorize?client_id=a&request_uri=b'
+    ]) {
+      expect(() => beginSupplyOAuth({ state, authorization_url }, { ...draft, platform: 'anthropic', project: '' })).toThrow()
+    }
+  })
 })

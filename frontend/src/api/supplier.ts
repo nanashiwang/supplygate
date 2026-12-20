@@ -41,6 +41,28 @@ export interface SupplierProfileInput {
 }
 
 export type SupplyKind = 'oauth' | 'api'
+export type PrivateOAuthPlatform = 'openai' | 'anthropic'
+export type SupplyOAuthPlatform = PrivateOAuthPlatform | 'gemini'
+export type LinkMode = 'identity' | 'plan' | 'organization'
+
+export interface PersonalLink {
+  id: number
+  user_id: number
+  platform: PrivateOAuthPlatform
+  mode: LinkMode
+  status: 'identity' | 'approved' | 'pending' | 'rejected' | 'disconnected'
+  created_at: string
+  last_used_at?: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+}
+
+export interface PersonalAnswer {
+  text: string
+  input_tokens: number
+  output_tokens: number
+}
 
 export interface SupplyOAuthStart {
   authorization_url: string
@@ -54,8 +76,9 @@ export interface SupplyOAuthGrant {
 }
 
 export interface SupplyOAuthProvider {
-  platform: AccountPlatform
+  platform: SupplyOAuthPlatform
   redirect_uri: string
+  mode?: LinkMode
 }
 
 export interface SupplyEndpoint {
@@ -295,6 +318,38 @@ export const supplierAPI = {
 
   async completeOAuth(state: string, code: string): Promise<SupplyOAuthGrant> {
     const { data } = await apiClient.post<SupplyOAuthGrant>('/supplier/oauth/complete', { state, code })
+    return data
+  },
+
+  async startPersonalOAuth(platform: PrivateOAuthPlatform): Promise<SupplyOAuthStart> {
+    const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', { platform, consent: true }, { timeout: 90000 })
+    return data
+  },
+
+  async completePersonalOAuth(platform: PrivateOAuthPlatform, state: string, code: string, issuer?: string): Promise<PersonalLink> {
+    const { data } = await apiClient.post<PersonalLink>('/supplier/oauth/complete', { platform, state, code, issuer }, { timeout: 90000 })
+    return data
+  },
+
+  async personalLinks(): Promise<PersonalLink[]> {
+    const { data } = await apiClient.get<PersonalLink[]>('/supplier/oauth/links')
+    return data
+  },
+
+  async disconnectLink(id: number) {
+    const { data } = await apiClient.delete<{ remote_revoked: boolean }>(`/supplier/oauth/links/${id}`)
+    return data
+  },
+
+  async personalModels(id: number): Promise<string[]> {
+    const { data } = await apiClient.get<string[]>(`/supplier/oauth/links/${id}/models`, { timeout: 90000 })
+    return data
+  },
+
+  async invokePersonal(id: number, model: string, prompt: string): Promise<PersonalAnswer> {
+    const { data } = await apiClient.post<PersonalAnswer>(`/supplier/oauth/links/${id}/invoke`, {
+      model, prompt, consent: true
+    }, { timeout: 90000 })
     return data
   },
 

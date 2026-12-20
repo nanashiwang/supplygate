@@ -143,7 +143,8 @@ func (s *FrontendServer) tryServeOverride(c *gin.Context, cleanPath string) bool
 func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
 	// OAuth codes are single-use. Never cache a callback document or pass its
 	// query string in the Referer while the SPA is loading its local assets.
-	callback := c.Request.URL.Path == "/supplier/oauth/callback"
+	path := c.Request.URL.Path
+	callback := path == "/supplier/oauth/callback" || path == "/supplier/oauth/callback/openai" || path == "/supplier/oauth/callback/anthropic"
 	if callback {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")

@@ -392,3 +392,35 @@ func supplierAdminUserResponse(user *service.User) any {
 		"status":   user.Status,
 	}
 }
+
+func (h *SupplierHandler) ListOAuthLinks(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	rows, total, err := h.supplierService.AdminOAuthLinks(c.Request.Context(), c.Query("status"), page)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, gin.H{"items": rows, "total": total, "page": page, "page_size": 20,
+		"providers": h.supplierService.SupplyOAuthProviders(), "callback_base": h.supplierService.OAuthCallbackBase()})
+}
+
+func (h *SupplierHandler) ReviewOAuthLink(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	var req struct {
+		Decision string `json:"decision"`
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 || c.ShouldBindJSON(&req) != nil || (req.Decision != "approve" && req.Decision != "reject") {
+		response.BadRequest(c, "请确认审核操作")
+		return
+	}
+	revoked, err := h.supplierService.ReviewOAuthLink(c.Request.Context(), id, subject.UserID, req.Decision == "approve")
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, gin.H{"reviewed": true, "remote_revoked": revoked})
+	}
+}

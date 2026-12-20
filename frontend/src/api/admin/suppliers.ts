@@ -3,6 +3,8 @@ import type { Account, ChannelModelPricing, PaginatedResponse } from '@/types'
 import {
   normalizeSupplierPricingRevision,
   normalizeSupplierPricingRevisions,
+  type SupplyOAuthProvider,
+  type PersonalLink,
   type SupplierAccountPricingRevision,
   type SupplierProfile,
   type SupplierPoolAccount,
@@ -124,6 +126,22 @@ export interface SupplyDetail extends SupplyPeriod {
 }
 
 export const suppliersAPI = {
+  async oauthLinks(status: string, page: number): Promise<{
+    items: PersonalLink[]
+    total: number
+    page_size: number
+    callback_base: string
+    providers: SupplyOAuthProvider[]
+  }> {
+    const { data } = await apiClient.get('/admin/suppliers/oauth', { params: { status, page } })
+    return data
+  },
+
+  async reviewOAuthLink(id: number, decision: 'approve' | 'reject') {
+    const { data } = await apiClient.post<{ remote_revoked: boolean }>(`/admin/suppliers/oauth/${id}/review`, { decision })
+    return data
+  },
+
   async report(params: SupplyQuery, signal?: AbortSignal): Promise<SupplyReport> {
     const { data } = await apiClient.get<SupplyReport>('/admin/suppliers/operations', { params, signal })
     return data

@@ -10,6 +10,8 @@ vi.mock('@/api/supplier', () => ({
     endpoints: vi.fn(),
     oauthProviders: vi.fn(),
     startOAuth: vi.fn(),
+    startPersonalOAuth: vi.fn(),
+    completePersonalOAuth: vi.fn(),
     completeOAuth: vi.fn(),
     cancelOAuth: vi.fn(),
     testAccountUpdate: vi.fn(),
@@ -22,7 +24,7 @@ vi.mock('@/api/supplier', () => ({
 vi.mock('@/utils/supplyOAuth', () => ({
   beginSupplyOAuth: vi.fn(),
   takeSupplyOAuthReturn: vi.fn(),
-  supplyCallbackURL: () => 'https://pool.test/supplier/oauth/callback'
+  supplyCallbackURL: (platform = 'gemini') => 'https://pool.test/supplier/oauth/callback' + (platform === 'gemini' ? '' : '/' + platform)
 }))
 vi.mock('@/stores', () => ({ useAppStore: () => ({ showSuccess: vi.fn() }) }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({
@@ -116,10 +118,14 @@ describe('供给授权', () => {
     vi.mocked(supplierAPI.oauthProviders).mockResolvedValue([])
     const wrapper = await show()
     await wrapper.findAll('.choice')[0].trigger('click')
-    expect(wrapper.text()).toContain('尚未启用 Gemini OAuth')
+    for (const [id, label] of [['openai', 'OpenAI'], ['anthropic', 'Claude'], ['gemini', 'Gemini']]) {
+      await wrapper.get('[data-provider="' + id + '"]').trigger('click')
+      expect(wrapper.text()).toContain('尚未启用 ' + label + ' OAuth')
+    }
     expect(wrapper.find('input[type=password]').exists()).toBe(false)
     await wrapper.get('form').trigger('submit')
     expect(supplierAPI.startOAuth).not.toHaveBeenCalled()
+    expect(supplierAPI.startPersonalOAuth).not.toHaveBeenCalled()
     await wrapper.findAll('button').find(x => x.text() === '切换到 API 接入')!.trigger('click')
     expect(wrapper.find('input[type=password]').exists()).toBe(true)
     wrapper.unmount()
@@ -145,6 +151,58 @@ describe('供给授权', () => {
 
   const draft = { project: 'example-123', name: '测试项目', concurrency: 2, rows: [], expiry: '' }
   const grant = { grant_id: 'opaque', project_id: draft.project, expires_at: new Date(Date.now() + 600000).toISOString() }
+
+  it.each(['openai', 'anthropic'] as const)('在 %s 授权前明确确认，不收集 API Key 或 Google 项目', async platform => {
+    vi.mocked(supplierAPI.oauthProviders).mockResolvedValue([{
+      platform, redirect_uri: 'https://pool.test/supplier/oauth/callback/' + platform,
+      mode: platform === 'openai' ? 'identity' : 'organization'
+    }])
+    vi.mocked(supplierAPI.startPersonalOAuth).mockResolvedValue({ authorization_url: 'https://provider.test', state: 'sample' })
+    const wrapper = await show(true, '')
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    expect(wrapper.find('input[maxlength="30"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(platform === 'openai' ? '仅验证身份' : '组织计费')
+    await wrapper.get('form').trigger('submit')
+    expect(supplierAPI.startPersonalOAuth).not.toHaveBeenCalled()
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(supplierAPI.startPersonalOAuth).toHaveBeenCalledWith(platform)
+    expect(beginSupplyOAuth).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ platform, project: '', rows: [] }))
+    wrapper.unmount()
+  })
+
+  it('Claude 个人身份验证不会要求用户授权组织账单', async () => {
+    vi.mocked(supplierAPI.oauthProviders).mockResolvedValue([{
+      platform: 'anthropic', mode: 'identity', redirect_uri: 'https://pool.test/supplier/oauth/callback/anthropic'
+    }])
+    const wrapper = await show(true, '')
+    expect(wrapper.text()).toContain('使用 Claude 继续')
+    expect(wrapper.text()).toContain('在 Claude 确认身份')
+    expect(wrapper.text()).not.toContain('连接 Claude 组织')
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('个人授权返回后只创建私有连接，不进入供给报价与公共调度', async () => {
+    const platform = 'openai'
+    vi.mocked(supplierAPI.oauthProviders).mockResolvedValue([{
+      platform, mode: 'plan', redirect_uri: 'https://pool.test/supplier/oauth/callback/openai'
+    }])
+    vi.mocked(takeSupplyOAuthReturn).mockReturnValueOnce({
+      status: 'complete', draft: { ...draft, platform, project: '' }, code: 'once', state: 'check', issuer: 'https://auth.openai.com'
+    })
+    vi.mocked(supplierAPI.completePersonalOAuth).mockResolvedValue({
+      id: 3, user_id: 5, platform, mode: 'identity', status: 'identity', created_at: '', requests: 0, input_tokens: 0, output_tokens: 0
+    })
+    const wrapper = await show()
+    expect(supplierAPI.completePersonalOAuth).toHaveBeenCalledWith(platform, 'check', 'once', 'https://auth.openai.com')
+    expect(wrapper.emitted('linked')).toHaveLength(1)
+    expect(supplierAPI.listModels).not.toHaveBeenCalled()
+    expect(supplierAPI.testAccount).not.toHaveBeenCalled()
+    expect(supplierAPI.createAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 
   it('拒绝授权后恢复表单，不触发兑换或验证', async () => {
     vi.mocked(takeSupplyOAuthReturn).mockReturnValueOnce({ status: 'cancelled', draft })

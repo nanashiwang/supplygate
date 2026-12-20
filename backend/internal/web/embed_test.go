@@ -774,9 +774,9 @@ func TestSupplyOAuthCallbackDoesNotCacheOrSendReferrer(t *testing.T) {
 	require.NoError(t, err)
 	router := gin.New()
 	router.Use(server.Middleware())
-	for range 2 {
+	for _, suffix := range []string{"", "/openai", "/anthropic", ""} {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/supplier/oauth/callback?code=one-time-code&state=random", nil)
+		req := httptest.NewRequest(http.MethodGet, "/supplier/oauth/callback"+suffix+"?code=one-time-code&state=random", nil)
 		if cached := server.cache.Get(); cached != nil {
 			req.Header.Set("If-None-Match", cached.ETag)
 		}

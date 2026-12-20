@@ -120,6 +120,12 @@ services:
       # =======================================================================
       # Gemini OAuth Configuration (for Gemini accounts)
       # =======================================================================
+      - STARPOOL_OPENAI_CLIENT_ID=${STARPOOL_OPENAI_CLIENT_ID:-}
+      - STARPOOL_OPENAI_CLIENT_SECRET=${STARPOOL_OPENAI_CLIENT_SECRET:-}
+      - STARPOOL_OPENAI_PLAN_USAGE=${STARPOOL_OPENAI_PLAN_USAGE:-false}
+      - STARPOOL_CLAUDE_CLIENT_ID=${STARPOOL_CLAUDE_CLIENT_ID:-}
+      - STARPOOL_CLAUDE_CLIENT_SECRET=${STARPOOL_CLAUDE_CLIENT_SECRET:-}
+      - STARPOOL_CLAUDE_OPERATOR_TOKEN_FILE=${STARPOOL_CLAUDE_OPERATOR_TOKEN_FILE:-}
       - GEMINI_OAUTH_CLIENT_ID=${GEMINI_OAUTH_CLIENT_ID:-}
       - GEMINI_OAUTH_CLIENT_SECRET=${GEMINI_OAUTH_CLIENT_SECRET:-}
       - GEMINI_OAUTH_SCOPES=${GEMINI_OAUTH_SCOPES:-}

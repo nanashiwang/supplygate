@@ -4,21 +4,22 @@
       <div class="workspace-heading">
         <div>
           <h1>资源审核</h1>
-          <p>审核用户授权的服务账号和 API，确认模型与报价后分组调用。</p>
+          <p>{{ tab === 'oauth' ? '查看网站授权配置，审核个人连接并核对每位用户的用量。' : '审核用户授权的服务账号和 API，确认模型与报价后分组调用。' }}</p>
         </div>
         <div class="workspace-tools">
           <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供给方 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
           <RouterLink to="/admin/provider-usage" class="btn btn-secondary">用户跑量</RouterLink>
-          <RouterLink to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
+          <RouterLink v-if="tab !== 'oauth'" to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="tabs">
-          <button class="tab" :class="{ 'tab-active': !showProfiles }" @click="showProfiles = false">账号与 API</button>
-          <button class="tab" :class="{ 'tab-active': showProfiles }" @click="showProfiles = true">用户资料</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'accounts' }" @click="tab = 'accounts'">账号与 API</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'oauth' }" @click="tab = 'oauth'">OAuth 连接</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'profiles' }" @click="tab = 'profiles'">用户资料</button>
         </div>
-        <div v-if="showProfiles" class="max-w-48">
+        <div v-if="tab === 'profiles'" class="max-w-48">
         <select v-model="status" class="input w-40">
           <option value="pending">待审核</option>
           <option value="approved">已通过</option>
@@ -28,7 +29,7 @@
         </div>
       </div>
 
-      <div v-if="lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
+      <div v-if="tab === 'accounts' && lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 font-medium"><CheckCircle2 :size="16" class="text-emerald-600" />{{ lastApproved.name }} 已入池</div>
           <p class="workspace-caption mt-1">已绑定该用户的 {{ platformLabel(lastApproved.platform) }} 分组，可以创建独立调用密钥。</p>
@@ -36,7 +37,8 @@
         <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建调用 Key</button>
       </div>
 
-      <div v-if="showProfiles" class="card overflow-x-auto">
+      <OAuthReview v-if="tab === 'oauth'" />
+      <div v-else-if="tab === 'profiles'" class="card overflow-x-auto">
         <table class="w-full min-w-[760px] divide-y divide-gray-200 dark:divide-dark-700">
           <thead class="bg-gray-50 dark:bg-dark-700/50">
             <tr>
@@ -319,6 +321,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import OAuthReview from './components/OAuthReview.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
@@ -334,7 +337,7 @@ const selectedSupplier = computed(() => {
   const id = Number(route.query.supplier_id)
   return Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
-const showProfiles = ref(false)
+const tab = ref<'accounts' | 'oauth' | 'profiles'>(route.query.tab === 'oauth' ? 'oauth' : 'accounts')
 const lastApproved = ref<Account | null>(null)
 
 function sourceLabel(account: Account) {
@@ -754,7 +757,7 @@ watch([status, profilePage], loadProfiles, { immediate: true })
 watch(selectedSupplier, (id) => {
   accountPage.value = 1
   accountStatus.value = id ? '' : 'pending'
-  showProfiles.value = false
+  tab.value = 'accounts'
 })
 watch([accountStatus, accountPage, selectedSupplier], loadAccounts, { immediate: true })
 

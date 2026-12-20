@@ -19,6 +19,8 @@ func RegisterSupplierRoutes(
 
 	workspace.GET("/endpoints", func(c *gin.Context) { response.Success(c, service.SupplyEndpoints()) })
 	workspace.GET("/oauth/providers", h.Supplier.SupplyOAuthProviders)
+	workspace.GET("/oauth/links", h.Supplier.PersonalLinks)
+	workspace.DELETE("/oauth/links/:id", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.DisconnectPersonalLink)
 	workspace.POST("/oauth/cancel", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.CancelSupplyOAuth)
 	workspace.GET("/model-pricing", h.Supplier.ModelPricing)
 	workspace.GET("/profile", h.Supplier.GetProfile)
@@ -43,6 +45,8 @@ func RegisterSupplierRoutes(
 		secure := supplier.Group("", middleware.SecureSupplyTransport(trustedProxies))
 		secure.POST("/oauth/start", h.Supplier.StartSupplyOAuth)
 		secure.POST("/oauth/complete", h.Supplier.CompleteSupplyOAuth)
+		secure.GET("/oauth/links/:id/models", h.Supplier.PersonalModels)
+		secure.POST("/oauth/links/:id/invoke", h.Supplier.InvokePersonalModel)
 		secure.POST("/accounts/test", h.Supplier.TestAccount)
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)
