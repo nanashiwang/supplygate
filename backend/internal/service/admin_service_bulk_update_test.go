@@ -50,6 +50,15 @@ func (s *accountRepoStubForBulkUpdate) BulkUpdate(_ context.Context, ids []int64
 	return int64(len(ids)), nil
 }
 
+func (s *accountRepoStubForBulkUpdate) Update(_ context.Context, account *Account) error {
+	if s.getByIDAccounts == nil {
+		s.getByIDAccounts = map[int64]*Account{}
+	}
+	cp := *account
+	s.getByIDAccounts[account.ID] = &cp
+	return nil
+}
+
 func (s *accountRepoStubForBulkUpdate) BindGroups(_ context.Context, accountID int64, _ []int64) error {
 	s.bindGroupsCalls = append(s.bindGroupsCalls, accountID)
 	if err, ok := s.bindGroupErrByID[accountID]; ok {
@@ -245,4 +254,79 @@ func TestAdminServiceBulkUpdateAccounts_ResolvesIDsFromFilters(t *testing.T) {
 	require.Equal(t, 2, result.Success)
 	require.Equal(t, 0, result.Failed)
 	require.Equal(t, []int64{7, 11}, result.SuccessIDs)
+}
+
+func TestAdminService_SupplierAccountUnifiedScheduling(t *testing.T) {
+	supplierID := int64(42)
+	approved := &Account{
+		ID:             201,
+		Name:           "Supplier OpenAI OAuth",
+		Platform:       PlatformOpenAI,
+		Type:           AccountTypeOAuth,
+		OwnerType:      AccountOwnerTypeSupplier,
+		SupplierID:     &supplierID,
+		ApprovalStatus: AccountApprovalStatusApproved,
+		Status:         StatusActive,
+	}
+	pending := &Account{
+		ID:             202,
+		Name:           "Pending Supplier",
+		Platform:       PlatformOpenAI,
+		Type:           AccountTypeOAuth,
+		OwnerType:      AccountOwnerTypeSupplier,
+		SupplierID:     &supplierID,
+		ApprovalStatus: AccountApprovalStatusPending,
+		Status:         StatusActive,
+	}
+	repo := &accountRepoStubForBulkUpdate{
+		getByIDAccounts:  map[int64]*Account{201: approved, 202: pending},
+		getByIDsAccounts: []*Account{approved},
+	}
+	groups := &supplierApprovalGroupRepo{
+		byID: map[int64]*Group{
+			10: {ID: 10, Name: "Unified OpenAI Pool", Platform: PlatformOpenAI, Status: StatusActive},
+			20: {ID: 20, Name: "Unified Claude Pool", Platform: PlatformAnthropic, Status: StatusActive},
+		},
+	}
+	svc := &adminServiceImpl{accountRepo: repo, groupRepo: groups}
+
+	// Approved supplier account can be placed into a unified platform group & assigned a proxy.
+	unifiedGroups := []int64{10}
+	proxyID := int64(5)
+	priority := 10
+	updated, err := svc.UpdateAccount(context.Background(), 201, &UpdateAccountInput{
+		GroupIDs: &unifiedGroups,
+		ProxyID:  &proxyID,
+		Priority: &priority,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(201), updated.ID)
+	require.Equal(t, []int64{201}, repo.bindGroupsCalls)
+
+	// Mismatched platform group is rejected.
+	wrongGroup := []int64{20}
+	_, err = svc.UpdateAccount(context.Background(), 201, &UpdateAccountInput{GroupIDs: &wrongGroup})
+	require.ErrorContains(t, err, "SUPPLIER_GROUP_INVALID")
+
+	// Credential modification and unapproved supplier updates remain blocked.
+	_, err = svc.UpdateAccount(context.Background(), 201, &UpdateAccountInput{Credentials: map[string]any{"access_token": "tamper"}})
+	require.ErrorIs(t, err, ErrSupplierAccountDenied)
+	_, err = svc.UpdateAccount(context.Background(), 202, &UpdateAccountInput{GroupIDs: &unifiedGroups})
+	require.ErrorIs(t, err, ErrSupplierAccountDenied)
+
+	// Bulk update supports moving approved supplier accounts into unified platform groups.
+	res, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+		AccountIDs:            []int64{201},
+		GroupIDs:              &unifiedGroups,
+		SkipMixedChannelCheck: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Success)
+
+	// Bulk update still blocks credential writes on supplier accounts.
+	_, err = svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+		AccountIDs:  []int64{201},
+		Credentials: map[string]any{"access_token": "tamper"},
+	})
+	require.ErrorIs(t, err, ErrSupplierAccountDenied)
 }

@@ -84,6 +84,8 @@ func (p *GeminiTokenProvider) supplyAccessToken(ctx context.Context, a *Account)
 func setGeminiOAuthHeaders(r *http.Request, a *Account, token string) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	if a.OwnerType == AccountOwnerTypeSupplier {
-		r.Header.Set("X-Goog-User-Project", a.GetCredential("supply_quota_project"))
+		if project := strings.TrimSpace(a.GetCredential("supply_quota_project")); project != "" {
+			r.Header.Set("X-Goog-User-Project", project)
+		}
 	}
 }

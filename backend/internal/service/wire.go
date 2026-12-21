@@ -438,7 +438,7 @@ func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
 }
 
 // All replicas must recognize the same short-lived preflight receipts.
-func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
+func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, claudeOAuth *OAuthService, openaiOAuth *OpenAIOAuthService, gemini *GeminiOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
 	svc := NewSupplierService(repo, accounts, groups, proxies, users, tests, billing)
 	key, err := hkdf.Key(sha256.New, []byte(cfg.JWT.Secret), nil, "supplygate/preflight/v1", 32)
 	if err != nil {
@@ -446,6 +446,7 @@ func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRep
 	}
 	svc.testTokenSecret = key
 	svc.vault = vault
+	svc.SetOAuthServices(claudeOAuth, openaiOAuth, gemini)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	site := settings.GetFrontendURL(ctx)

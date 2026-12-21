@@ -63,11 +63,18 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		return p.getServiceAccountAccessToken(ctx, account)
 	}
 
-	if account.OwnerType == AccountOwnerTypeSupplier || account.SupplierID != nil {
+	if account.supplyPreflight != nil || account.GetCredential(sealedSupplyKey) != "" {
 		if account.OwnerType != AccountOwnerTypeSupplier {
 			return "", errSupplyOAuthInactive
 		}
 		return p.supplyAccessToken(ctx, account)
+	}
+	if account.ID == 0 {
+		accessToken := strings.TrimSpace(account.GetCredential("access_token"))
+		if accessToken == "" {
+			return "", errors.New("access_token not found in credentials")
+		}
+		return accessToken, nil
 	}
 	cacheKey := GeminiTokenCacheKey(account)
 

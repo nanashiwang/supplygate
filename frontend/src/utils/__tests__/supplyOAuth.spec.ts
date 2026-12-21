@@ -109,4 +109,16 @@ describe('个人 OAuth 回调', () => {
       expect(() => beginSupplyOAuth({ authorization_url, state, session_id: session }, platform)).toThrow()
     }
   })
+
+  it('正确解析手动粘贴的回调链接和授权码', async () => {
+    const { parseOAuthCallbackInput } = await import('../supplyOAuth')
+    expect(parseOAuthCallbackInput('http://localhost:1455/auth/callback?code=abc123&state=st456', 'openai'))
+      .toEqual({ code: 'abc123', state: 'st456' })
+    expect(parseOAuthCallbackInput('https://platform.claude.com/oauth/code/callback?code=c1&state=s1', 'anthropic'))
+      .toEqual({ code: 'c1#s1', state: 's1' })
+    expect(parseOAuthCallbackInput('rawCode#rawState', 'anthropic'))
+      .toEqual({ code: 'rawCode#rawState', state: '' })
+    expect(parseOAuthCallbackInput('gemini-raw-code', 'gemini'))
+      .toEqual({ code: 'gemini-raw-code', state: '' })
+  })
 })

@@ -132,6 +132,10 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 		return
 	}
 	items := dto.SupplierPoolAccountsFromService(accounts)
+	for _, item := range items {
+		item.ProxyID = nil
+		item.Proxy = nil
+	}
 	response.Success(c, response.PaginatedData{
 		Items:    items,
 		Total:    page.Total,

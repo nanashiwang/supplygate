@@ -265,7 +265,6 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		out.Extra = nil
 		out.ErrorMessage = ""
 		out.TempUnschedulableReason = ""
-		out.ProxyID = nil
 		return out
 	}
 
@@ -403,9 +402,7 @@ func AccountFromService(a *service.Account) *Account {
 		return nil
 	}
 	out := AccountFromServiceShallow(a)
-	if a.OwnerType != service.AccountOwnerTypeSupplier && a.SupplierID == nil {
-		out.Proxy = ProxyFromService(a.Proxy)
-	}
+	out.Proxy = ProxyFromService(a.Proxy)
 	out.Supplier = SupplierProfileFromService(a.Supplier)
 	if len(a.AccountGroups) > 0 {
 		out.AccountGroups = make([]AccountGroup, 0, len(a.AccountGroups))

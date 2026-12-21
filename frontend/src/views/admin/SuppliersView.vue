@@ -4,10 +4,11 @@
       <div class="workspace-heading">
         <div>
           <h1>资源审核</h1>
-          <p>{{ tab === 'oauth' ? '管理网站授权应用和用户的个人连接。新绑定仅验证身份，不参与共享调用。' : '审核用户授权的服务账号和 API，确认模型与报价后分组调用。' }}</p>
+          <p>{{ tab === 'oauth' ? '查看历史个人身份绑定或可选的站点登录应用。' : '审核用户通过 OAuth 授权或 API 接入提交的资源，批准后可分配至统一调度池或专属分组。' }}</p>
         </div>
         <div class="workspace-tools">
           <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供给方 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
+          <RouterLink to="/admin/accounts" class="btn btn-secondary">账号池调度</RouterLink>
           <RouterLink to="/admin/provider-usage" class="btn btn-secondary">用户跑量</RouterLink>
           <RouterLink v-if="tab !== 'oauth'" to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
         </div>
@@ -32,9 +33,12 @@
       <div v-if="tab === 'accounts' && lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 font-medium"><CheckCircle2 :size="16" class="text-emerald-600" />{{ lastApproved.name }} 已入池</div>
-          <p class="workspace-caption mt-1">已绑定该用户的 {{ platformLabel(lastApproved.platform) }} 分组，可以创建独立调用密钥。</p>
+          <p class="workspace-caption mt-1">已进入所选 {{ platformLabel(lastApproved.platform) }} 调度分组，可在账号池统一调整分组与优先级，或直接创建调用密钥。</p>
         </div>
-        <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建调用 Key</button>
+        <div class="flex flex-wrap gap-2">
+          <RouterLink to="/admin/accounts" class="btn btn-secondary">管理账号池</RouterLink>
+          <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建调用 Key</button>
+        </div>
       </div>
 
       <OAuthReview v-if="tab === 'oauth'" />
@@ -231,8 +235,27 @@
 
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
           <div class="flex flex-col gap-1">
-            <h3 class="text-sm font-medium text-gray-900 dark:text-white">批准策略</h3>
-            <p class="text-xs text-gray-500 dark:text-dark-400">批准后将加入该用户的 {{ platformLabel(selectedAccount.platform) }} 专属分组，按下方优先级调度。</p>
+            <h3 class="text-sm font-medium text-gray-900 dark:text-white">批准与统一调度策略</h3>
+            <p class="text-xs text-gray-500 dark:text-dark-400">可选择直接加入管理员的 {{ platformLabel(selectedAccount.platform) }} 统一调度分组；不勾选时默认加入该用户的专属平台分组。</p>
+          </div>
+          <div v-if="platformGroups(selectedAccount.platform).length" class="mt-3">
+            <span class="text-xs font-medium text-gray-600 dark:text-dark-300">分配调度分组（支持多选）</span>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <label
+                v-for="group in platformGroups(selectedAccount.platform)"
+                :key="group.id"
+                class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs dark:border-dark-600 dark:bg-dark-800"
+              >
+                <input
+                  v-model="accountDrafts[selectedAccount.id].group_ids"
+                  type="checkbox"
+                  :value="group.id"
+                  class="rounded border-gray-300 accent-neutral-900 dark:accent-neutral-100"
+                />
+                <span>{{ group.name }}</span>
+                <span class="text-[10px] text-gray-400">{{ group.supplier_profile_id ? '专属' : '统一池' }}</span>
+              </label>
+            </div>
           </div>
           <div class="mt-3 grid gap-3 md:grid-cols-2">
             <label class="block">
@@ -317,7 +340,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -326,7 +349,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
-import type { Account } from '@/types'
+import type { Account, AdminGroup } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
 import type { SupplierAccountPricingRevision } from '@/api/supplier'
 
@@ -364,7 +387,8 @@ const profiles = ref<SupplierProfile[]>([])
 const status = ref<SupplierStatus | ''>('pending')
 const accountStatus = ref<'' | 'pending' | 'approved' | 'rejected' | 'returned'>(selectedSupplier.value ? '' : 'pending')
 const accounts = ref<Account[]>([])
-const accountDrafts = reactive<Record<number, { priority?: number; rate_multiplier?: number }>>({})
+const allGroups = ref<AdminGroup[]>([])
+const accountDrafts = reactive<Record<number, { priority?: number; rate_multiplier?: number; group_ids: number[] }>>({})
 const revisionsByAccount = reactive<Record<number, SupplierAccountPricingRevision[]>>({})
 const selectedAccount = ref<Account | null>(null)
 const accountApproving = ref(false)
@@ -470,6 +494,22 @@ function modelSummary(account: Account) {
 }
 
 
+function platformGroups(platform: string) {
+  return allGroups.value.filter(g => g.status === 'active' && g.platform === platform)
+}
+
+async function loadGroups() {
+  try {
+    allGroups.value = await adminAPI.groups.getAll()
+  } catch {
+    allGroups.value = []
+  }
+}
+
+onMounted(() => {
+  void loadGroups()
+})
+
 async function loadProfiles() {
   const seq = ++profileSeq
   try {
@@ -503,7 +543,8 @@ async function loadAccounts() {
       revisionsByAccount[account.id] = account.pricing_revisions ?? []
       accountDrafts[account.id] = {
         priority: account.priority,
-        rate_multiplier: account.rate_multiplier
+        rate_multiplier: account.rate_multiplier,
+        group_ids: [...(account.group_ids ?? [])]
       }
     }
     accounts.value = data.items
@@ -544,7 +585,7 @@ async function submitRejectProfile() {
 }
 
 async function approveAccount(account: Account) {
-  const draft = accountDrafts[account.id] || {}
+  const draft = accountDrafts[account.id] || { group_ids: [] }
   accountDetailError.value = ''
   if (!(account.supplier?.account_submission_enabled === true || account.supplier?.status === 'approved')) {
     accountDetailError.value = '该用户的录入权限已暂停，请先核查用户资料。'
@@ -553,12 +594,14 @@ async function approveAccount(account: Account) {
   accountApproving.value = true
   try {
     lastApproved.value = await adminAPI.suppliers.approveAccount(account.id, {
+      group_ids: draft.group_ids?.length ? draft.group_ids : undefined,
       priority: draft.priority,
       rate_multiplier: draft.rate_multiplier,
       schedulable: true
     })
-    appStore.showSuccess('账号已批准并可进入调度池')
+    appStore.showSuccess('账号已批准并进入统一调度池')
     await loadAccounts()
+    await loadGroups()
     if (selectedAccount.value?.id === account.id) {
       selectedAccount.value = null
     }
@@ -576,7 +619,8 @@ function openAccountDetail(account: Account) {
   if (!accountDrafts[account.id]) {
     accountDrafts[account.id] = {
       priority: account.priority,
-      rate_multiplier: account.rate_multiplier
+      rate_multiplier: account.rate_multiplier,
+      group_ids: [...(account.group_ids ?? [])]
     }
   }
   selectedAccount.value = account

@@ -190,15 +190,13 @@ describe('EditAccountModal', () => {
     })
   })
 
-  it('uses approved supplier supported models as the default whitelist', async () => {
+  it('updates approved supplier scheduling fields without sending credentials or extra', async () => {
     const account = buildAccount()
     account.owner_type = 'supplier'
     account.approval_status = 'approved'
     account.supported_models = ['gpt-5.3-codex']
-    account.credentials = {
-      api_key: 'sk-test',
-      base_url: 'https://api.openai.com'
-    }
+    account.credentials = undefined as any
+    account.group_ids = [1]
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
@@ -206,14 +204,22 @@ describe('EditAccountModal', () => {
 
     const wrapper = mountModal(account)
 
-    expect(wrapper.get('[data-testid="model-whitelist-value"]').text()).toBe('gpt-5.3-codex')
+    expect(wrapper.text()).toContain('统一调度分组')
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.model_mapping).toEqual({
-      'gpt-5.3-codex': 'gpt-5.3-codex'
+    const submitted = updateAccountMock.mock.calls[0]?.[1]
+    expect(submitted).toMatchObject({
+      name: account.name,
+      priority: account.priority,
+      concurrency: account.concurrency,
+      status: account.status,
+      group_ids: [1]
     })
+    expect(submitted?.credentials).toBeUndefined()
+    expect(submitted?.extra).toBeUndefined()
+    expect(submitted?.expires_at).toBeUndefined()
   })
 
   it('submits OpenAI compact mode and compact-only model mapping', async () => {

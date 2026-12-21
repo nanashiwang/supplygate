@@ -11,6 +11,12 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
+      <div
+        v-if="isSupplierAccount"
+        class="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2.5 text-xs leading-5 text-blue-800 dark:border-blue-800/60 dark:bg-blue-900/20 dark:text-blue-200"
+      >
+        此账号由用户授权入池，可在此调整统一调度分组、代理、优先级、并发数、计费倍率与启停状态；账号凭据与授权期限由提供方管理。
+      </div>
       <div>
         <label class="input-label">{{ t('common.name') }}</label>
         <input v-model="form.name" type="text" required class="input" data-tour="edit-account-form-name" />
@@ -27,7 +33,7 @@
       </div>
 
       <!-- API Key fields (only for apikey type) -->
-      <div v-if="account.type === 'apikey'" class="space-y-4">
+      <div v-if="!isSupplierAccount && account.type === 'apikey'" class="space-y-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
@@ -2290,6 +2296,7 @@ const modelMappings = ref<ModelMapping[]>([])
 const openAICompactModelMappings = ref<ModelMapping[]>([])
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const allowedModels = ref<string[]>([])
+const isSupplierAccount = computed(() => props.account?.owner_type === 'supplier')
 const supplierSupportedModels = computed(() => normalizeModelList(props.account?.supported_models))
 const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
@@ -3368,6 +3375,23 @@ const handleSubmit = async () => {
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
+    return
+  }
+
+  if (isSupplierAccount.value) {
+    const lf = form.load_factor
+    const supplierPayload: Record<string, unknown> = {
+      name: form.name,
+      notes: form.notes,
+      proxy_id: form.proxy_id === null ? 0 : form.proxy_id,
+      concurrency: form.concurrency,
+      load_factor: lf == null || Number.isNaN(lf) || lf <= 0 ? 0 : lf,
+      priority: form.priority,
+      rate_multiplier: form.rate_multiplier,
+      status: form.status,
+      group_ids: form.group_ids
+    }
+    await submitUpdateAccount(accountID, supplierPayload)
     return
   }
 

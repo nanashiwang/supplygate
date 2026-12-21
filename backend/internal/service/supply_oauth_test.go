@@ -400,3 +400,99 @@ func TestSupplyOAuthExpiredPendingTicketAndPausedOwner(t *testing.T) {
 	_, err = svc.UpdateSupplierAccount(ctx, 12, 7, input)
 	require.ErrorContains(t, err, "SUPPLIER_NOT_APPROVED")
 }
+
+func TestBuiltinSupplierOAuthConnectionsEnterUnifiedPool(t *testing.T) {
+	svc, _, _, _ := supplyOAuthFixture(t)
+	ctx := t.Context()
+
+	// OpenAI built-in OAuth submission sanitizes unsafe keys and preserves standard OAuth credentials & extra.
+	oaInput := SupplierAccountInput{
+		Name:           "alice@example.com",
+		Platform:       PlatformOpenAI,
+		Type:           AccountTypeOAuth,
+		ConnectionKind: "oauth",
+		Authorized:     true,
+		Concurrency:    2,
+		SupportedModels: []string{"gpt-5.2"},
+		Credentials: map[string]any{
+			"access_token":       "oa-access-token-1234",
+			"refresh_token":      "oa-refresh-token-1234",
+			"chatgpt_account_id": "acct-123",
+			"expires_at":         int64(1900000000),
+			"model_mapping":      map[string]any{"bad": "injected"},
+			"api_key":            "ignored",
+		},
+		Extra: map[string]any{
+			"email":        "alice@example.com",
+			"privacy_mode": "training_off",
+			"untrusted":    "drop-me",
+		},
+	}
+	require.NoError(t, svc.prepareSupplyInput(ctx, 12, &oaInput))
+	require.Equal(t, "oa-access-token-1234", oaInput.Credentials["access_token"])
+	require.Equal(t, "oa-refresh-token-1234", oaInput.Credentials["refresh_token"])
+	require.Equal(t, "acct-123", oaInput.Credentials["chatgpt_account_id"])
+	require.NotContains(t, oaInput.Credentials, "model_mapping")
+	require.NotContains(t, oaInput.Credentials, "api_key")
+	require.Equal(t, "oauth", oaInput.Extra["supply_kind"])
+	require.Equal(t, "training_off", oaInput.Extra["privacy_mode"])
+	require.NotContains(t, oaInput.Extra, "untrusted")
+
+	// Claude built-in OAuth & Setup Token both accepted.
+	for _, acctType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
+		clInput := SupplierAccountInput{
+			Name:            "bob@example.com",
+			Platform:        PlatformAnthropic,
+			Type:            acctType,
+			ConnectionKind:  "oauth",
+			Authorized:      true,
+			Concurrency:     1,
+			SupportedModels: []string{"claude-sonnet-4-5"},
+			Credentials: map[string]any{
+				"access_token": "claude-token-123456",
+				"org_uuid":     "org-1",
+			},
+			Extra: map[string]any{"email_address": "bob@example.com"},
+		}
+		require.NoError(t, svc.prepareSupplyInput(ctx, 12, &clInput))
+		require.Equal(t, "claude-token-123456", clInput.Credentials["access_token"])
+		require.Equal(t, "bob@example.com", clInput.Extra["email_address"])
+	}
+
+	// Standard Gemini built-in OAuth (non-sealed) works with GeminiTokenProvider (including ID=0 preflight) and GeminiTokenRefresher.
+	gemInput := SupplierAccountInput{
+		Name:            "Gemini CLI",
+		Platform:        PlatformGemini,
+		Type:            AccountTypeOAuth,
+		ConnectionKind:  "oauth",
+		Authorized:      true,
+		Concurrency:     1,
+		SupportedModels: []string{"gemini-2.5-pro"},
+		Credentials: map[string]any{
+			"access_token":  "gemini-access-token-1234",
+			"refresh_token": "gemini-refresh-token-1234",
+			"oauth_type":    "code_assist",
+			"project_id":    "my-gcp-project",
+		},
+	}
+	require.NoError(t, svc.prepareSupplyInput(ctx, 12, &gemInput))
+	transient := supplierInputToTransientAccount(gemInput, 42)
+	provider := svc.accountTestService.geminiTokenProvider
+	gotToken, err := provider.GetAccessToken(ctx, transient)
+	require.NoError(t, err)
+	require.Equal(t, "gemini-access-token-1234", gotToken)
+	require.True(t, NewGeminiTokenRefresher(svc.oauth.gemini).CanRefresh(transient))
+	// Rejects non-official base_url on Gemini OAuth
+	badGem := gemInput
+	badGem.Credentials = map[string]any{
+		"access_token": "gemini-access-token-1234",
+		"base_url":     "https://evil.example.com",
+	}
+	require.Error(t, svc.prepareSupplyInput(ctx, 12, &badGem))
+
+	// Capabilities probe reflects custom AI Studio & Code Assist availability.
+	svc.SetOAuthServices(nil, nil, svc.oauth.gemini)
+	caps := svc.GetGeminiOAuthCapabilities()
+	require.True(t, caps.AIStudioOAuthEnabled)
+	require.True(t, caps.CodeAssistOAuthEnabled)
+}

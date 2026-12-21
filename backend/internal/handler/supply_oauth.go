@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -155,4 +157,148 @@ func (h *SupplierHandler) InvokePersonalModel(c *gin.Context) {
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, answer)
 	}
+}
+
+// Sub2API built-in OAuth flows for supplier account onboarding (no web app registration required).
+
+func (h *SupplierHandler) GenerateClaudeAuthURL(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	result, err := h.supplierService.GenerateClaudeAuthURL(c.Request.Context(), false)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *SupplierHandler) GenerateClaudeSetupTokenURL(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	result, err := h.supplierService.GenerateClaudeAuthURL(c.Request.Context(), true)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *SupplierHandler) ExchangeClaudeCode(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req struct {
+		SessionID string `json:"session_id" binding:"required"`
+		Code      string `json:"code" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	tokenInfo, err := h.supplierService.ExchangeClaudeCode(c.Request.Context(), req.SessionID, req.Code)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, tokenInfo)
+}
+
+func (h *SupplierHandler) GenerateOpenAIAuthURL(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req struct {
+		RedirectURI string `json:"redirect_uri"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	result, err := h.supplierService.GenerateOpenAIAuthURL(c.Request.Context(), req.RedirectURI)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *SupplierHandler) ExchangeOpenAICode(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req struct {
+		SessionID   string `json:"session_id" binding:"required"`
+		Code        string `json:"code" binding:"required"`
+		State       string `json:"state" binding:"required"`
+		RedirectURI string `json:"redirect_uri"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	tokenInfo, err := h.supplierService.ExchangeOpenAICode(c.Request.Context(), req.SessionID, req.Code, req.State, req.RedirectURI)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, tokenInfo)
+}
+
+func (h *SupplierHandler) GetGeminiOAuthCapabilities(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, h.supplierService.GetGeminiOAuthCapabilities())
+}
+
+func (h *SupplierHandler) GenerateGeminiAuthURL(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req struct {
+		ProjectID string `json:"project_id"`
+		OAuthType string `json:"oauth_type"`
+		TierID    string `json:"tier_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		req.OAuthType = "code_assist"
+	}
+	redirectURI := deriveSupplierGeminiRedirectURI(c)
+	result, err := h.supplierService.GenerateGeminiAuthURL(c.Request.Context(), redirectURI, req.ProjectID, req.OAuthType, req.TierID)
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "OAuth client not configured") ||
+			strings.Contains(msg, "requires your own OAuth Client") ||
+			strings.Contains(msg, "requires a custom OAuth Client") ||
+			strings.Contains(msg, "GEMINI_CLI_OAUTH_CLIENT_SECRET_MISSING") ||
+			strings.Contains(msg, "built-in Gemini CLI OAuth client_secret is not configured") {
+			response.BadRequest(c, "Failed to generate auth URL: "+msg)
+			return
+		}
+		if response.ErrorFrom(c, err) {
+			return
+		}
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *SupplierHandler) ExchangeGeminiCode(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req struct {
+		SessionID string `json:"session_id" binding:"required"`
+		State     string `json:"state" binding:"required"`
+		Code      string `json:"code" binding:"required"`
+		OAuthType string `json:"oauth_type"`
+		TierID    string `json:"tier_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	tokenInfo, err := h.supplierService.ExchangeGeminiCode(c.Request.Context(), req.SessionID, req.State, req.Code, req.OAuthType, req.TierID)
+	if err != nil {
+		response.BadRequest(c, "Failed to exchange code: "+err.Error())
+		return
+	}
+	response.Success(c, tokenInfo)
+}
+
+func deriveSupplierGeminiRedirectURI(c *gin.Context) string {
+	origin := strings.TrimSpace(c.GetHeader("Origin"))
+	if origin != "" {
+		return strings.TrimRight(origin, "/") + "/auth/callback"
+	}
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	if xfProto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); xfProto != "" {
+		scheme = strings.TrimSpace(strings.Split(xfProto, ",")[0])
+	}
+	host := strings.TrimSpace(c.Request.Host)
+	if xfHost := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); xfHost != "" {
+		host = strings.TrimSpace(strings.Split(xfHost, ",")[0])
+	}
+	return fmt.Sprintf("%s://%s/auth/callback", scheme, host)
 }

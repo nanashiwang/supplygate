@@ -104,26 +104,42 @@ func (r *accountRepository) ReviewSupply(ctx context.Context, a *service.Account
 		status := service.SupplierPricingRevisionStatusRejected
 		switch a.ApprovalStatus {
 		case service.AccountApprovalStatusApproved:
-			if pricingID <= 0 || len(a.GroupIDs) != 1 || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+			if pricingID <= 0 || len(a.GroupIDs) == 0 || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
 				return service.ErrSupplyReviewChanged
 			}
-			groupID, err := accounts.client.Group.Query().Where(
-				dbgroup.IDEQ(a.GroupIDs[0]), dbgroup.SupplierProfileIDEQ(*a.SupplierID),
-				dbgroup.PlatformEQ(a.Platform), dbgroup.StatusEQ(service.StatusActive),
-				dbgroup.SubscriptionTypeEQ(service.SubscriptionTypeSubscription), dbgroup.DeletedAtIsNil(),
-			).ForShare().OnlyID(ctx)
-			if dbent.IsNotFound(err) {
-				return service.ErrSupplierDefaultGroupMissing
+			uniqueGroupIDs := make([]int64, 0, len(a.GroupIDs))
+			seenGroups := make(map[int64]struct{}, len(a.GroupIDs))
+			for _, gid := range a.GroupIDs {
+				if gid <= 0 {
+					return service.ErrSupplyReviewChanged
+				}
+				if _, ok := seenGroups[gid]; ok {
+					continue
+				}
+				seenGroups[gid] = struct{}{}
+				uniqueGroupIDs = append(uniqueGroupIDs, gid)
 			}
+			validGroupIDs, err := accounts.client.Group.Query().Where(
+				dbgroup.IDIn(uniqueGroupIDs...),
+				dbgroup.PlatformEQ(a.Platform),
+				dbgroup.StatusEQ(service.StatusActive),
+				dbgroup.DeletedAtIsNil(),
+			).ForShare().IDs(ctx)
 			if err != nil {
 				return err
+			}
+			if len(validGroupIDs) != len(uniqueGroupIDs) {
+				return service.ErrSupplierDefaultGroupMissing
 			}
 			if _, err := accounts.client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(a.ID)).Exec(ctx); err != nil {
 				return err
 			}
-			if err := accounts.client.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(groupID).SetPriority(1).Exec(ctx); err != nil {
-				return err
+			for _, groupID := range uniqueGroupIDs {
+				if err := accounts.client.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(groupID).SetPriority(1).Exec(ctx); err != nil {
+					return err
+				}
 			}
+			a.GroupIDs = uniqueGroupIDs
 			status = service.SupplierPricingRevisionStatusApproved
 			effectiveAt = a.ApprovedAt
 		case service.AccountApprovalStatusRejected:

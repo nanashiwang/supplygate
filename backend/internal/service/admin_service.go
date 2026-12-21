@@ -2266,11 +2266,28 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
-	// Operator adjustments must not redirect, copy, or extend a contributor's
-	// delegated access. Changes to a grant must go through re-submission.
-	if account.OwnerType == AccountOwnerTypeSupplier && (len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil ||
-		input.GroupIDs != nil || input.ExpiresAt != nil || input.AutoPauseOnExpired != nil || (input.Type != "" && input.Type != account.Type)) {
-		return nil, ErrSupplierAccountDenied
+	// Approved supplier accounts can be scheduled uniformly by admins (groups,
+	// proxy, priority, rate multiplier, concurrency, status), while credentials,
+	// extra metadata, account type and expiry remain owned by the supplier.
+	if account.OwnerType == AccountOwnerTypeSupplier {
+		if account.ApprovalStatus != AccountApprovalStatusApproved {
+			return nil, ErrSupplierAccountDenied
+		}
+		if len(input.Credentials) > 0 || input.Extra != nil || input.ExpiresAt != nil ||
+			input.AutoPauseOnExpired != nil || (input.Type != "" && input.Type != account.Type) {
+			return nil, ErrSupplierAccountDenied
+		}
+		if input.GroupIDs != nil {
+			for _, gid := range *input.GroupIDs {
+				group, err := s.groupRepo.GetByID(ctx, gid)
+				if err != nil {
+					return nil, err
+				}
+				if group == nil || !group.IsActive() || group.Platform != account.Platform {
+					return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "请选择与账号平台一致的活跃调度分组")
+				}
+			}
+		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
 
@@ -2421,7 +2438,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	needMixedChannelCheck := input.GroupIDs != nil && !input.SkipMixedChannelCheck
 
-	// 预加载账号平台信息（混合渠道检查需要）。
+	// 预加载账号平台信息（混合渠道检查与供应商账号校验需要）。
 	platformByID := map[int64]string{}
 	if input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
 		accounts, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
@@ -2431,7 +2448,20 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		for _, account := range accounts {
 			if account != nil {
 				if account.OwnerType == AccountOwnerTypeSupplier {
-					return nil, ErrSupplierAccountDenied
+					if account.ApprovalStatus != AccountApprovalStatusApproved || len(input.Credentials) > 0 || input.Extra != nil {
+						return nil, ErrSupplierAccountDenied
+					}
+					if input.GroupIDs != nil {
+						for _, gid := range *input.GroupIDs {
+							group, err := s.groupRepo.GetByID(ctx, gid)
+							if err != nil {
+								return nil, err
+							}
+							if group == nil || !group.IsActive() || group.Platform != account.Platform {
+								return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "请选择与账号平台一致的活跃调度分组")
+							}
+						}
+					}
 				}
 				platformByID[account.ID] = account.Platform
 			}

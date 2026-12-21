@@ -344,6 +344,141 @@ type SupplierService struct {
 	oauth              *supplyOAuth
 	personal           *personalOAuth
 	identities         *identityRegistry
+	claudeOAuth        *OAuthService
+	openaiOAuth        *OpenAIOAuthService
+	geminiOAuth        *GeminiOAuthService
+}
+
+func (s *SupplierService) SetOAuthServices(claude *OAuthService, openai *OpenAIOAuthService, gemini *GeminiOAuthService) {
+	if s == nil {
+		return
+	}
+	s.claudeOAuth = claude
+	s.openaiOAuth = openai
+	s.geminiOAuth = gemini
+}
+
+type SupplierGeminiOAuthCapabilities struct {
+	AIStudioOAuthEnabled   bool     `json:"ai_studio_oauth_enabled"`
+	CodeAssistOAuthEnabled bool     `json:"code_assist_oauth_enabled"`
+	RequiredRedirectURIs   []string `json:"required_redirect_uris"`
+}
+
+func (s *SupplierService) GenerateClaudeAuthURL(ctx context.Context, setupToken bool) (*GenerateAuthURLResult, error) {
+	if s == nil || s.claudeOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	if setupToken {
+		return s.claudeOAuth.GenerateSetupTokenURL(ctx, nil)
+	}
+	return s.claudeOAuth.GenerateAuthURL(ctx, nil)
+}
+
+func (s *SupplierService) ExchangeClaudeCode(ctx context.Context, sessionID, code string) (*TokenInfo, error) {
+	if s == nil || s.claudeOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	code = strings.TrimSpace(code)
+	if sessionID == "" || code == "" {
+		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id 和 code 不能为空")
+	}
+	return s.claudeOAuth.ExchangeCode(ctx, &ExchangeCodeInput{
+		SessionID: sessionID,
+		Code:      code,
+	})
+}
+
+func (s *SupplierService) GenerateOpenAIAuthURL(ctx context.Context, redirectURI string) (*OpenAIAuthURLResult, error) {
+	if s == nil || s.openaiOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	return s.openaiOAuth.GenerateAuthURL(ctx, nil, strings.TrimSpace(redirectURI), PlatformOpenAI)
+}
+
+func (s *SupplierService) ExchangeOpenAICode(ctx context.Context, sessionID, code, state, redirectURI string) (*OpenAITokenInfo, error) {
+	if s == nil || s.openaiOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	code = strings.TrimSpace(code)
+	state = strings.TrimSpace(state)
+	if sessionID == "" || code == "" || state == "" {
+		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id、code 和 state 不能为空")
+	}
+	return s.openaiOAuth.ExchangeCode(ctx, &OpenAIExchangeCodeInput{
+		SessionID:   sessionID,
+		Code:        code,
+		State:       state,
+		RedirectURI: strings.TrimSpace(redirectURI),
+	})
+}
+
+func (s *SupplierService) GetGeminiOAuthCapabilities() *SupplierGeminiOAuthCapabilities {
+	caps := &SupplierGeminiOAuthCapabilities{
+		RequiredRedirectURIs: []string{geminicli.AIStudioOAuthRedirectURI},
+	}
+	if s == nil || s.geminiOAuth == nil {
+		return caps
+	}
+	base := s.geminiOAuth.GetOAuthConfig()
+	if base != nil {
+		caps.AIStudioOAuthEnabled = base.AIStudioOAuthEnabled
+		if len(base.RequiredRedirectURIs) > 0 {
+			caps.RequiredRedirectURIs = base.RequiredRedirectURIs
+		}
+	}
+	if s.geminiOAuth.cfg != nil {
+		cfg := geminicli.OAuthConfig{
+			ClientID:     s.geminiOAuth.cfg.Gemini.OAuth.ClientID,
+			ClientSecret: s.geminiOAuth.cfg.Gemini.OAuth.ClientSecret,
+			Scopes:       s.geminiOAuth.cfg.Gemini.OAuth.Scopes,
+		}
+		if _, err := geminicli.EffectiveOAuthConfig(cfg, "code_assist"); err == nil {
+			caps.CodeAssistOAuthEnabled = true
+		}
+	}
+	return caps
+}
+
+func (s *SupplierService) GenerateGeminiAuthURL(ctx context.Context, redirectURI, projectID, oauthType, tierID string) (*GeminiAuthURLResult, error) {
+	if s == nil || s.geminiOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	oauthType = strings.TrimSpace(oauthType)
+	if oauthType == "" {
+		oauthType = "code_assist"
+	}
+	if oauthType != "code_assist" && oauthType != "google_one" && oauthType != "ai_studio" {
+		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "无效的 Gemini OAuth 类型")
+	}
+	return s.geminiOAuth.GenerateAuthURL(ctx, nil, strings.TrimSpace(redirectURI), strings.TrimSpace(projectID), oauthType, strings.TrimSpace(tierID))
+}
+
+func (s *SupplierService) ExchangeGeminiCode(ctx context.Context, sessionID, state, code, oauthType, tierID string) (*GeminiTokenInfo, error) {
+	if s == nil || s.geminiOAuth == nil {
+		return nil, errSupplyOAuthNotReady
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	state = strings.TrimSpace(state)
+	code = strings.TrimSpace(code)
+	if sessionID == "" || state == "" || code == "" {
+		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id、state 和 code 不能为空")
+	}
+	oauthType = strings.TrimSpace(oauthType)
+	if oauthType == "" {
+		oauthType = "code_assist"
+	}
+	if oauthType != "code_assist" && oauthType != "google_one" && oauthType != "ai_studio" {
+		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "无效的 Gemini OAuth 类型")
+	}
+	return s.geminiOAuth.ExchangeCode(ctx, &GeminiExchangeCodeInput{
+		SessionID: sessionID,
+		State:     state,
+		Code:      code,
+		OAuthType: oauthType,
+		TierID:    strings.TrimSpace(tierID),
+	})
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {
@@ -1273,12 +1408,34 @@ func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, r
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.BadRequest("SUPPLIER_PROFILE_NOT_APPROVED", "supplier account submission must be approved before approving supplier account")
 	}
-	if err := s.ensureSupplierMarketplaceGroups(ctx, profile); err != nil {
-		return nil, err
-	}
-	groupIDs, err := supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
-	if err != nil {
-		return nil, err
+	var groupIDs []int64
+	if len(input.GroupIDs) > 0 {
+		seen := make(map[int64]struct{}, len(input.GroupIDs))
+		for _, gid := range input.GroupIDs {
+			if gid <= 0 {
+				return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "invalid group id")
+			}
+			if _, dup := seen[gid]; dup {
+				continue
+			}
+			group, err := s.groupRepo.GetByID(ctx, gid)
+			if err != nil {
+				return nil, err
+			}
+			if group == nil || !group.IsActive() || group.Platform != account.Platform {
+				return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "请选择与账号平台一致的活跃调度分组")
+			}
+			seen[gid] = struct{}{}
+			groupIDs = append(groupIDs, gid)
+		}
+	} else {
+		if err := s.ensureSupplierMarketplaceGroups(ctx, profile); err != nil {
+			return nil, err
+		}
+		groupIDs, err = supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if input.Priority != nil {
 		account.Priority = *input.Priority

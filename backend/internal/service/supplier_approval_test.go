@@ -207,7 +207,7 @@ func TestApproveAccount_DefaultAnthropicGroupUsesFirstSortedStandardGroup(t *tes
 	require.Equal(t, []int64{3}, accountRepo.boundGroupIDs)
 }
 
-func TestApproveAccount_IgnoresManualGroupsAndUsesSupplierOwnedPlatformGroup(t *testing.T) {
+func TestApproveAccount_AllowsAdminSelectedUnifiedPlatformGroups(t *testing.T) {
 	account := supplierApprovalAccount(PlatformOpenAI)
 	accountRepo := &supplierApprovalAccountRepo{account: account}
 	supplierID := int64(99)
@@ -216,27 +216,42 @@ func TestApproveAccount_IgnoresManualGroupsAndUsesSupplierOwnedPlatformGroup(t *
 		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
 	}
 	groupRepo := &supplierApprovalGroupRepo{
-		active: []Group{
-			{ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
+		byID: map[int64]*Group{
+			10: {ID: 10, Name: "OpenAI Unified Pool", Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard},
+			2:  {ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
 		},
+	}
+
+	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
+		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{GroupIDs: []int64{10, 2, 10}})
+
+	require.NoError(t, err)
+	require.Equal(t, []int64{10, 2}, out.GroupIDs)
+	require.Equal(t, []int64{10, 2}, accountRepo.boundGroupIDs)
+	require.Equal(t, []int64{10, 2}, groupRepo.getByIDCalls)
+}
+
+func TestApproveAccount_RejectsMismatchedPlatformGroup(t *testing.T) {
+	account := supplierApprovalAccount(PlatformOpenAI)
+	accountRepo := &supplierApprovalAccountRepo{account: account}
+	supplierID := int64(99)
+	supplierRepo := &supplierApprovalSupplierRepo{
+		pending: supplierApprovalPendingRevision(account.ID),
+		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
+	}
+	groupRepo := &supplierApprovalGroupRepo{
 		byID: map[int64]*Group{
 			9: {ID: 9, Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard},
-		},
-		byPlatform: map[string][]Group{
-			PlatformOpenAI: {
-				{ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-			},
 		},
 	}
 
 	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
 		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{GroupIDs: []int64{9}})
 
-	require.NoError(t, err)
-	require.Equal(t, []int64{2}, out.GroupIDs)
-	require.Equal(t, []int64{2}, accountRepo.boundGroupIDs)
-	require.Empty(t, groupRepo.getByIDCalls)
-	require.Equal(t, []string{PlatformOpenAI}, groupRepo.listPlatformCalls)
+	require.Nil(t, out)
+	require.ErrorContains(t, err, "SUPPLIER_GROUP_INVALID")
+	require.Nil(t, accountRepo.updated)
+	require.Zero(t, accountRepo.bindCalls)
 }
 
 func TestApproveAccount_NoDefaultGroupFailsWithoutMutation(t *testing.T) {

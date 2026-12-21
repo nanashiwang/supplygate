@@ -94,3 +94,47 @@ export function takeSupplyOAuthReturn() {
   pending = undefined
   return result
 }
+
+export interface ParsedOAuthCallback {
+  code: string
+  state: string
+}
+
+/**
+ * Parses a pasted OAuth callback URL or raw authorization code.
+ * Supports:
+ * - Full callback URLs (e.g. http://localhost:1455/auth/callback?code=...&state=...)
+ * - Claude's "code#state" format or callback URL (converts URL params to "code#state")
+ * - Raw authorization codes
+ */
+export function parseOAuthCallbackInput(raw: string, platform: SupplyOAuthPlatform): ParsedOAuthCallback {
+  const trimmed = raw.trim()
+  if (!trimmed) return { code: '', state: '' }
+
+  if (trimmed.includes('?') && trimmed.includes('code=')) {
+    try {
+      const url = new URL(trimmed)
+      const code = url.searchParams.get('code')?.trim() || ''
+      const state = url.searchParams.get('state')?.trim() || ''
+      if (code) {
+        if (platform === 'anthropic') {
+          return { code: state ? `${code}#${state}` : code, state }
+        }
+        return { code, state }
+      }
+    } catch {
+      const codeMatch = trimmed.match(/[?&]code=([^&#]+)/)
+      const stateMatch = trimmed.match(/[?&]state=([^&#]+)/)
+      const code = codeMatch?.[1] ? decodeURIComponent(codeMatch[1]).trim() : ''
+      const state = stateMatch?.[1] ? decodeURIComponent(stateMatch[1]).trim() : ''
+      if (code) {
+        if (platform === 'anthropic') {
+          return { code: state ? `${code}#${state}` : code, state }
+        }
+        return { code, state }
+      }
+    }
+  }
+
+  return { code: trimmed, state: '' }
+}

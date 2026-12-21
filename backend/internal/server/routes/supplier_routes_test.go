@@ -35,14 +35,23 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 	require.True(t, routes[http.MethodPost+" /api/v1/supplier/accounts"])
 	require.True(t, routes[http.MethodDelete+" /api/v1/supplier/accounts/:id"])
 	allowed := map[string]bool{
-		"GET /api/v1/supplier/oauth/providers":         true,
-		"POST /api/v1/supplier/oauth/start":            true,
-		"POST /api/v1/supplier/oauth/complete":         true,
-		"POST /api/v1/supplier/oauth/cancel":           true,
-		"GET /api/v1/supplier/oauth/links":             true,
-		"DELETE /api/v1/supplier/oauth/links/:id":      true,
-		"GET /api/v1/supplier/oauth/links/:id/models":  true,
-		"POST /api/v1/supplier/oauth/links/:id/invoke": true,
+		"GET /api/v1/supplier/oauth/providers":                   true,
+		"POST /api/v1/supplier/oauth/start":                      true,
+		"POST /api/v1/supplier/oauth/complete":                   true,
+		"POST /api/v1/supplier/oauth/cancel":                     true,
+		"GET /api/v1/supplier/oauth/links":                       true,
+		"DELETE /api/v1/supplier/oauth/links/:id":                true,
+		"GET /api/v1/supplier/oauth/links/:id/models":            true,
+		"POST /api/v1/supplier/oauth/links/:id/invoke":           true,
+		"POST /api/v1/supplier/accounts/generate-auth-url":       true,
+		"POST /api/v1/supplier/accounts/generate-setup-token-url": true,
+		"POST /api/v1/supplier/accounts/exchange-code":           true,
+		"POST /api/v1/supplier/accounts/exchange-setup-token-code": true,
+		"POST /api/v1/supplier/openai/generate-auth-url":         true,
+		"POST /api/v1/supplier/openai/exchange-code":             true,
+		"POST /api/v1/supplier/gemini/oauth/auth-url":            true,
+		"POST /api/v1/supplier/gemini/oauth/exchange-code":       true,
+		"GET /api/v1/supplier/gemini/oauth/capabilities":         true,
 	}
 	for route := range allowed {
 		require.True(t, routes[route], route)
