@@ -1429,12 +1429,18 @@ func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, r
 			groupIDs = append(groupIDs, gid)
 		}
 	} else {
-		if err := s.ensureSupplierMarketplaceGroups(ctx, profile); err != nil {
-			return nil, err
-		}
-		groupIDs, err = supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
+		groupIDs, err = defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, account.Platform)
 		if err != nil {
 			return nil, err
+		}
+		if len(groupIDs) == 0 {
+			if err := s.ensureSupplierMarketplaceGroups(ctx, profile); err != nil {
+				return nil, err
+			}
+			groupIDs, err = supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if input.Priority != nil {
@@ -1841,6 +1847,30 @@ func (s *SupplierService) ensureSupplierMarketplaceGroups(ctx context.Context, p
 	}
 
 	return nil
+}
+
+// defaultUnifiedPoolGroupIDByPlatform selects the primary active platform-wide standard pool group
+// (supplier_profile_id IS NULL, subscription_type = standard, non-exclusive) ordered by sort_order ASC, id ASC.
+func defaultUnifiedPoolGroupIDByPlatform(ctx context.Context, groupRepo GroupRepository, platform string) ([]int64, error) {
+	groups, err := groupRepo.ListActiveByPlatform(ctx, platform)
+	if err != nil {
+		return nil, err
+	}
+	var best *Group
+	for i := range groups {
+		group := groups[i]
+		if !group.IsActive() || group.SupplierProfileID != nil || group.IsSubscriptionType() || group.IsExclusive {
+			continue
+		}
+		if best == nil || group.SortOrder < best.SortOrder || (group.SortOrder == best.SortOrder && group.ID < best.ID) {
+			candidate := group
+			best = &candidate
+		}
+	}
+	if best == nil {
+		return nil, nil
+	}
+	return []int64{best.ID}, nil
 }
 
 func supplierOwnedGroupIDByPlatform(ctx context.Context, groupRepo GroupRepository, supplierID int64, platform string) ([]int64, error) {

@@ -31,6 +31,18 @@ import (
 // 匹配格式: /Users/xxx/.gemini/tmp/[64位十六进制哈希]
 var geminiCLITmpDirRegex = regexp.MustCompile(`/\.gemini/tmp/([A-Fa-f0-9]{64})`)
 
+// isGeminiV1BetaAllowed checks whether a request without a forced platform can access /v1beta endpoints:
+// either a Key bound to a gemini group, or an admin all-pool Key (no group bound).
+func isGeminiV1BetaAllowed(c *gin.Context, apiKey *service.APIKey) bool {
+	if apiKey == nil {
+		return false
+	}
+	if apiKey.Group != nil {
+		return apiKey.Group.Platform == service.PlatformGemini
+	}
+	return apiKey.GroupID == nil && (service.IsAllPoolScheduling(c.Request.Context()) || (apiKey.User != nil && apiKey.User.IsAdmin()))
+}
+
 // GeminiV1BetaListModels proxies:
 // GET /v1beta/models
 func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
@@ -39,9 +51,9 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		googleError(c, http.StatusUnauthorized, "Invalid API key")
 		return
 	}
-	// 检查平台：优先使用强制平台（/antigravity 路由），否则要求 gemini 分组
+	// 检查平台：优先使用强制平台（/antigravity 路由）；未分组管理员全号池 Key 允许直连 Gemini 池；否则要求 gemini 分组
 	forcePlatform, hasForcePlatform := middleware.GetForcePlatformFromContext(c)
-	if !hasForcePlatform && (apiKey.Group == nil || apiKey.Group.Platform != service.PlatformGemini) {
+	if !hasForcePlatform && !isGeminiV1BetaAllowed(c, apiKey) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
 	}
@@ -85,9 +97,9 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 		googleError(c, http.StatusUnauthorized, "Invalid API key")
 		return
 	}
-	// 检查平台：优先使用强制平台（/antigravity 路由），否则要求 gemini 分组
+	// 检查平台：优先使用强制平台（/antigravity 路由）；未分组管理员全号池 Key 允许直连 Gemini 池；否则要求 gemini 分组
 	forcePlatform, hasForcePlatform := middleware.GetForcePlatformFromContext(c)
-	if !hasForcePlatform && (apiKey.Group == nil || apiKey.Group.Platform != service.PlatformGemini) {
+	if !hasForcePlatform && !isGeminiV1BetaAllowed(c, apiKey) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
 	}
@@ -151,11 +163,15 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		zap.Any("group_id", apiKey.GroupID),
 	)
 
-	// 检查平台：优先使用强制平台（/antigravity 路由，中间件已设置 request.Context），否则要求 gemini 分组
+	// 检查平台：优先使用强制平台（/antigravity 路由，中间件已设置 request.Context）；
+	// 未分组管理员全号池 Key 自动将默认目标平台设为 gemini（保留混合调度）；否则要求 gemini 分组。
 	if !middleware.HasForcePlatform(c) {
-		if apiKey.Group == nil || apiKey.Group.Platform != service.PlatformGemini {
+		if !isGeminiV1BetaAllowed(c, apiKey) {
 			googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 			return
+		}
+		if apiKey.Group == nil {
+			c.Request = c.Request.WithContext(service.WithDefaultPlatform(c.Request.Context(), service.PlatformGemini))
 		}
 	}
 
@@ -307,7 +323,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				// 生成前缀 hash
 				userAgent := c.GetHeader("User-Agent")
 				clientIP := ip.GetClientIP(c)
-				platform := ""
+				platform := service.PlatformGemini
 				if apiKey.Group != nil {
 					platform = apiKey.Group.Platform
 				}

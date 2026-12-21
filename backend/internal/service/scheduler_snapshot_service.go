@@ -107,7 +107,7 @@ func (s *SchedulerSnapshotService) Stop() {
 func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, groupID *int64, platform string, hasForcePlatform bool) ([]Account, bool, error) {
 	useMixed := (platform == PlatformAnthropic || platform == PlatformGemini) && !hasForcePlatform
 	mode := s.resolveMode(platform, hasForcePlatform)
-	bucket := s.bucketFor(groupID, platform, mode)
+	bucket := s.bucketForContext(ctx, groupID, platform, mode)
 
 	if s.cache != nil {
 		cached, hit, err := s.cache.GetSnapshot(ctx, bucket)
@@ -648,7 +648,7 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 		var err error
 		if groupID > 0 {
 			accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatforms(ctx, groupID, platforms)
-		} else if s.isRunModeSimple() {
+		} else if groupID == SchedulerAllPoolGroupID || s.isRunModeSimple() {
 			accounts, err = s.accountRepo.ListSchedulableByPlatforms(ctx, platforms)
 		} else {
 			accounts, err = s.accountRepo.ListSchedulableUngroupedByPlatforms(ctx, platforms)
@@ -669,10 +669,21 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 	if groupID > 0 {
 		return s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, groupID, bucket.Platform)
 	}
-	if s.isRunModeSimple() {
+	if groupID == SchedulerAllPoolGroupID || s.isRunModeSimple() {
 		return s.accountRepo.ListSchedulableByPlatform(ctx, bucket.Platform)
 	}
 	return s.accountRepo.ListSchedulableUngroupedByPlatform(ctx, bucket.Platform)
+}
+
+func (s *SchedulerSnapshotService) bucketForContext(ctx context.Context, groupID *int64, platform string, mode string) SchedulerBucket {
+	if !s.isRunModeSimple() && (groupID == nil || *groupID <= 0) && IsAllPoolScheduling(ctx) {
+		return SchedulerBucket{
+			GroupID:  SchedulerAllPoolGroupID,
+			Platform: platform,
+			Mode:     mode,
+		}
+	}
+	return s.bucketFor(groupID, platform, mode)
 }
 
 func (s *SchedulerSnapshotService) bucketFor(groupID *int64, platform string, mode string) SchedulerBucket {
@@ -698,10 +709,10 @@ func (s *SchedulerSnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
 		return []int64{0}
 	}
 	if len(groupIDs) == 0 {
-		return []int64{0}
+		return []int64{0, SchedulerAllPoolGroupID}
 	}
-	seen := make(map[int64]struct{}, len(groupIDs))
-	out := make([]int64, 0, len(groupIDs))
+	seen := make(map[int64]struct{}, len(groupIDs)+1)
+	out := make([]int64, 0, len(groupIDs)+1)
 	for _, id := range groupIDs {
 		if id <= 0 {
 			continue
@@ -713,8 +724,10 @@ func (s *SchedulerSnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
 		out = append(out, id)
 	}
 	if len(out) == 0 {
-		return []int64{0}
+		return []int64{0, SchedulerAllPoolGroupID}
 	}
+	// 任何账号分组/状态变更都需要同步刷新管理员全号池分桶。
+	out = append(out, SchedulerAllPoolGroupID)
 	return out
 }
 
@@ -789,6 +802,13 @@ func (s *SchedulerSnapshotService) defaultBuckets(ctx context.Context) ([]Schedu
 		buckets = append(buckets, SchedulerBucket{GroupID: 0, Platform: platform, Mode: SchedulerModeForced})
 		if platform == PlatformAnthropic || platform == PlatformGemini {
 			buckets = append(buckets, SchedulerBucket{GroupID: 0, Platform: platform, Mode: SchedulerModeMixed})
+		}
+		if !s.isRunModeSimple() {
+			buckets = append(buckets, SchedulerBucket{GroupID: SchedulerAllPoolGroupID, Platform: platform, Mode: SchedulerModeSingle})
+			buckets = append(buckets, SchedulerBucket{GroupID: SchedulerAllPoolGroupID, Platform: platform, Mode: SchedulerModeForced})
+			if platform == PlatformAnthropic || platform == PlatformGemini {
+				buckets = append(buckets, SchedulerBucket{GroupID: SchedulerAllPoolGroupID, Platform: platform, Mode: SchedulerModeMixed})
+			}
 		}
 	}
 

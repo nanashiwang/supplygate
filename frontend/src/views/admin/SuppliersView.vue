@@ -33,11 +33,12 @@
       <div v-if="tab === 'accounts' && lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 font-medium"><CheckCircle2 :size="16" class="text-emerald-600" />{{ lastApproved.name }} 已入池</div>
-          <p class="workspace-caption mt-1">已进入所选 {{ platformLabel(lastApproved.platform) }} 调度分组，可在账号池统一调整分组与优先级，或直接创建调用密钥。</p>
+          <p class="workspace-caption mt-1">已进入所选 {{ platformLabel(lastApproved.platform) }} 调度池，管理员可在「调用密钥」用统一全号池 Key 调度所有用户的号池，或为该分组单独创建 Key。</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <RouterLink to="/admin/accounts" class="btn btn-secondary">管理账号池</RouterLink>
-          <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建调用 Key</button>
+          <RouterLink to="/keys?pool=all" class="btn btn-secondary"><KeyRound />全号池统一 Key</RouterLink>
+          <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建该分组 Key</button>
         </div>
       </div>
 
@@ -82,7 +83,7 @@
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
             <h2 class="text-lg font-medium text-gray-900 dark:text-white">接入资源</h2>
-            <p class="mt-1 text-sm text-gray-500">批准后自动按用户和平台分组。调用密钥独立于用户的服务授权。</p>
+            <p class="mt-1 text-sm text-gray-500">批准后默认进入对应平台的统一调度池，管理员可在「调用密钥」使用统一 Key 调度所有用户的号池。</p>
           </div>
           <select v-model="accountStatus" class="input w-40">
             <option value="pending">待审核</option>
@@ -236,7 +237,7 @@
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
           <div class="flex flex-col gap-1">
             <h3 class="text-sm font-medium text-gray-900 dark:text-white">批准与统一调度策略</h3>
-            <p class="text-xs text-gray-500 dark:text-dark-400">可选择直接加入管理员的 {{ platformLabel(selectedAccount.platform) }} 统一调度分组；不勾选时默认加入该用户的专属平台分组。</p>
+            <p class="text-xs text-gray-500 dark:text-dark-400">默认加入管理员的 {{ platformLabel(selectedAccount.platform) }} 统一调度池，便于使用统一 Key 调度所有用户的号池；也可按需多选或改选专属分组。</p>
           </div>
           <div v-if="platformGroups(selectedAccount.platform).length" class="mt-3">
             <span class="text-xs font-medium text-gray-600 dark:text-dark-300">分配调度分组（支持多选）</span>
@@ -372,8 +373,11 @@ function sourceLabel(account: Account) {
 
 function createKey(account: Account) {
   const group = account.group_ids?.[0]
-  if (!group) return
-  void router.push({ path: '/keys', query: { supply: group } })
+  if (!group) {
+    void router.push({ path: '/keys', query: { pool: 'all' } })
+    return
+  }
+  void router.push({ path: '/keys', query: { group } })
 }
 
 const pageSize = 20
@@ -495,12 +499,31 @@ function modelSummary(account: Account) {
 
 
 function platformGroups(platform: string) {
-  return allGroups.value.filter(g => g.status === 'active' && g.platform === platform)
+  return allGroups.value
+    .filter(g => g.status === 'active' && g.platform === platform)
+    .sort((a, b) => {
+      const aUnified = a.supplier_profile_id ? 1 : 0
+      const bUnified = b.supplier_profile_id ? 1 : 0
+      if (aUnified !== bUnified) return aUnified - bUnified
+      return (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id
+    })
+}
+
+function defaultUnifiedGroupIds(platform: string): number[] {
+  const candidate = platformGroups(platform).find(
+    g => !g.supplier_profile_id && g.subscription_type === 'standard' && !g.is_exclusive
+  )
+  return candidate ? [candidate.id] : []
 }
 
 async function loadGroups() {
   try {
     allGroups.value = await adminAPI.groups.getAll()
+    for (const account of accounts.value) {
+      if (account.approval_status === 'pending' && accountDrafts[account.id] && accountDrafts[account.id].group_ids.length === 0) {
+        accountDrafts[account.id].group_ids = defaultUnifiedGroupIds(account.platform)
+      }
+    }
   } catch {
     allGroups.value = []
   }
@@ -541,10 +564,15 @@ async function loadAccounts() {
     }
     for (const account of data.items) {
       revisionsByAccount[account.id] = account.pricing_revisions ?? []
+      const existingGroups = account.group_ids ?? []
       accountDrafts[account.id] = {
         priority: account.priority,
         rate_multiplier: account.rate_multiplier,
-        group_ids: [...(account.group_ids ?? [])]
+        group_ids: existingGroups.length
+          ? [...existingGroups]
+          : account.approval_status === 'pending'
+            ? defaultUnifiedGroupIds(account.platform)
+            : []
       }
     }
     accounts.value = data.items
@@ -617,10 +645,15 @@ async function approveAccount(account: Account) {
 function openAccountDetail(account: Account) {
   accountDetailError.value = ''
   if (!accountDrafts[account.id]) {
+    const existingGroups = account.group_ids ?? []
     accountDrafts[account.id] = {
       priority: account.priority,
       rate_multiplier: account.rate_multiplier,
-      group_ids: [...(account.group_ids ?? [])]
+      group_ids: existingGroups.length
+        ? [...existingGroups]
+        : account.approval_status === 'pending'
+          ? defaultUnifiedGroupIds(account.platform)
+          : []
     }
   }
   selectedAccount.value = account

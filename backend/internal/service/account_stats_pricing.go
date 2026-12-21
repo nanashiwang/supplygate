@@ -243,6 +243,9 @@ func applyAccountStatsCost(
 			return
 		}
 	}
+	if groupID <= 0 {
+		return
+	}
 	usageLog.AccountStatsCost = resolveAccountStatsCost(
 		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost,
 	)

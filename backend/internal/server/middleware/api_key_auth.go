@@ -114,6 +114,11 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 
+		// 管理员全号池统一 Key（未绑定单一分组）：启用跨分组全号池调度上下文。
+		if apiKey.GroupID == nil && apiKey.User.IsAdmin() {
+			c.Request = c.Request.WithContext(service.WithAllPoolScheduling(c.Request.Context()))
+		}
+
 		// ── 4. SimpleMode → early return ─────────────────────────────
 
 		if cfg.RunMode == config.RunModeSimple {
@@ -198,8 +203,8 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 					maintenanceCopy := *subscription
 					subscriptionService.DoWindowMaintenance(&maintenanceCopy)
 				}
-			} else {
-				// 非订阅模式 或 订阅模式但 subscriptionService 未注入：回退到余额检查
+			} else if !apiKey.User.IsAdmin() {
+				// 非订阅模式：普通用户检查账户余额；管理员统一调用号池不依赖管理员个人余额，由 Key 自身配额/限速/有效期控制。
 				if apiKey.User.Balance <= 0 {
 					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 					return

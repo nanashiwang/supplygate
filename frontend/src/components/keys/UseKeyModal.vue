@@ -6,23 +6,42 @@
     @close="emit('close')"
   >
     <div class="space-y-4">
-      <!-- No Group Assigned Warning -->
-      <div v-if="!platform" class="flex items-start gap-3 p-4 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800">
-        <svg class="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-        </svg>
+      <!-- All-Pool Unified Key Banner + Platform Switcher -->
+      <div
+        v-if="!platform"
+        class="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-800/60 dark:bg-emerald-900/20"
+      >
         <div>
-          <p class="text-sm font-medium text-yellow-800 dark:text-yellow-200">
-            {{ t('keys.useKeyModal.noGroupTitle') }}
+          <p class="text-sm font-medium text-emerald-900 dark:text-emerald-100">
+            {{ t('keys.useKeyModal.allPoolTitle') }}
           </p>
-          <p class="text-sm text-yellow-700 dark:text-yellow-300 mt-1">
-            {{ t('keys.useKeyModal.noGroupDescription') }}
+          <p class="mt-1 text-xs leading-5 text-emerald-800 dark:text-emerald-200">
+            {{ t('keys.useKeyModal.allPoolDescription') }}
           </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-medium text-emerald-900/80 dark:text-emerald-200/80">
+            {{ t('keys.useKeyModal.allPoolPlatformLabel') }}:
+          </span>
+          <button
+            v-for="item in allPoolPlatforms"
+            :key="item.id"
+            type="button"
+            @click="selectedAllPoolPlatform = item.id"
+            :class="[
+              'rounded-lg px-3 py-1 text-xs font-medium transition-colors',
+              selectedAllPoolPlatform === item.id
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white text-gray-700 hover:bg-emerald-100 dark:bg-dark-800 dark:text-gray-200 dark:hover:bg-dark-700'
+            ]"
+          >
+            {{ item.label }}
+          </button>
         </div>
       </div>
 
       <!-- Platform-specific content -->
-      <template v-else>
+      <template v-if="effectivePlatform">
         <!-- Description -->
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ platformDescription }}
@@ -175,10 +194,19 @@ const { copyToClipboard: clipboardCopy } = useClipboard()
 const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
+const selectedAllPoolPlatform = ref<'openai' | 'anthropic' | 'gemini'>('openai')
+
+const allPoolPlatforms: Array<{ id: 'openai' | 'anthropic' | 'gemini'; label: string }> = [
+  { id: 'openai', label: 'OpenAI' },
+  { id: 'anthropic', label: 'Claude' },
+  { id: 'gemini', label: 'Gemini' }
+]
+
+const effectivePlatform = computed<GroupPlatform>(() => props.platform ?? selectedAllPoolPlatform.value)
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
-  switch (props.platform) {
+  switch (effectivePlatform.value) {
     case 'openai':
       return 'codex'
     case 'gemini':
@@ -190,7 +218,7 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => props.platform, () => {
+watch(effectivePlatform, () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
 }, { immediate: true })
@@ -264,8 +292,7 @@ const SparkleIcon = {
 }
 
 const clientTabs = computed((): TabConfig[] => {
-  if (!props.platform) return []
-  switch (props.platform) {
+  switch (effectivePlatform.value) {
     case 'openai': {
       const tabs: TabConfig[] = [
         { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
@@ -320,7 +347,7 @@ const currentTabs = computed(() => {
 })
 
 const platformDescription = computed(() => {
-  switch (props.platform) {
+  switch (effectivePlatform.value) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return t('keys.useKeyModal.description')
@@ -336,7 +363,7 @@ const platformDescription = computed(() => {
 })
 
 const platformNote = computed(() => {
-  switch (props.platform) {
+  switch (effectivePlatform.value) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return t('keys.useKeyModal.note')
@@ -395,7 +422,7 @@ const currentFiles = computed((): FileConfig[] => {
   })()
 
   if (activeClientTab.value === 'opencode') {
-    switch (props.platform) {
+    switch (effectivePlatform.value) {
       case 'anthropic':
         return [generateOpenCodeConfig('anthropic', apiBase, apiKey)]
       case 'openai':
@@ -412,7 +439,7 @@ const currentFiles = computed((): FileConfig[] => {
     }
   }
 
-  switch (props.platform) {
+  switch (effectivePlatform.value) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return generateAnthropicFiles(baseUrl, apiKey)

@@ -3,6 +3,15 @@
     <TablePageLayout>
       <template #filters>
         <div class="flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-100">
+            <div class="flex items-start gap-2">
+              <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+              <div>
+                <span class="font-semibold">{{ t('keys.adminUnifiedBannerTitle') }}：</span>
+                <span class="text-emerald-800/90 dark:text-emerald-200/90">{{ t('keys.adminUnifiedBannerDesc') }}</span>
+              </div>
+            </div>
+          </div>
           <div class="flex flex-wrap items-center gap-3">
             <SearchInput
               v-model="filterSearch"
@@ -12,7 +21,7 @@
             />
             <Select
               :model-value="filterGroupId"
-              class="w-40"
+              class="w-48"
               :options="groupFilterOptions"
               @update:model-value="onGroupFilterChange"
             />
@@ -113,9 +122,13 @@
                   :rate-multiplier="row.group.rate_multiplier"
                   :user-rate-multiplier="userGroupRates[row.group.id]"
                 />
-                <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
-                  t('keys.noGroup')
-                }}</span>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                >
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {{ t('keys.allPoolBadge') }}
+                </span>
                 <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
                 <svg
                   class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
@@ -406,7 +419,7 @@
 
         <div>
           <label class="input-label">{{ t('keys.groupLabel') }}</label>
-          <p v-if="groups.some(group => group.id === formData.group_id && group.supplier_profile_id)" class="workspace-caption mb-2">{{ t('workspace.groupScope') }}</p>
+          <p class="workspace-caption mb-2">{{ selectedScopeHint }}</p>
           <Select
             v-model="formData.group_id"
             :options="groupOptions"
@@ -416,26 +429,63 @@
             data-tour="key-form-group"
           >
             <template #selected="{ option }">
+              <span
+                v-if="option && (option as unknown as GroupOption).isAllPool"
+                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {{ (option as unknown as GroupOption).label }}
+              </span>
               <GroupBadge
-                v-if="option"
+                v-else-if="option && (option as unknown as GroupOption).platform"
                 :name="(option as unknown as GroupOption).label"
-                :platform="(option as unknown as GroupOption).platform"
-                :subscription-type="(option as unknown as GroupOption).subscriptionType"
+                :platform="(option as unknown as GroupOption).platform!"
+                :subscription-type="(option as unknown as GroupOption).subscriptionType!"
                 :rate-multiplier="(option as unknown as GroupOption).rate"
                 :user-rate-multiplier="(option as unknown as GroupOption).userRate"
               />
               <span v-else class="text-gray-400">{{ t('keys.selectGroup') }}</span>
             </template>
             <template #option="{ option, selected }">
-              <GroupOptionItem
-                :name="(option as unknown as GroupOption).label"
-                :platform="(option as unknown as GroupOption).platform"
-                :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="(option as unknown as GroupOption).userRate"
-                :description="(option as unknown as GroupOption).description"
-                :selected="selected"
-              />
+              <div
+                v-if="(option as unknown as GroupOption).isAllPool"
+                class="flex w-full items-start justify-between gap-2 py-0.5"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                      <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      {{ (option as unknown as GroupOption).label }}
+                    </span>
+                  </div>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ (option as unknown as GroupOption).description }}
+                  </p>
+                </div>
+                <Icon v-if="selected" name="check" size="sm" class="mt-0.5 shrink-0 text-primary-500" :stroke-width="2" />
+              </div>
+              <div v-else class="flex w-full items-center justify-between gap-2">
+                <GroupOptionItem
+                  class="min-w-0 flex-1"
+                  :name="(option as unknown as GroupOption).label"
+                  :platform="(option as unknown as GroupOption).platform!"
+                  :subscription-type="(option as unknown as GroupOption).subscriptionType!"
+                  :rate-multiplier="(option as unknown as GroupOption).rate"
+                  :user-rate-multiplier="(option as unknown as GroupOption).userRate"
+                  :description="(option as unknown as GroupOption).description"
+                  :selected="selected"
+                />
+                <span
+                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  :class="
+                    (option as unknown as GroupOption).isSupplierGroup
+                      ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+                      : 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                  "
+                >
+                  {{ (option as unknown as GroupOption).isSupplierGroup ? t('keys.supplierGroupTag') : t('keys.unifiedPoolTag') }}
+                </span>
+              </div>
             </template>
           </Select>
         </div>
@@ -942,7 +992,7 @@
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.ccsClientSelect.description') }}
 	        </p>
-	        <div class="grid grid-cols-2 gap-3">
+	        <div class="grid gap-3" :class="pendingCcsRow?.group ? 'grid-cols-2' : 'grid-cols-3'">
 	          <button
 	            @click="handleCcsClientSelect('claude')"
 	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
@@ -953,6 +1003,19 @@
 	            }}</span>
 	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
 	              t('keys.ccsClientSelect.claudeCodeDesc')
+	            }}</span>
+	          </button>
+	          <button
+	            v-if="!pendingCcsRow?.group"
+	            @click="handleCcsClientSelect('codex')"
+	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+	          >
+	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
+	            <span class="font-medium text-gray-900 dark:text-white">{{
+	              t('keys.ccsClientSelect.codexCli')
+	            }}</span>
+	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+	              t('keys.ccsClientSelect.codexCliDesc')
 	            }}</span>
 	          </button>
 	          <button
@@ -1010,10 +1073,10 @@
         <div class="max-h-80 overflow-y-auto p-1.5">
           <button
             v-for="option in filteredGroupOptions"
-            :key="option.value ?? 'null'"
+            :key="option.value ?? 'all-pool'"
             @click="changeGroup(selectedKeyForGroup!, option.value)"
             :class="[
-              'flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors',
+              'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors',
               'border-b border-gray-100 last:border-0 dark:border-dark-700',
               selectedKeyForGroup?.group_id === option.value ||
               (!selectedKeyForGroup?.group_id && option.value === null)
@@ -1022,18 +1085,47 @@
             ]"
             :title="option.description || undefined"
           >
-            <GroupOptionItem
-              :name="option.label"
-              :platform="option.platform"
-              :subscription-type="option.subscriptionType"
-              :rate-multiplier="option.rate"
-              :user-rate-multiplier="option.userRate"
-              :description="option.description"
-              :selected="
-                selectedKeyForGroup?.group_id === option.value ||
-                (!selectedKeyForGroup?.group_id && option.value === null)
-              "
-            />
+            <div v-if="option.isAllPool" class="flex w-full items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {{ option.label }}
+                </span>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ option.description }}</p>
+              </div>
+              <Icon
+                v-if="!selectedKeyForGroup?.group_id && option.value === null"
+                name="check"
+                size="sm"
+                class="mt-0.5 shrink-0 text-primary-500"
+                :stroke-width="2"
+              />
+            </div>
+            <template v-else>
+              <GroupOptionItem
+                class="min-w-0 flex-1"
+                :name="option.label"
+                :platform="option.platform!"
+                :subscription-type="option.subscriptionType!"
+                :rate-multiplier="option.rate"
+                :user-rate-multiplier="option.userRate"
+                :description="option.description"
+                :selected="
+                  selectedKeyForGroup?.group_id === option.value ||
+                  (!selectedKeyForGroup?.group_id && option.value === null)
+                "
+              />
+              <span
+                class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                :class="
+                  option.isSupplierGroup
+                    ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+                    : 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                "
+              >
+                {{ option.isSupplierGroup ? t('keys.supplierGroupTag') : t('keys.unifiedPoolTag') }}
+              </span>
+            </template>
           </button>
           <!-- Empty state when search has no results -->
           <div v-if="filteredGroupOptions.length === 0" class="py-4 text-center text-sm text-gray-400 dark:text-gray-500">
@@ -1084,13 +1176,16 @@ const formatDateTimeLocal = (isoDate: string): string => {
 }
 
 interface GroupOption {
-  value: number
+  value: number | null
   label: string
   description: string | null
   rate: number
   userRate: number | null
-  subscriptionType: SubscriptionType
-  platform: GroupPlatform
+  subscriptionType: SubscriptionType | null
+  platform: GroupPlatform | null
+  isAllPool?: boolean
+  isSupplierGroup?: boolean
+  [key: string]: unknown
 }
 
 const appStore = useAppStore()
@@ -1212,7 +1307,7 @@ const statusOptions = computed(() => [
 // Filter dropdown options
 const groupFilterOptions = computed(() => [
   { value: '', label: t('keys.allGroups') },
-  { value: 0, label: t('keys.noGroup') },
+  { value: 0, label: t('keys.allPoolBadge') },
   ...groups.value.map((g) => ({ value: g.id, label: g.name }))
 ])
 
@@ -1239,18 +1334,48 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
   onFilterChange()
 }
 
-// Convert groups to Select options format with rate multiplier and subscription type
-const groupOptions = computed(() =>
-  groups.value.map((group) => ({
+// Convert groups to Select options format: All-Pool first, then platform unified pools, then single-provider groups
+const groupOptions = computed<GroupOption[]>(() => {
+  const unified = groups.value.filter((g) => !g.supplier_profile_id)
+  const supplier = groups.value.filter((g) => !!g.supplier_profile_id)
+  const mapGroup = (group: Group): GroupOption => ({
     value: group.id,
     label: group.name,
     description: group.description,
     rate: group.rate_multiplier,
     userRate: userGroupRates.value[group.id] ?? null,
     subscriptionType: group.subscription_type,
-    platform: group.platform
-  }))
-)
+    platform: group.platform,
+    isAllPool: false,
+    isSupplierGroup: !!group.supplier_profile_id
+  })
+  return [
+    {
+      value: null,
+      label: t('keys.allPoolLabel'),
+      description: t('keys.allPoolDescription'),
+      rate: 1,
+      userRate: null,
+      subscriptionType: null,
+      platform: null,
+      isAllPool: true,
+      isSupplierGroup: false
+    },
+    ...unified.map(mapGroup),
+    ...supplier.map(mapGroup)
+  ]
+})
+
+const selectedScopeHint = computed(() => {
+  if (formData.value.group_id === null) {
+    return t('keys.allPoolScope')
+  }
+  const selected = groups.value.find((group) => group.id === formData.value.group_id)
+  if (selected?.supplier_profile_id) {
+    return t('workspace.groupScope')
+  }
+  return t('keys.unifiedPoolScope')
+})
 
 // Group dropdown search
 const groupSearchQuery = ref('')
@@ -1338,9 +1463,17 @@ const router = useRouter()
 const loadGroups = async () => {
   try {
     groups.value = await userGroupsAPI.getAvailable()
-    if (route.query.supply) {
-      const groupId = Number(route.query.supply)
-      const selected = groups.value.find(group => group.id === groupId && group.supplier_profile_id)
+    if (route.query.pool === 'all') {
+      await router.replace({ path: '/keys' })
+      formData.value.group_id = null
+      formData.value.name = t('keys.allPoolBadge')
+      showCreateModal.value = true
+      return
+    }
+    const targetGroupRaw = route.query.group ?? route.query.supply
+    if (targetGroupRaw) {
+      const groupId = Number(targetGroupRaw)
+      const selected = groups.value.find((group) => group.id === groupId)
       await router.replace({ path: '/keys' })
       if (!selected) {
         appStore.showError(t('workspace.unavailableGroup'))
@@ -1498,12 +1631,6 @@ const confirmDelete = (key: ApiKey) => {
 }
 
 const handleSubmit = async () => {
-  // Validate group_id is required
-  if (formData.value.group_id === null) {
-    appStore.showError(t('keys.groupRequired'))
-    return
-  }
-
   // Validate custom key if enabled
   if (!showEditModal.value && formData.value.use_custom_key) {
     if (!formData.value.custom_key) {
@@ -1703,7 +1830,12 @@ const resetRateLimitUsage = async () => {
 }
 
 const importToCcswitch = (row: ApiKey) => {
-  const platform = row.group?.platform || 'anthropic'
+  if (!row.group) {
+    pendingCcsRow.value = row
+    showCcsClientSelect.value = true
+    return
+  }
+  const platform = row.group.platform
 
   // For antigravity platform, show client selection dialog
   if (platform === 'antigravity') {
@@ -1713,18 +1845,21 @@ const importToCcswitch = (row: ApiKey) => {
   }
 
   // For other platforms, execute directly
-  executeCcsImport(row, platform === 'gemini' ? 'gemini' : 'claude')
+  executeCcsImport(row, platform === 'gemini' ? 'gemini' : platform === 'openai' ? 'codex' : 'claude')
 }
 
-const executeCcsImport = (row: ApiKey, clientType: 'claude' | 'gemini') => {
+const executeCcsImport = (row: ApiKey, clientType: 'claude' | 'codex' | 'gemini') => {
   const baseUrl = publicSettings.value?.api_base_url || window.location.origin
-  const platform = row.group?.platform || 'anthropic'
+  const platform = row.group?.platform || null
 
   // Determine app name and endpoint based on platform and client type
   let app: string
   let endpoint: string
 
-  if (platform === 'antigravity') {
+  if (!platform) {
+    app = clientType
+    endpoint = baseUrl
+  } else if (platform === 'antigravity') {
     // Antigravity always uses /antigravity suffix
     app = clientType === 'gemini' ? 'gemini' : 'claude'
     endpoint = `${baseUrl}/antigravity`
@@ -1791,7 +1926,7 @@ const executeCcsImport = (row: ApiKey, clientType: 'claude' | 'gemini') => {
   }
 }
 
-const handleCcsClientSelect = (clientType: 'claude' | 'gemini') => {
+const handleCcsClientSelect = (clientType: 'claude' | 'codex' | 'gemini') => {
   if (pendingCcsRow.value) {
     executeCcsImport(pendingCcsRow.value, clientType)
   }

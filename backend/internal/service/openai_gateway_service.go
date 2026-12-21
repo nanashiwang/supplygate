@@ -1829,7 +1829,7 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 	}
 	var accounts []Account
 	var err error
-	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	if (s.cfg != nil && s.cfg.RunMode == config.RunModeSimple) || (groupID == nil && IsAllPoolScheduling(ctx)) {
 		accounts, err = s.accountRepo.ListSchedulableByPlatform(ctx, PlatformOpenAI)
 	} else if groupID != nil {
 		accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, PlatformOpenAI)
@@ -5382,10 +5382,14 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.SubscriptionID = &subscription.ID
 	}
 
-	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
-	if apiKey.GroupID != nil {
+	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则；全号池 Key 调用供给账号时仍按供应商报价结算）
+	if apiKey.GroupID != nil || (account != nil && account.OwnerType == AccountOwnerTypeSupplier) {
+		var statsGroupID int64
+		if apiKey.GroupID != nil {
+			statsGroupID = *apiKey.GroupID
+		}
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.supplierRepo, account,
-			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
+			account.ID, statsGroupID, result.UpstreamModel, result.Model,
 			tokens, cost.TotalCost,
 		)
 	}

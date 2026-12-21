@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 )
 
@@ -81,5 +82,37 @@ func TestBuildUsageBillingCommand_SubscriptionAppliesRateMultiplier(t *testing.T
 				t.Errorf("BalanceCost = %v, want %v", cmd.BalanceCost, tt.wantBalance)
 			}
 		})
+	}
+}
+
+type noopAPIKeyQuotaUpdater struct{}
+
+func (noopAPIKeyQuotaUpdater) UpdateQuotaUsed(context.Context, int64, float64) error       { return nil }
+func (noopAPIKeyQuotaUpdater) UpdateRateLimitUsage(context.Context, int64, float64) error  { return nil }
+
+func TestBuildUsageBillingCommand_AdminUnifiedKeySkipsUserBalanceButTracksKeyLimits(t *testing.T) {
+	t.Parallel()
+
+	p := &postUsageBillingParams{
+		Cost:               &CostBreakdown{TotalCost: 1.5, ActualCost: 1.5},
+		User:               &User{ID: 1, Role: RoleAdmin},
+		APIKey:             &APIKey{ID: 10, Quota: 100, RateLimit1d: 20},
+		Account:            &Account{ID: 3},
+		IsSubscriptionBill: false,
+		APIKeyService:      noopAPIKeyQuotaUpdater{},
+	}
+
+	cmd := buildUsageBillingCommand("req-admin-1", nil, p)
+	if cmd == nil {
+		t.Fatal("buildUsageBillingCommand returned nil")
+	}
+	if cmd.BalanceCost != 0 {
+		t.Errorf("BalanceCost = %v, want 0 for admin unified key", cmd.BalanceCost)
+	}
+	if cmd.APIKeyQuotaCost != 1.5 {
+		t.Errorf("APIKeyQuotaCost = %v, want 1.5", cmd.APIKeyQuotaCost)
+	}
+	if cmd.APIKeyRateLimitCost != 1.5 {
+		t.Errorf("APIKeyRateLimitCost = %v, want 1.5", cmd.APIKeyRateLimitCost)
 	}
 }

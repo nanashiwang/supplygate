@@ -55,4 +55,10 @@ const (
 
 	// ClaudeCodeVersion stores the extracted Claude Code version from User-Agent (e.g. "2.1.22")
 	ClaudeCodeVersion Key = "ctx_claude_code_version"
+
+	// AllPoolScheduling 标识管理员统一全号池 Key（group_id 为空），允许跨全部分组调度对应平台所有已批准账号。
+	AllPoolScheduling Key = "ctx_all_pool_scheduling"
+
+	// DefaultPlatform 为未绑定分组的全号池 Key 提供默认协议平台提示（如 /v1beta 路由默认指向 gemini，且保留混合调度）。
+	DefaultPlatform Key = "ctx_default_platform"
 )

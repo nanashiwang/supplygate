@@ -32,11 +32,12 @@ describe('个人 OAuth 连接', () => {
     i18n.global.locale.value = 'zh'
   })
 
-  it.each(['identity', 'pending', 'rejected'] as const)('%s 连接允许断开，不能请求模型', async status => {
+  it.each(['identity', 'pending', 'rejected', 'approved'] as const)('%s 连接仅允许断开，不提供普通用户直接调用模型', async status => {
     const wrapper = await show(status)
     expect(wrapper.text()).not.toContain('调用模型')
     expect(wrapper.text()).toContain('断开连接')
     expect(supplierAPI.personalModels).not.toHaveBeenCalled()
+    expect(supplierAPI.invokePersonal).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -52,29 +53,6 @@ describe('个人 OAuth 连接', () => {
     expect(supplierAPI.disconnectLink).toHaveBeenCalledWith(42)
     expect(app.showWarning).toHaveBeenCalledWith(expect.stringContaining('未能确认'), expect.any(Number))
     expect(wrapper.find('.link-row').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('按用户操作获取模型，每次发送都需重新确认，渲染为纯文本', async () => {
-    vi.mocked(supplierAPI.personalModels).mockResolvedValue(['model-a'])
-    vi.mocked(supplierAPI.invokePersonal).mockResolvedValue({ text: '<b>测试回复</b>', input_tokens: 6, output_tokens: 3 })
-    const wrapper = await show('approved')
-    expect(wrapper.text()).toContain('输入 11 / 输出 4')
-    expect(supplierAPI.personalModels).not.toHaveBeenCalled()
-    await wrapper.get('.link-row .btn-secondary').trigger('click')
-    await flushPromises()
-    expect(supplierAPI.personalModels).toHaveBeenCalledWith(42)
-    await wrapper.get('textarea').setValue('你好')
-    await wrapper.get('form').trigger('submit')
-    expect(supplierAPI.invokePersonal).not.toHaveBeenCalled()
-    await wrapper.get('input[type="checkbox"]').setValue(true)
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    expect(supplierAPI.invokePersonal).toHaveBeenCalledWith(42, 'model-a', '你好')
-    expect(wrapper.text()).toContain('<b>测试回复</b>')
-    expect(wrapper.find('.dialog p b').exists()).toBe(false)
-    await wrapper.get('form').trigger('submit')
-    expect(supplierAPI.invokePersonal).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

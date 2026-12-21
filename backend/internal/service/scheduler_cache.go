@@ -6,13 +6,51 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 )
 
 const (
 	SchedulerModeSingle = "single"
 	SchedulerModeMixed  = "mixed"
 	SchedulerModeForced = "forced"
+
+	// SchedulerAllPoolGroupID 标识管理员全号池统一调度分桶（跨所有分组调度该平台全部可用账号）。
+	SchedulerAllPoolGroupID int64 = -1
 )
+
+// WithAllPoolScheduling 标记当前请求由管理员全号池 Key 发起，可跨全部分组调度已批准账号。
+func WithAllPoolScheduling(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, ctxkey.AllPoolScheduling, true)
+}
+
+// IsAllPoolScheduling 判断当前请求是否启用管理员全号池统一调度。
+func IsAllPoolScheduling(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(ctxkey.AllPoolScheduling).(bool)
+	return ok && v
+}
+
+// WithDefaultPlatform 为未绑定单一分组的请求设置默认目标平台（保留混合调度语义）。
+func WithDefaultPlatform(ctx context.Context, platform string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, ctxkey.DefaultPlatform, strings.TrimSpace(platform))
+}
+
+// DefaultPlatformFromContext 读取默认目标平台提示。
+func DefaultPlatformFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxkey.DefaultPlatform).(string)
+	return strings.TrimSpace(v)
+}
 
 type SchedulerBucket struct {
 	GroupID  int64

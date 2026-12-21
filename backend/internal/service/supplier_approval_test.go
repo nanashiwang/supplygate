@@ -167,15 +167,15 @@ func TestApproveAccount_DefaultGroupByPlatform(t *testing.T) {
 		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
 
 	require.NoError(t, err)
-	require.Equal(t, []int64{8}, out.GroupIDs)
+	require.Equal(t, []int64{2}, out.GroupIDs)
 	require.Equal(t, []string{PlatformOpenAI}, groupRepo.listPlatformCalls)
 	require.NotNil(t, accountRepo.updated)
 	require.Equal(t, AccountApprovalStatusApproved, accountRepo.updated.ApprovalStatus)
 	require.True(t, accountRepo.updated.Schedulable)
-	require.Equal(t, []int64{8}, accountRepo.updated.GroupIDs)
+	require.Equal(t, []int64{2}, accountRepo.updated.GroupIDs)
 	require.Equal(t, 1, accountRepo.bindCalls)
 	require.Equal(t, int64(7), accountRepo.boundAccountID)
-	require.Equal(t, []int64{8}, accountRepo.boundGroupIDs)
+	require.Equal(t, []int64{2}, accountRepo.boundGroupIDs)
 	require.Equal(t, supplierRepo.pending.ID, accountRepo.pricingID)
 }
 
@@ -188,13 +188,11 @@ func TestApproveAccount_DefaultAnthropicGroupUsesFirstSortedStandardGroup(t *tes
 		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
 	}
 	groupRepo := &supplierApprovalGroupRepo{
-		active: []Group{
-			{ID: 3, Name: "Claude 系列-余额", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID, SortOrder: 0},
-		},
 		byPlatform: map[string][]Group{
 			PlatformAnthropic: {
-				{ID: 3, Name: "Claude 系列-余额", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID, SortOrder: 0},
+				{ID: 8, Name: "Acme Anthropic", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID, SortOrder: 0},
 				{ID: 1, Name: "default", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, SortOrder: 1},
+				{ID: 3, Name: "Claude 系列-余额", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, SortOrder: 0},
 			},
 		},
 	}
@@ -205,6 +203,33 @@ func TestApproveAccount_DefaultAnthropicGroupUsesFirstSortedStandardGroup(t *tes
 	require.NoError(t, err)
 	require.Equal(t, []int64{3}, out.GroupIDs)
 	require.Equal(t, []int64{3}, accountRepo.boundGroupIDs)
+}
+
+func TestApproveAccount_FallsBackToSupplierGroupWhenNoUnifiedPoolExists(t *testing.T) {
+	account := supplierApprovalAccount(PlatformOpenAI)
+	accountRepo := &supplierApprovalAccountRepo{account: account}
+	supplierID := int64(99)
+	supplierRepo := &supplierApprovalSupplierRepo{
+		pending: supplierApprovalPendingRevision(account.ID),
+		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
+	}
+	groupRepo := &supplierApprovalGroupRepo{
+		active: []Group{
+			{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
+		},
+		byPlatform: map[string][]Group{
+			PlatformOpenAI: {
+				{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
+			},
+		},
+	}
+
+	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
+		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
+
+	require.NoError(t, err)
+	require.Equal(t, []int64{8}, out.GroupIDs)
+	require.Equal(t, []int64{8}, accountRepo.boundGroupIDs)
 }
 
 func TestApproveAccount_AllowsAdminSelectedUnifiedPlatformGroups(t *testing.T) {

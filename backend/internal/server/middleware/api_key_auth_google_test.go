@@ -433,7 +433,7 @@ func TestApiKeyAuthWithSubscriptionGoogle_DisabledKey(t *testing.T) {
 	require.Equal(t, "UNAUTHENTICATED", resp.Error.Status)
 }
 
-func TestApiKeyAuthWithSubscriptionGoogle_InsufficientBalance(t *testing.T) {
+func TestApiKeyAuthWithSubscriptionGoogle_AdminZeroBalanceAllowed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	r := gin.New()
@@ -452,20 +452,76 @@ func TestApiKeyAuthWithSubscriptionGoogle_InsufficientBalance(t *testing.T) {
 			}, nil
 		},
 	})
+	var allPoolSet bool
 	r.Use(APIKeyAuthWithSubscriptionGoogle(apiKeyService, nil, &config.Config{}))
-	r.GET("/v1beta/test", func(c *gin.Context) { c.JSON(200, gin.H{"ok": true}) })
+	r.GET("/v1beta/test", func(c *gin.Context) {
+		allPoolSet = service.IsAllPoolScheduling(c.Request.Context())
+		c.JSON(200, gin.H{"ok": true})
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/v1beta/test", nil)
 	req.Header.Set("Authorization", "Bearer ok")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	var resp googleErrorResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Equal(t, http.StatusForbidden, resp.Error.Code)
-	require.Equal(t, "Insufficient account balance", resp.Error.Message)
-	require.Equal(t, "PERMISSION_DENIED", resp.Error.Status)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, allPoolSet, "admin key without group should enable all-pool scheduling context")
+}
+
+func TestApiKeyAuthWithSubscriptionGoogle_EnforcesKeyQuotaAndExpiry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	past := time.Now().Add(-time.Hour)
+	cases := []struct {
+		name       string
+		apiKey     *service.APIKey
+		wantStatus int
+	}{
+		{
+			name: "quota_exhausted",
+			apiKey: &service.APIKey{
+				ID:        2,
+				Key:       "exhausted",
+				Status:    service.StatusActive,
+				Quota:     5,
+				QuotaUsed: 5,
+				User:      &service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive, Balance: 0},
+			},
+			wantStatus: http.StatusTooManyRequests,
+		},
+		{
+			name: "expired",
+			apiKey: &service.APIKey{
+				ID:        3,
+				Key:       "expired",
+				Status:    service.StatusActive,
+				ExpiresAt: &past,
+				User:      &service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive, Balance: 0},
+			},
+			wantStatus: http.StatusForbidden,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			apiKeyService := newTestAPIKeyService(fakeAPIKeyRepo{
+				getByKey: func(ctx context.Context, key string) (*service.APIKey, error) {
+					cp := *tc.apiKey
+					return &cp, nil
+				},
+			})
+			r.Use(APIKeyAuthWithSubscriptionGoogle(apiKeyService, nil, &config.Config{}))
+			r.GET("/v1beta/test", func(c *gin.Context) { c.JSON(200, gin.H{"ok": true}) })
+
+			req := httptest.NewRequest(http.MethodGet, "/v1beta/test", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.apiKey.Key)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			require.Equal(t, tc.wantStatus, rec.Code)
+		})
+	}
 }
 
 func TestApiKeyAuthWithSubscriptionGoogle_TouchesLastUsedOnSuccess(t *testing.T) {
