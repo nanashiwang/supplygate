@@ -9,7 +9,7 @@
             {{ !data ? '待确认' : current(provider.id) ? '已配置' : '未启用' }}
           </span>
         </div>
-        <p class="mt-3 text-sm">{{ current(provider.id)?.mode ? modeLabel(current(provider.id)?.mode) : provider.title }}</p>
+        <p class="mt-3 text-sm">{{ provider.title }} · 仅验证身份</p>
         <p class="workspace-caption mt-1 leading-5">{{ provider.note }}</p>
         <div class="mt-3 flex items-center justify-between gap-2">
           <span class="workspace-caption">授权回调地址</span>
@@ -18,16 +18,23 @@
           </button>
         </div>
         <code class="mt-1 block select-all break-all text-xs leading-5">{{ redirect(provider.id) || (data ? '请在站点设置中填写 HTTPS 前端地址' : '—') }}</code>
-        <a class="mt-3 inline-flex items-center gap-1 text-xs underline underline-offset-4" :href="provider.doc" target="_blank" rel="noreferrer noopener">
-          官方接入说明 <ArrowUpRight :size="12" />
-        </a>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <a class="inline-flex items-center gap-1 text-xs underline underline-offset-4" :href="provider.doc" target="_blank" rel="noreferrer noopener">
+            官方接入说明 <ArrowUpRight :size="12" />
+          </a>
+          <span v-if="current(provider.id)?.source === 'server'" class="workspace-caption">由服务器配置</span>
+          <button v-else type="button" class="btn btn-secondary btn-sm" :disabled="!secure || !data?.callback_base || failed || loading"
+            @click="editClient(provider.id)">{{ current(provider.id)?.source === 'site' ? '管理网站应用' : '配置网站应用' }}</button>
+        </div>
+        <p v-if="current(provider.id)?.source === 'sub2api'" class="workspace-caption mt-2">已复用本站登录应用，请确认服务商已登记此回调地址。</p>
+        <p v-if="!secure" class="workspace-caption mt-2">请通过 HTTPS 管理网站应用。</p>
       </article>
     </div>
     <div class="workspace-panel">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="font-semibold">个人连接</h2>
-          <p class="workspace-caption mt-1">审核通过后仅授权用户本人可以发起请求。身份验证不授予模型权限。Gemini 项目仍在「账号与 API」审核。</p>
+          <p class="workspace-caption mt-1">身份绑定无需审核，不能调用模型或加入账号池。已有的个人用量授权仍可单独查看。</p>
         </div>
         <div class="flex items-center gap-2">
           <button class="workspace-icon" type="button" aria-label="刷新连接" :disabled="loading" @click="reload"><RefreshCw /></button>
@@ -49,11 +56,11 @@
               </td>
               <td>{{ modeLabel(item.mode) }}</td>
               <td><span class="flag" :class="{ enabled: item.status === 'approved' }">{{ statuses[item.status] }}</span></td>
-              <td>{{ item.requests.toLocaleString() }}</td>
-              <td>{{ item.input_tokens.toLocaleString() }} / {{ item.output_tokens.toLocaleString() }}</td>
+              <td>{{ item.mode === 'identity' ? '—' : item.requests.toLocaleString() }}</td>
+              <td>{{ item.mode === 'identity' ? '—' : item.input_tokens.toLocaleString() + ' / ' + item.output_tokens.toLocaleString() }}</td>
               <td class="text-xs">{{ new Date(item.created_at).toLocaleString() }}</td>
               <td class="text-right">
-                <div v-if="item.status === 'pending'" class="flex justify-end gap-3">
+                <div v-if="item.status === 'pending' && item.mode !== 'identity'" class="flex justify-end gap-3">
                   <button type="button" class="text-emerald-700 dark:text-emerald-400" :disabled="loading" @click="review = { link: item, decision: 'approve' }">通过</button>
                   <button type="button" class="text-rose-600" :disabled="loading" @click="review = { link: item, decision: 'reject' }">驳回</button>
                 </div>
@@ -68,6 +75,39 @@
       </div>
       <Pagination v-if="data && data.total > data.page_size" v-model:page="page" :total="data.total" :page-size="data.page_size" :show-page-size-selector="false" />
     </div>
+    <BaseDialog v-if="editing" :show="true" :title="platformName(editing) + ' 网站应用'" width="narrow" @close="!saving && closeClient()">
+      <p v-if="removing" class="text-sm leading-6">移除本站保存的网站应用后，将恢复使用兼容的站点登录应用。若没有可复用的应用，新授权会暂停。已有身份绑定不变。</p>
+      <form v-else id="identity-client" autocomplete="off" class="space-y-4" @submit.prevent="saveClient">
+        <div class="text-sm leading-6">
+          请使用服务商为本站签发的网页应用，并登记下方回调地址。用户只需在服务商官网确认。
+          <code class="mt-2 block select-all break-all text-xs">{{ redirect(editing) }}</code>
+        </div>
+        <label class="block">
+          <span class="input-label">Client ID</span>
+          <input v-model.trim="clientID" class="input" maxlength="256" required :disabled="saving" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="block">
+          <span class="input-label">Client Secret{{ editing === 'gemini' ? '' : '（公开客户端可留空）' }}</span>
+          <input v-model.trim="clientSecret" type="password" class="input" maxlength="2048" :required="editing === 'gemini'" :disabled="saving" autocomplete="new-password" spellcheck="false" />
+        </label>
+        <label v-if="editing === 'openai' && clientSecret" class="block">
+          <span class="input-label">服务商登记的客户端认证方式</span>
+          <select v-model="useBasic" class="input" :disabled="saving">
+            <option :value="false">client_secret_post</option>
+            <option :value="true">client_secret_basic</option>
+          </select>
+        </label>
+        <p class="workspace-caption">保存会替换整组应用信息。密钥加密保存，无法回显。请勿填写个人密码或 API Key。</p>
+      </form>
+      <template #footer>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button v-if="!removing && current(editing)?.source === 'site'" type="button" class="mr-auto text-xs text-rose-600" :disabled="saving" @click="removeClient">移除应用</button>
+          <button type="button" class="btn btn-secondary" :disabled="saving" @click="closeClient">取消</button>
+          <button v-if="removing" type="button" class="btn btn-danger" :disabled="saving" @click="saveClient">确认移除</button>
+          <button v-else type="submit" form="identity-client" class="btn btn-primary" :disabled="saving || !clientID || (editing === 'gemini' && !clientSecret)">保存配置</button>
+        </div>
+      </template>
+    </BaseDialog>
     <BaseDialog v-if="review" :show="true" :title="review.decision === 'approve' ? '通过个人连接' : '驳回个人连接'" width="narrow" @close="!saving && (review = null)">
       <p>用户 #{{ review.link.user_id }} · {{ platformName(review.link.platform) }} · {{ modeLabel(review.link.mode) }}</p>
       <p class="workspace-caption mt-2">{{ review.decision === 'approve' ? '仅该用户本人可调用。此操作不会生成公共调用密钥或计入供给结算。' : '星池将清除凭据并向服务商请求撤销授权。用户可重新发起授权。' }}</p>
@@ -95,9 +135,9 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 
 const platforms = [
-  { id: 'openai', title: 'ChatGPT 账号', note: '使用获准的网站客户端。套餐用量需另获平台和用户授权。', doc: 'https://developers.openai.com/siwc/quickstart/' },
-  { id: 'anthropic', title: 'Claude 账号', note: '普通账号可验证身份。组织计费另需运营服务账号和客户组织批准。', doc: 'https://platform.claude.com/docs/en/manage-claude/oauth-apps/overview' },
-  { id: 'gemini', title: 'Gemini API 项目', note: '复用 Sub2API 的 Google Web 客户端。使用已启用 Gemini API 的项目。', doc: 'https://ai.google.dev/gemini-api/docs/oauth' }
+  { id: 'openai', title: 'ChatGPT 账号', note: '使用 Sign in with ChatGPT 网页应用，不申请套餐用量。', doc: 'https://developers.openai.com/siwc/website/' },
+  { id: 'anthropic', title: 'Claude 账号', note: '使用 Sign in with Claude 网页应用，无需组织计费授权。', doc: 'https://platform.claude.com/docs/en/manage-claude/oauth-apps/sign-in-with-claude' },
+  { id: 'gemini', title: 'Google 账号', note: '使用 Google Web 应用，无需 Gemini API 项目或离线授权。', doc: 'https://developers.google.com/identity/openid-connect/openid-connect' }
 ] as const
 const statuses = { pending: '待审核', approved: '已通过', identity: '身份已验证', rejected: '已驳回', disconnected: '已断开' }
 const app = useAppStore()
@@ -106,12 +146,48 @@ const page = ref(1)
 const loading = ref(false)
 const failed = ref(false)
 const saving = ref(false)
+const secure = window.isSecureContext
+const editing = ref<SupplyOAuthPlatform | null>(null)
+const removing = ref(false)
+const clientID = ref('')
+const clientSecret = ref('')
+const useBasic = ref(false)
 const review = ref<{ link: PersonalLink; decision: 'approve' | 'reject' } | null>(null)
 const data = ref<Awaited<ReturnType<typeof suppliersAPI.oauthLinks>>>()
 let revision = 0
 
 function current(id: SupplyOAuthPlatform) {
   return data.value?.providers.find(p => p.platform === id)
+}
+function closeClient() {
+  clientID.value = clientSecret.value = ''
+  useBasic.value = false
+  editing.value = null
+  removing.value = false
+}
+function editClient(id: SupplyOAuthPlatform) {
+  closeClient()
+  editing.value = id
+}
+function removeClient() {
+  clientID.value = clientSecret.value = ''
+  removing.value = true
+}
+async function saveClient() {
+  if (!secure || saving.value || !editing.value) return
+  saving.value = true
+  try {
+    if (removing.value) await suppliersAPI.removeIdentityClient(editing.value)
+    else await suppliersAPI.setIdentityClient(editing.value, clientID.value, clientSecret.value, !!clientSecret.value && useBasic.value)
+    app.showSuccess(removing.value ? '已移除网站应用' : '网站应用已保存，请用普通账号验证回调。')
+    closeClient()
+    await reload()
+  } catch {
+    clientSecret.value = ''
+    app.showError('操作失败，请核对网站应用信息和管理员登录状态。')
+  } finally {
+    saving.value = false
+  }
 }
 function modeLabel(mode?: LinkMode) {
   return mode ? { identity: '仅验证身份', plan: 'ChatGPT 套餐', organization: 'Claude 组织计费' }[mode] : ''

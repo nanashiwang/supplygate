@@ -4,6 +4,7 @@ import {
   normalizeSupplierPricingRevision,
   normalizeSupplierPricingRevisions,
   type SupplyOAuthProvider,
+  type SupplyOAuthPlatform,
   type PersonalLink,
   type SupplierAccountPricingRevision,
   type SupplierProfile,
@@ -135,6 +136,14 @@ export const suppliersAPI = {
   }> {
     const { data } = await apiClient.get('/admin/suppliers/oauth', { params: { status, page } })
     return data
+  },
+
+  async setIdentityClient(platform: SupplyOAuthPlatform, id: string, secret: string, basic: boolean) {
+    await apiClient.put(`/admin/suppliers/oauth/clients/${platform}`, { client_id: id, client_secret: secret, client_secret_basic: basic })
+  },
+
+  async removeIdentityClient(platform: SupplyOAuthPlatform) {
+    await apiClient.delete(`/admin/suppliers/oauth/clients/${platform}`)
   },
 
   async reviewOAuthLink(id: number, decision: 'approve' | 'reject') {

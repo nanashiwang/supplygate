@@ -451,6 +451,7 @@ func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRep
 	site := settings.GetFrontendURL(ctx)
 	svc.oauth = newSupplyOAuth(gemini, store, vault, site)
 	svc.personal = newPersonalOAuth(store, vault, links, site)
+	svc.identities = newIdentityRegistry(settings, svc.personal, svc.oauth)
 	return svc, nil
 }
 

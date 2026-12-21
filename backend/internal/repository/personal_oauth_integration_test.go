@@ -79,18 +79,28 @@ func TestPersonalOAuthOwnershipReviewUsageAndRemoval(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
 	_, err = repo.RemoveLink(ctx, a.ID, owner.ID)
 	require.NoError(t, err)
-	identity := &service.PersonalOAuthLink{UserID: owner.ID, Platform: "openai", Mode: "identity", Status: "identity", Binding: a.Binding}
-	require.NoError(t, repo.AddLink(ctx, identity))
-	_, err = repo.ReviewLink(ctx, identity.ID, admin.ID, true)
-	require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
-	_, err = repo.ClaimLink(ctx, identity.ID, owner.ID, "identity")
-	require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
-	identity.Platform = "anthropic"
-	require.NoError(t, repo.AddLink(ctx, identity))
-	_, err = repo.ReviewLink(ctx, identity.ID, admin.ID, true)
-	require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
-	_, err = repo.ClaimLink(ctx, identity.ID, owner.ID, "identity")
-	require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
+	for _, platform := range []string{"openai", "anthropic", "gemini"} {
+		identity := &service.PersonalOAuthLink{UserID: owner.ID, Platform: platform, Mode: "identity", Status: "identity", Binding: a.Binding}
+		require.NoError(t, repo.AddLink(ctx, identity))
+		_, err = repo.ReviewLink(ctx, identity.ID, admin.ID, true)
+		require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
+		_, err = repo.ClaimLink(ctx, identity.ID, owner.ID, "identity")
+		require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
+		_, err = repo.RemoveLink(ctx, identity.ID, other.ID)
+		require.ErrorIs(t, err, service.ErrPersonalLinkChanged)
+	}
+	rows, total, err = repo.ListLinks(ctx, owner.ID, "active", 3, 0)
+	require.NoError(t, err)
+	require.Equal(t, 3, total)
+	require.Len(t, rows, 3)
+	_, err = repo.RemoveLink(ctx, rows[0].ID, owner.ID)
+	require.NoError(t, err)
+	var retained bool
+	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT binding=$1 FROM supplier_oauth_links WHERE id=$2", a.Binding, rows[0].ID).Scan(&retained))
+	require.False(t, retained)
+	b.Platform = "gemini"
+	b.Binding = fmt.Sprintf("%064d", other.ID)
+	require.Error(t, repo.AddLink(ctx, &b), "Google cannot be stored as a billable connection")
 }
 
 func TestPersonalOAuthOneClaudeCustomerAcrossTabs(t *testing.T) {

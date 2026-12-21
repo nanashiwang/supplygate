@@ -91,7 +91,7 @@
                   <div class="flex items-center gap-1.5">
                     <PlatformIcon :platform="account.platform" />{{ platformName(account.platform) }}
                   </div>
-                  <div class="workspace-caption mt-1">{{ account.connection_kind ? t('supply.' + account.connection_kind) : account.type }}</div>
+                  <div class="workspace-caption mt-1">{{ account.connection_kind === 'oauth' ? t('supply.legacyOAuth') : account.connection_kind ? t('supply.' + account.connection_kind) : account.type }}</div>
                   <div v-if="account.expires_at" class="workspace-caption mt-1">{{ t('supply.validUntil') }} {{ formatDateTime(new Date(account.expires_at * 1000).toISOString()) }}</div>
                 </td>
                 <td>
@@ -113,7 +113,8 @@
                 </td>
                 <td class="account-runtime"><SupplierAccountRuntimeStatus :account="account" /></td>
                 <td class="account-actions">
-                  <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
+                  <span v-if="account.connection_kind === 'oauth' && account.approval_status !== 'approved'" class="workspace-caption">{{ t('supply.legacyOAuth') }}</span>
+                  <button v-else-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
                   <button v-else-if="account.approval_status === 'approved'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="openPricingChange(account)">{{ t('pool.changePrice') }}</button>
                   <button v-else-if="account.supplier_edit_request_status !== 'pending'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="requestEdit(account)">{{ t('pool.requestEdit') }}</button>
                   <span v-else class="workspace-caption">{{ t('pool.editPending') }}</span>
@@ -273,7 +274,7 @@ const tabs = computed(() => props.tasks ? [
   { id: '', label: t('pool.all') }
 ])
 const accountTypes = computed(() => [
-  { id: 'oauth', name: t('supply.oauth') },
+  { id: 'oauth', name: t('supply.legacyOAuth') },
   { id: 'service_account', name: t('supply.service_account') },
   { id: 'api', name: t('supply.api') }
 ])

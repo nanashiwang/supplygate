@@ -107,7 +107,8 @@ func (r *personalOAuthRepository) ReviewLink(ctx context.Context, id, reviewerID
 func (r *personalOAuthRepository) RemoveLink(ctx context.Context, id, userID int64) (*service.PersonalOAuthLink, error) {
 	return scanPersonalGrant(r.db.QueryRowContext(ctx, `WITH old AS (
 	    SELECT * FROM supplier_oauth_links WHERE id=$1 AND user_id=$2 AND status<>'disconnected' FOR UPDATE
-	  ) UPDATE supplier_oauth_links l SET status='disconnected',disconnected_at=NOW(),sealed=''
+	  ) UPDATE supplier_oauth_links l SET status='disconnected',disconnected_at=NOW(),sealed='',
+	    binding=CASE WHEN old.mode='identity' THEN repeat('0',64) ELSE old.binding END
 	    FROM old WHERE l.id=old.id RETURNING old.id,old.user_id,old.platform,old.mode,old.status,old.binding,old.sealed`, id, userID))
 }
 

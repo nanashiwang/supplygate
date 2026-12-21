@@ -15,9 +15,9 @@
         <span class="workspace-caption">{{ t('supply.linkMode.' + link.mode) }}</span>
         <span class="link-status" :class="link.status">{{ t('supply.linkStatus.' + link.status) }}</span>
       </div>
-      <div class="workspace-caption">{{ usage(link) }}</div>
+      <div class="workspace-caption">{{ link.mode === 'identity' ? new Date(link.created_at).toLocaleDateString() : usage(link) }}</div>
       <div class="flex gap-3">
-        <button v-if="link.status === 'approved' && !paused" type="button" class="btn btn-secondary btn-sm" @click="open(link)">
+        <button v-if="link.mode !== 'identity' && link.status === 'approved' && !paused" type="button" class="btn btn-secondary btn-sm" @click="open(link)">
           {{ t('supply.tryModel') }}<ArrowUpRight :size="14" />
         </button>
         <button type="button" class="text-xs text-rose-600" @click="removing = link">{{ t('supply.disconnect') }}</button>
@@ -28,7 +28,7 @@
     <div class="flex items-center gap-2 font-medium">
       <PlatformIcon :platform="removing.platform" />{{ platformName(removing.platform) }}
     </div>
-    <p class="workspace-caption mt-3 leading-5">{{ t('supply.disconnectHint') }}</p>
+    <p class="workspace-caption mt-3 leading-5">{{ t(removing.mode === 'identity' ? 'supply.identityDisconnect' : 'supply.disconnectHint') }}</p>
     <template #footer>
       <div class="flex justify-end gap-3">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="removing = null">{{ t('common.cancel') }}</button>

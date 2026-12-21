@@ -41,14 +41,13 @@ export interface SupplierProfileInput {
 }
 
 export type SupplyKind = 'oauth' | 'api'
-export type PrivateOAuthPlatform = 'openai' | 'anthropic'
-export type SupplyOAuthPlatform = PrivateOAuthPlatform | 'gemini'
+export type SupplyOAuthPlatform = 'openai' | 'anthropic' | 'gemini'
 export type LinkMode = 'identity' | 'plan' | 'organization'
 
 export interface PersonalLink {
   id: number
   user_id: number
-  platform: PrivateOAuthPlatform
+  platform: SupplyOAuthPlatform
   mode: LinkMode
   status: 'identity' | 'approved' | 'pending' | 'rejected' | 'disconnected'
   created_at: string
@@ -67,18 +66,14 @@ export interface PersonalAnswer {
 export interface SupplyOAuthStart {
   authorization_url: string
   state: string
-}
-
-export interface SupplyOAuthGrant {
-  grant_id: string
-  project_id: string
-  expires_at: string
+  session_id: string
 }
 
 export interface SupplyOAuthProvider {
   platform: SupplyOAuthPlatform
   redirect_uri: string
-  mode?: LinkMode
+  mode: 'identity'
+  source?: 'site' | 'server' | 'sub2api'
 }
 
 export interface SupplyEndpoint {
@@ -95,7 +90,6 @@ export interface SupplierAccountInput {
   platform: AccountPlatform
   type: AccountType
   credentials?: Record<string, unknown>
-  oauth_grant_id?: string
   extra?: Record<string, unknown>
   proxy_id?: number | null
   concurrency?: number
@@ -309,26 +303,18 @@ export const supplierAPI = {
     return data
   },
 
-  async startOAuth(projectID: string): Promise<SupplyOAuthStart> {
-    const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', {
-      platform: 'gemini', project_id: projectID, consent: true
-    })
-    return data
-  },
-
-  async completeOAuth(state: string, code: string): Promise<SupplyOAuthGrant> {
-    const { data } = await apiClient.post<SupplyOAuthGrant>('/supplier/oauth/complete', { state, code })
-    return data
-  },
-
-  async startPersonalOAuth(platform: PrivateOAuthPlatform): Promise<SupplyOAuthStart> {
+  async startPersonalOAuth(platform: SupplyOAuthPlatform): Promise<SupplyOAuthStart> {
     const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', { platform, consent: true }, { timeout: 90000 })
     return data
   },
 
-  async completePersonalOAuth(platform: PrivateOAuthPlatform, state: string, code: string, issuer?: string): Promise<PersonalLink> {
-    const { data } = await apiClient.post<PersonalLink>('/supplier/oauth/complete', { platform, state, code, issuer }, { timeout: 90000 })
+  async completePersonalOAuth(platform: SupplyOAuthPlatform, session: string, state: string, code: string, issuer?: string): Promise<PersonalLink> {
+    const { data } = await apiClient.post<PersonalLink>('/supplier/oauth/complete', { platform, session_id: session, state, code, issuer }, { timeout: 90000 })
     return data
+  },
+
+  async cancelPersonalOAuth(platform: SupplyOAuthPlatform, session: string, state: string) {
+    await apiClient.post('/supplier/oauth/cancel', { platform, session_id: session, state })
   },
 
   async personalLinks(): Promise<PersonalLink[]> {
@@ -351,10 +337,6 @@ export const supplierAPI = {
       model, prompt, consent: true
     }, { timeout: 90000 })
     return data
-  },
-
-  async cancelOAuth(grantID: string): Promise<void> {
-    await apiClient.post('/supplier/oauth/cancel', { grant_id: grantID })
   },
 
   async endpoints(): Promise<SupplyEndpoint[]> {

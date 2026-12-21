@@ -1,11 +1,11 @@
 # 星池运营与对账手册
 
-星池的普通用户提供自己有权授权的服务账号或 API，管理员审核后创建独立的网关 Key。请求调度、订阅与计费沿用 Sub2API。
+普通用户可用 OAuth 绑定个人身份。管理员只能为独立审核的供给资源创建网关 Key。请求调度、订阅与计费沿用 Sub2API。
 
 ## 共享供给从第一位用户到首次结算
 
 1. 管理员在「用户管理」创建普通用户，或按运营需要开放注册。首次进入供给工作台会建立个人供给资料。普通用户不需要管理员权限。
-2. 用户点击「录入账号 / API」，通过 OAuth 授权 Gemini API 项目，或用专用密钥连接 API。填写支持的模型、报价、并发和授权截止时间。每个模型的接入验证可能消耗额度。
+2. 用户点击「录入账号 / API → API 接入」，用专用密钥连接 API。填写支持的模型、报价、并发和授权截止时间。每个模型的接入验证可能消耗额度。
 3. 管理员打开「资源审核」，核对提供者、模型验证结果、报价、有效期与倍率。信息有误时退回并写明原因。批准时自动按供给方和平台绑定订阅分组，初始报价同时生效。待审核队列也包含申请修改和申请调价的账号。
 4. 在批准结果中点「创建调用 Key」，核对分组，设置额度与有效期。客户端使用网关地址与该 Key。一个分组可以包含同一供给方的多项资源。用户撤回授权后，网关停止为该资源分配新请求，历史记录仍归原供给方。
 5. 在「用户跑量」按用户名、邮箱或用户 ID 查找，点击「明细」核对命中的资源、模型、Key 编号、请求 ID 和用量。账号与模型按预估结算金额分别列前 10 名，请求记录可翻页。导出只含当前页。导出的用户资料和内部金额应按权限保管。
@@ -16,54 +16,36 @@
 
 ### 普通用户
 
-点击「录入任务 → 录入账号 / API → 账号授权」。每个平台独立显示配置状态。请在同一标签页完成服务商确认。站点未启用某个平台时，可照常选择「API 接入」。普通用户无需输入网站客户端密钥、会话 Cookie 或 OAuth 令牌。
+1. 在「录入任务」点击「录入账号 / API」，选择「账号授权」。
+2. 选择 OpenAI、Claude 或 Gemini。确认只绑定本人身份，点击「使用 ChatGPT 继续」「使用 Claude 继续」或「使用 Google 继续」。显示「未启用」时请联系站点管理员。无需在星池输入服务商账号密码、API Key、会话信息或授权码。
+3. 在原标签页完成服务商的确认。成功后「我的连接」显示「身份已验证」。授权只建立账号关联，不会产生审核任务、模型调用或供给收益。
+4. 点击「断开连接」并确认即可解除关联。星池清除该身份的关联摘要，保留平台、时间和断开状态。若要同步移除服务商端的应用，请在服务商的账号设置中操作。
 
-- OpenAI 使用「使用 ChatGPT 继续」。仅验证身份时会显示「身份已验证」，星池只保留与此身份关联的摘要。若站点和账号都有套餐调用资格，用户可以单独同意使用套餐，授权后进入待审核状态。
-- Claude 的「使用 Claude 继续」只验证个人身份，无需组织。若站点启用了「连接 Claude 组织」，有 API 计费资格的组织须由管理员或账单角色批准。个人订阅不能用于组织计费。
-- 这两种连接在「我的连接」管理。管理员通过后，本人可选取服务商返回的模型、输入消息并逐次确认发送。星池记录成功请求次数和输入、输出 Token 数，不保存对话内容。个人连接不加入共享分组，不参与供给报价和结算。
-- 选择「断开连接」会清除星池保存的凭据并保留历史统计。对已保存的模型授权，星池同时请求服务商撤销。如果未能确认，请到服务商的连接设置核对。已发出的请求仍可能计费。
-
-### 共享供给
-
-- 选择「账号授权 → Gemini」，填写资源名称、并发数和自己有权授权的 Google Cloud 项目 ID。确认使用范围后点击「前往 Google 授权」。请在原标签页完成确认。返回后核对项目和可用模型，填写报价并点击「验证并提交审核」。登录星池和授权项目是两个独立步骤，单纯登录不会授权调用模型。
-- 选择「API 接入」，选择平台与官方或已核准的接口地址，填写有预算限制且可独立撤销的专用 API Key。OpenAI、Claude 和 Gemini 均可走这一入口。历史「服务账号」继续按原密钥工作，退回后重新录入会使用新入口。
-- 可在账号池和录入任务中撤回，星池会删除已保存的授权、停止分配新请求并保留历史账单。若要同时移除 Google 端的连接，在[管理 Google 连接](https://myaccount.google.com/connections)中核对应用并撤销。退出录入或超时会使临时凭据失效，不会替你移除服务商端的连接。
+每个平台同一时间只允许绑定一个有效身份。每次流程使用独立的状态、随机校验值、PKCE 和标签页凭据。取消时会清理临时记录，关闭标签页后未用的记录最多保留 5 分钟。遇到超时、切换星池账号或返回路径错误时，重新从「账号授权」开始。
 
 ### 运营方
 
-打开 [资源审核 → OAuth 连接](https://starpool.vip/admin/suppliers?tab=oauth)。平台卡片显示网站回调地址，复制后在对应应用登记。「已配置」表示本地具备发起授权的条件，是否获准仍以服务商确认和真实回调为准。审核列表只显示用户编号、授权类型、时间、状态和累计用量。审核通过不会为管理员授予个人连接的使用权。驳回会清除授权，用户可以重新申请。
+打开[资源审核 → OAuth 连接](https://starpool.vip/admin/suppliers?tab=oauth)。在服务商后台为本站网站应用登记卡片上的完整回调地址。若该站点尚未配置兼容的应用，使用管理员账号通过 HTTPS 登录，点击「配置网站应用」填写 Client ID 和服务商要求的 Client Secret。公开客户端按登记方式留空密钥。仅支持网站客户端，不能填入 CLI 客户端、用户令牌、API Key 或密码。
 
-回调地址由站点前端地址生成。请设置持久化的 `TOTP_ENCRYPTION_KEY`，使用支持 `GETDEL` 的 Redis。仅在站点服务器的私有环境中提供客户端信息，变更后重建应用容器。生产站点使用 HTTPS。日志只记录回调路径，避免记录查询参数。三个平台的授权不互相依赖。
-
-| 平台 | 星池回调地址 | 站点所需配置 |
+| 入口 | 线上回调地址 | 服务商登记与权限 |
 | --- | --- | --- |
-| OpenAI | `https://starpool.vip/supplier/oauth/callback/openai` | `STARPOOL_OPENAI_CLIENT_ID`，机密网页客户端另需 `STARPOOL_OPENAI_CLIENT_SECRET` |
-| Claude | `https://starpool.vip/supplier/oauth/callback/anthropic` | `STARPOOL_CLAUDE_CLIENT_ID`，机密客户端另需 `STARPOOL_CLAUDE_CLIENT_SECRET`。组织计费还需 `STARPOOL_CLAUDE_OPERATOR_TOKEN_FILE` |
-| Gemini | `https://starpool.vip/supplier/oauth/callback` | `GEMINI_OAUTH_CLIENT_ID`、`GEMINI_OAUTH_CLIENT_SECRET` |
+| [OpenAI](https://developers.openai.com/siwc/website/) | `https://starpool.vip/supplier/oauth/callback/openai` | 网站应用申请 `openid profile email`。机密客户端选择登记的 `client_secret_basic` 或 `client_secret_post`。 |
+| [Claude](https://platform.claude.com/docs/en/manage-claude/oauth-apps/sign-in-with-claude-flow) | `https://starpool.vip/supplier/oauth/callback/anthropic` | 默认 ES256 签名、PAR 和 `openid`。支持公开客户端及使用客户端密钥的应用。 |
+| [Gemini / Google](https://developers.google.com/identity/openid-connect/openid-connect) | `https://starpool.vip/supplier/oauth/callback` | Google 网页应用需 ID 和密钥。申请 `openid email` 及在线访问，无需 API 计费项目。 |
 
-#### OpenAI
+星池校验签名、签发方、客户端、有效期和随机校验值。关联摘要取自签发方、客户端 ID 和服务商的用户标识。新个人连接不保存服务商邮箱、个人资料、授权码、访问令牌或刷新令牌。管理员只能查看个人连接状态，不能把身份记录审核为可调用资源。应用密钥通过站点密钥加密保存，界面不回显。
 
-1. 按 [OpenAI 网站登录指南](https://developers.openai.com/siwc/website)申请网站客户端并登记回调。机密客户端使用 `client_secret_post`，公开客户端使用 PKCE。客户端必须属于本站。
-2. [OpenAI 接入说明](https://developers.openai.com/siwc/quickstart)区分身份权限和套餐调用权限。只有站点获准在托管应用中使用套餐、且适用官方 Responses API 调用协议时，才设置 `STARPOOL_OPENAI_PLAN_USAGE=true`。默认关闭。平台仅批准身份权限或用户拒绝套餐用量时，连接只用于验证身份。
-3. 获准后通过官方 [模型及推理端点](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)读取当前用户可选模型并发送请求。星池不会把桌面客户端或动态注册工具的凭据转换成站点授权。
+### 配置优先顺序
 
-#### Claude
+1. 服务器已经指定可用网站应用时沿用该配置。OpenAI 使用 `STARPOOL_OPENAI_CLIENT_ID` 和可选的 `STARPOOL_OPENAI_CLIENT_SECRET`，机密客户端使用 `client_secret_post`。Claude 使用 `STARPOOL_CLAUDE_CLIENT_ID` 和可选的 `STARPOOL_CLAUDE_CLIENT_SECRET`，不能将原有组织计费应用充当身份应用。Google 可沿用 Sub2API 的 `GEMINI_OAUTH_CLIENT_ID` 与 `GEMINI_OAUTH_CLIENT_SECRET`。
+2. 其次使用管理卡片中为这个平台保存的应用。保存会替换整组信息，移除前需确认。更换应用会使使用原 Client ID 的未完成授权失效。请先核对服务商登记信息。
+3. 未单独指定应用时，可复用同站点已启用且签发方和认证方式匹配的 Sub2API OIDC 或 Google 登录应用。需在服务商保留原登录回调，另外登记个人连接回调。「已配置」仅表示本地具备发起条件，仍需用普通账号完成一次服务商回调验证。
 
-普通个人账号只需[身份验证](https://platform.claude.com/docs/en/manage-claude/oauth-apps/sign-in-with-claude-flow)。登记网站回调，开启 `openid`，使用默认的 ES256 签名。公开客户端填写网站应用 ID，机密客户端另填客户端密钥。留空 `STARPOOL_CLAUDE_OPERATOR_TOKEN_FILE` 即使用此模式。星池不申请姓名、邮箱、长期访问或组织计费权限，只保存身份关联摘要。
+生产环境使用 HTTPS，代理日志仅记路径，勿记录查询串或授权正文。保持固定的 `TOTP_ENCRYPTION_KEY` 并使用支持 `GETDEL` 的 Redis。回调地址取自后台的站点前端地址或 `SERVER_FRONTEND_URL`，只允许本机开发使用回环 HTTP。修改站点地址或环境变量后重建应用容器，核对并重新登记回调。
 
-若要启用组织计费，请使用另一种模式。请先确认已获准使用计费功能。配置了运营文件后，入口会切换为「连接 Claude 组织」。文件无效时不启用，避免把计费请求当成身份验证。
+### 升级与历史记录
 
-1. 按 [Claude Platform OAuth](https://platform.claude.com/docs/en/manage-claude/oauth-apps/overview) 登记支持 [Linked billing](https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing) 的机密网页客户端，配置运营服务账号及默认工作区。使用[客户端密钥方式](https://platform.claude.com/docs/en/manage-claude/oauth-apps/endpoints-and-parameters)，按 Anthropic 要求完成测试及发布。个人 Claude.ai 订阅不在此范围内。
-2. 按官方工作负载身份流程提供可创建客户资料的短期运营服务账号令牌。由部署环境负责轮换，以只读方式将文件所在目录挂入应用容器，把 `STARPOOL_CLAUDE_OPERATOR_TOKEN_FILE` 设为容器内绝对文件路径。星池只在登记该用户的客户资料时读取它，不能用个人订阅令牌代替。
-3. 星池为每个用户与网站客户端创建并复用一份客户资料，审批请求通过 PAR 提交。调用模型使用[该客户的独立凭据](https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing/credential-for-each-customer)。授权过期、用户断开或客户计费被拒时，请求会失败，不会改用运营账号付费。
-
-#### Gemini
-
-1. 使用允许网站委托调用的 Google Web 应用，确认用途、授权范围、用户告知和项目权限，按需完成 Google 要求的应用审核。参考 [Gemini API OAuth](https://ai.google.dev/gemini-api/docs/oauth) 和 [Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)。
-2. 在 Google Cloud 为该应用登记站点根地址加 `/supplier/oauth/callback`。线上示例为 `https://starpool.vip/supplier/oauth/callback`。站点地址取管理后台的前端地址，未填写时取 `SERVER_FRONTEND_URL`。生产使用 HTTPS，开发环境允许 HTTP 回环地址。代理日志应只记录路径，不记录回调参数。
-3. 应用复用 Sub2API 的 `GEMINI_OAUTH_CLIENT_ID` 和 `GEMINI_OAUTH_CLIENT_SECRET`，无需另建一套星池配置。使用持久化的 `TOTP_ENCRYPTION_KEY` 和支持 `GETDEL` 的 Redis。修改站点地址或客户端后重建应用容器即可。普通用户无需提供应用客户端密钥。站点登录、桌面客户端和 CLI 的授权不能代替已登记的 Web 应用。
-4. 每位提供者选择自己有权使用的[计费项目](https://docs.cloud.google.com/docs/quotas/set-quota-project)，项目需启用 Gemini API。星池只请求 `generative-language.retriever` 范围的离线访问，仅向 Google 官方 Gemini API 发送这些请求。若项目或模型不支持该授权，验证会失败，可改用专用 API Key。这里不接入个人订阅或 CLI 登录会话。
-5. 发起授权后有 5 分钟完成跳转，返回后最多有 15 分钟提交。系统按用户保存加密的临时授权并使用 PKCE。审核通过前只测试所选模型。审批后仅按已批准的项目、模型和期限调用。密钥与 OAuth 令牌均不会显示在账号列表、审批详情或常规导出中。
+升级前备份数据库和配置。旧版正在进行的授权请从新入口重新开始。旧个人用量授权及既有 Gemini 项目的统计、撤回与历史结算保留。普通用户不再通过 OAuth 新增供给项目。独立的「API 接入」仍可选择已核准的服务地址和专用密钥，按原审核流程提交。旧项目可以从账号池撤回，并在[Google 连接设置](https://myaccount.google.com/connections)中撤销服务商端授权。
 
 ## 跑量按谁计算
 

@@ -49,6 +49,8 @@ func (p *webProvider) request(ctx context.Context, method, target, bearer string
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
+	} else if p.useBasic && target == openAIWebIssuer+"/api/accounts/oauth/token" {
+		req.SetBasicAuth(url.QueryEscape(p.clientID), url.QueryEscape(p.secret))
 	}
 	if strings.HasPrefix(target, claudeResource+"/") {
 		req.Header.Set("anthropic-version", claudeAPIVersion)
@@ -85,7 +87,7 @@ func (p *webProvider) call(ctx context.Context, method, target, bearer string, d
 
 func (p *webProvider) clientForm() url.Values {
 	v := url.Values{"client_id": {p.clientID}}
-	if p.secret != "" {
+	if p.secret != "" && !p.useBasic {
 		v.Set("client_secret", p.secret)
 	}
 	return v
@@ -154,6 +156,9 @@ type webToken struct {
 
 func (p *webProvider) token(ctx context.Context, v url.Values) (*webToken, error) {
 	endpoint := claudeWebHost + "/v1/oauth/token"
+	if p.platform == PlatformGemini {
+		endpoint = "https://oauth2.googleapis.com/token"
+	}
 	if p.platform == PlatformOpenAI {
 		endpoint = openAIWebIssuer + "/api/accounts/oauth/token"
 		if p.mode == planLink {
@@ -179,6 +184,38 @@ func hasPlanGrant(scope string) bool {
 	return slices.Contains(fields, "resource.invoke") && slices.Contains(fields, "chatgpt.tokens.use.direct")
 }
 
+// A token response may omit scope when it matches the request. Google
+// expands "email" into a URI. Never accept a grant for project or model use.
+func (p *webProvider) identityResponse(t *webToken) bool {
+	if t.Refresh != "" || t.ConnectionID != "" {
+		return false
+	}
+	if t.Scope == "" {
+		return true
+	}
+	fields := strings.Fields(t.Scope)
+	for _, field := range fields {
+		switch field {
+		case "openid":
+		case "email":
+			if p.platform == PlatformAnthropic {
+				return false
+			}
+		case "profile":
+			if p.platform != PlatformOpenAI {
+				return false
+			}
+		case "https://www.googleapis.com/auth/userinfo.email":
+			if p.platform != PlatformGemini {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return slices.Contains(fields, "openid")
+}
+
 func (p *webProvider) exchange(ctx context.Context, g *personalGrant, t *personalTicket, code string) error {
 	v := p.clientForm()
 	v.Set("grant_type", "authorization_code")
@@ -190,7 +227,7 @@ func (p *webProvider) exchange(ctx context.Context, g *personalGrant, t *persona
 		return err
 	}
 	if p.platform == PlatformOpenAI || p.mode == identityLink {
-		if p.verifier == nil || (p.platform == PlatformAnthropic && (res.Scope != "openid" || res.ConnectionID != "" || res.Refresh != "")) {
+		if p.verifier == nil || (p.mode == identityLink && !p.identityResponse(res)) {
 			return errSupplyOAuthExchange
 		}
 		id, err := p.verifier.Verify(ctx, res.ID)
@@ -204,7 +241,12 @@ func (p *webProvider) exchange(ctx context.Context, g *personalGrant, t *persona
 		if id.Claims(&claims) != nil || ((len(id.Audience) > 1 || claims.Azp != "") && claims.Azp != p.clientID) {
 			return errSupplyOAuthExchange
 		}
-		g.Binding = fmt.Sprintf("%x", sha256.Sum256([]byte(id.Issuer+"\n"+p.clientID+"\n"+id.Subject)))
+		issuer := id.Issuer
+		if p.platform == PlatformGemini {
+			// Google's two accepted issuer representations identify the same user.
+			issuer = googleWebIssuer
+		}
+		g.Binding = fmt.Sprintf("%x", sha256.Sum256([]byte(issuer+"\n"+p.clientID+"\n"+id.Subject)))
 		// Users can opt out of plan use during sign-in. Never infer access
 		// from identity or a successful HTTP status. Discard unneeded tokens.
 		if p.mode != planLink || !hasPlanGrant(res.Scope) {

@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = 'a'.repeat(43)
-const draftKey = 'starpool.supply.oauth.v1'
-const draft = { name: '测试项目', concurrency: 1, project: 'test-project', rows: [], expiry: '' }
+const draftKey = 'starpool.personal.oauth.v2'
+const session = 'b'.repeat(43)
+const platform = 'gemini'
 
-describe('供给 OAuth 回调', () => {
+describe('个人 OAuth 回调', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.stubGlobal('isSecureContext', true)
-    sessionStorage.setItem(draftKey, JSON.stringify({ draft, state, until: Date.now() + 300000 }))
+    sessionStorage.setItem(draftKey, JSON.stringify({ platform, session, state, until: Date.now() + 300000 }))
   })
 
   afterEach(() => {
@@ -22,7 +23,7 @@ describe('供给 OAuth 回调', () => {
     const { takeSupplyOAuthReturn } = await import('../supplyOAuth')
     expect(location.pathname + location.search).toBe('/supplier/tasks?connect=1')
     expect(sessionStorage.getItem(draftKey)).toBeNull()
-    expect(takeSupplyOAuthReturn()).toEqual({ status: 'complete', code: 'temporary', draft, state })
+    expect(takeSupplyOAuthReturn()).toEqual({ status: 'complete', code: 'temporary', platform, session, state })
     expect(takeSupplyOAuthReturn()).toBeUndefined()
   })
 
@@ -37,7 +38,7 @@ describe('供给 OAuth 回调', () => {
     const { beginSupplyOAuth } = await import('../supplyOAuth')
     const params = new URLSearchParams({ state, redirect_uri: 'https://other.test/supplier/oauth/callback' })
     for (const host of ['other.test', 'accounts.google.com']) {
-      expect(() => beginSupplyOAuth({ state, authorization_url: 'https://' + host + '/o/oauth2/v2/auth?' + params }, draft)).toThrow()
+      expect(() => beginSupplyOAuth({ state, session_id: session, authorization_url: 'https://' + host + '/o/oauth2/v2/auth?' + params }, platform)).toThrow()
     }
   })
 
@@ -48,8 +49,7 @@ describe('供给 OAuth 回调', () => {
     ['anthropic', 'anthropic', '', 'invalid'],
     ['openai', 'openai', 'https://other.test', 'invalid']
   ])('校验发起平台 %s、返回路径 %s 和签发方 %s', async (platform, path, issuer, status) => {
-    const linked = { ...draft, platform, project: '' }
-    sessionStorage.setItem(draftKey, JSON.stringify({ draft: linked, state, until: Date.now() + 30000 }))
+    sessionStorage.setItem(draftKey, JSON.stringify({ platform, session, state, until: Date.now() + 30000 }))
     const params = new URLSearchParams({ state, code: 'for-one-use' })
     if (issuer) params.set('iss', issuer)
     history.replaceState(null, '', '/supplier/oauth/callback/' + path + '?' + params)
@@ -68,7 +68,45 @@ describe('供给 OAuth 回调', () => {
       'https://auth.claude.com/oauth/authorize?client_id=a&request_uri=b&redirect_uri=https://other.test',
       'http://auth.claude.com/oauth/authorize?client_id=a&request_uri=b'
     ]) {
-      expect(() => beginSupplyOAuth({ state, authorization_url }, { ...draft, platform: 'anthropic', project: '' })).toThrow()
+      expect(() => beginSupplyOAuth({ state, session_id: session, authorization_url }, 'anthropic')).toThrow()
+    }
+  })
+
+  it.each([
+    'iss=https://other.test&code=once', 'error=denied&code=once', 'code=&code=once', 'code=once&state=duplicate'
+  ])('拒绝错误的 Google 回调 %s', async query => {
+    history.replaceState(null, '', '/supplier/oauth/callback?state=' + state + '&' + query)
+    const { takeSupplyOAuthReturn } = await import('../supplyOAuth')
+    expect(takeSupplyOAuthReturn()).toEqual({ status: 'invalid' })
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it.each([{ session: '', until: Date.now() + 60000 }, { session, until: 1 }])('拒绝丢失标签页凭据或过期的回调', async draft => {
+    sessionStorage.setItem(draftKey, JSON.stringify({ state, platform, ...draft }))
+    history.replaceState(null, '', '/supplier/oauth/callback?state=' + state + '&code=once')
+    const { takeSupplyOAuthReturn } = await import('../supplyOAuth')
+    expect(takeSupplyOAuthReturn()).toEqual({ status: 'invalid' })
+  })
+
+  it('取消后清理临时状态，旧项目草稿不能混入新流程', async () => {
+    sessionStorage.setItem('starpool.supply.oauth.v1', 'old-project')
+    history.replaceState(null, '', '/supplier/oauth/callback?state=' + state + '&error=access_denied')
+    const { takeSupplyOAuthReturn } = await import('../supplyOAuth')
+    expect(takeSupplyOAuthReturn()).toEqual({ status: 'cancelled', platform, session, state })
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+    expect(sessionStorage.getItem('starpool.supply.oauth.v1')).toBeNull()
+  })
+
+  it('拒绝离线权限、项目权限、重复参数和站外跳转', async () => {
+    const { beginSupplyOAuth } = await import('../supplyOAuth')
+    const q = new URLSearchParams({
+      state, redirect_uri: location.origin + '/supplier/oauth/callback', client_id: 'app', nonce: state,
+      response_type: 'code', code_challenge_method: 'S256', code_challenge: state,
+      scope: 'openid email', access_type: 'online', include_granted_scopes: 'false'
+    })
+    for (const extra of ['&access_type=offline', '&scope=project', '&scope=openid', '&client_secret=secret', '&resource=model']) {
+      const authorization_url = 'https://accounts.google.com/o/oauth2/v2/auth?' + q + extra
+      expect(() => beginSupplyOAuth({ authorization_url, state, session_id: session }, platform)).toThrow()
     }
   })
 })

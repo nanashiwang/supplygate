@@ -27,7 +27,7 @@ const (
 var (
 	supplyProjectID        = regexp.MustCompile("^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 	supplyOAuthID          = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
-	errSupplyOAuthNotReady = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_UNAVAILABLE", "本站暂未启用此平台的 OAuth，请联系管理员或使用 API 接入")
+	errSupplyOAuthNotReady = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_UNAVAILABLE", "本站暂未启用此平台的 OAuth，请联系管理员")
 	errSupplyOAuthExpired  = infraerrors.BadRequest("SUPPLY_OAUTH_EXPIRED", "授权已失效或已使用，请重新授权")
 	errSupplyOAuthExchange = infraerrors.BadRequest("SUPPLY_OAUTH_FAILED", "未能完成授权，请重新授权并确认所需权限")
 	errSupplyOAuthStore    = infraerrors.ServiceUnavailable("SUPPLY_OAUTH_STORE", "授权服务暂时不可用，请稍后重试")
@@ -77,6 +77,7 @@ type SupplyOAuthProvider struct {
 	Platform    string `json:"platform"`
 	RedirectURI string `json:"redirect_uri"`
 	Mode        string `json:"mode,omitempty"`
+	Source      string `json:"source,omitempty"`
 }
 
 func (s *SupplierService) SupplyOAuthProviders() []SupplyOAuthProvider {
@@ -93,8 +94,9 @@ func (s *SupplierService) SupplyOAuthProviders() []SupplyOAuthProvider {
 }
 
 type SupplyOAuthStart struct {
-	URL   string `json:"authorization_url"`
-	State string `json:"state"`
+	URL       string `json:"authorization_url"`
+	State     string `json:"state"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type SupplyOAuthResult struct {

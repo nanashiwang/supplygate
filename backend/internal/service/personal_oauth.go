@@ -23,6 +23,7 @@ const (
 	planLink         = "plan"
 	organizationLink = "organization"
 	openAIWebIssuer  = "https://auth.openai.com"
+	googleWebIssuer  = "https://accounts.google.com"
 	claudeWebIssuer  = "https://identity.anthropic.com/users"
 	claudeWebHost    = "https://auth.claude.com"
 )
@@ -74,6 +75,8 @@ type personalOAuth struct {
 
 type webProvider struct {
 	platform, clientID, secret, redirect, mode string
+	sessionID, source                          string
+	useBasic                                   bool
 	operatorFile                               string
 	http                                       *http.Client
 	verifier                                   *oidc.IDTokenVerifier
@@ -130,6 +133,9 @@ type personalTicket struct {
 }
 
 func (p *webProvider) ticketKey(uid int64, state string) string {
+	if p.sessionID != "" {
+		state += "\n" + p.sessionID
+	}
 	return fmt.Sprintf("supply:web:v1:%d:%s:%x", uid, p.platform, sha256.Sum256([]byte(p.clientID+"\n"+p.redirect+"\n"+state)))
 }
 
@@ -138,7 +144,7 @@ func (o *personalOAuth) start(ctx context.Context, uid int64, platform string) (
 	if p == nil {
 		return nil, errSupplyOAuthNotReady
 	}
-	existing, _, err := o.repo.ListLinks(ctx, uid, "active", 2, 0)
+	existing, _, err := o.repo.ListLinks(ctx, uid, "active", 3, 0)
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}
@@ -159,24 +165,27 @@ func (o *personalOAuth) start(ctx context.Context, uid int64, platform string) (
 			return nil, errSupplyOAuthStore
 		}
 	}
-	if platform == PlatformOpenAI {
-		t.Verifier, err = openai.GenerateCodeVerifier()
-		if err != nil {
-			return nil, errSupplyOAuthStore
-		}
+	t.Verifier, err = oauth.GenerateCodeVerifier()
+	if err != nil {
+		return nil, errSupplyOAuthStore
+	}
+	if platform == PlatformOpenAI || platform == PlatformGemini {
 		q := url.Values{"response_type": {"code"}, "client_id": {p.clientID}, "redirect_uri": {p.redirect},
-			"state": {state}, "nonce": {t.Nonce}, "code_challenge": {openai.GenerateCodeChallenge(t.Verifier)},
+			"state": {state}, "nonce": {t.Nonce}, "code_challenge": {oauth.GenerateCodeChallenge(t.Verifier)},
 			"code_challenge_method": {"S256"}, "scope": {"openid profile email"}}
-		if p.mode == planLink {
-			q.Set("scope", "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
-			q.Set("resource", openAIResource)
+		if platform == PlatformGemini {
+			q.Set("scope", "openid email")
+			q.Set("access_type", "online")
+			q.Set("include_granted_scopes", "false")
+			target = googleWebIssuer + "/o/oauth2/v2/auth?" + q.Encode()
+		} else {
+			if p.mode == planLink {
+				q.Set("scope", "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
+				q.Set("resource", openAIResource)
+			}
+			target = openAIWebIssuer + "/api/accounts/authorize?" + q.Encode()
 		}
-		target = openAIWebIssuer + "/api/accounts/authorize?" + q.Encode()
 	} else {
-		t.Verifier, err = oauth.GenerateCodeVerifier()
-		if err != nil {
-			return nil, errSupplyOAuthStore
-		}
 		if p.mode == organizationLink {
 			t.Profile, err = o.repo.ClaudeProfile(ctx, uid, p.clientID, func() (string, error) { return p.createClaudeProfile(ctx, uid) })
 			if err != nil || !claudeProfileID.MatchString(t.Profile) {
@@ -196,7 +205,7 @@ func (o *personalOAuth) start(ctx context.Context, uid int64, platform string) (
 	if ok, err := o.store.CreateTicket(ctx, t.Key, blob, supplyOAuthStateTTL); err != nil || !ok {
 		return nil, errSupplyOAuthStore
 	}
-	return &SupplyOAuthStart{URL: target, State: state}, nil
+	return &SupplyOAuthStart{URL: target, State: state, SessionID: p.sessionID}, nil
 }
 
 func (o *personalOAuth) encrypt(value any) (string, error) {
@@ -219,13 +228,17 @@ type personalGrant struct {
 }
 
 func (s *SupplierService) CompletePersonalOAuth(ctx context.Context, uid int64, platform, state, code, issuer string) (*PersonalOAuthLink, error) {
-	o := s.personal
+	return s.personal.complete(ctx, uid, platform, state, code, issuer)
+}
+
+func (o *personalOAuth) complete(ctx context.Context, uid int64, platform, state, code, issuer string) (*PersonalOAuthLink, error) {
 	p := o.provider(platform)
 	if p == nil {
 		return nil, errSupplyOAuthNotReady
 	}
 	if uid <= 0 || !supplyOAuthID.MatchString(state) || strings.TrimSpace(code) == "" || len(code) > 4096 ||
 		(platform == PlatformAnthropic && issuer != claudeWebIssuer) ||
+		(platform == PlatformGemini && issuer != "" && issuer != googleWebIssuer) ||
 		(platform == PlatformOpenAI && issuer != "" && issuer != openAIWebIssuer) {
 		return nil, errSupplyOAuthExpired
 	}

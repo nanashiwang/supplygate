@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -11,18 +13,23 @@ import (
 
 func (h *SupplierHandler) SupplyOAuthProviders(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, h.supplierService.SupplyOAuthProviders())
+	providers, err := h.supplierService.IdentityProviders(c.Request.Context(), false)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, providers)
+	}
 }
 
 func bindSupplyOAuth(c *gin.Context, input any) (int64, bool) {
 	c.Header("Cache-Control", "no-store")
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok {
+	if !ok || subject.UserID <= 0 {
 		response.Unauthorized(c, "Unauthorized")
 		return 0, false
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
-	if c.ShouldBindJSON(input) != nil {
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(input) != nil || decoder.Decode(new(any)) != io.EOF {
 		response.BadRequest(c, "授权请求格式有误，请重新授权")
 		return 0, false
 	}
@@ -32,14 +39,13 @@ func bindSupplyOAuth(c *gin.Context, input any) (int64, bool) {
 func (h *SupplierHandler) StartSupplyOAuth(c *gin.Context) {
 	var req struct {
 		Platform string `json:"platform"`
-		Project  string `json:"project_id"`
 		Consent  bool   `json:"consent"`
 	}
 	userID, ok := bindSupplyOAuth(c, &req)
 	if !ok {
 		return
 	}
-	start, err := h.supplierService.StartSupplyOAuth(c.Request.Context(), userID, req.Platform, req.Project, req.Consent)
+	start, err := h.supplierService.StartIdentityOAuth(c.Request.Context(), userID, req.Platform, req.Consent)
 	if response.ErrorFrom(c, err) {
 		return
 	}
@@ -50,6 +56,7 @@ func (h *SupplierHandler) CompleteSupplyOAuth(c *gin.Context) {
 	var req struct {
 		Platform string `json:"platform"`
 		Issuer   string `json:"issuer"`
+		Session  string `json:"session_id"`
 		State    string `json:"state"`
 		Code     string `json:"code"`
 	}
@@ -57,14 +64,7 @@ func (h *SupplierHandler) CompleteSupplyOAuth(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if req.Platform != "" && req.Platform != "gemini" {
-		link, err := h.supplierService.CompletePersonalOAuth(c.Request.Context(), userID, req.Platform, req.State, req.Code, req.Issuer)
-		if !response.ErrorFrom(c, err) {
-			response.Success(c, link)
-		}
-		return
-	}
-	result, err := h.supplierService.CompleteSupplyOAuth(c.Request.Context(), userID, req.State, req.Code)
+	result, err := h.supplierService.CompleteIdentityOAuth(c.Request.Context(), userID, req.Platform, req.Session, req.State, req.Code, req.Issuer)
 	if response.ErrorFrom(c, err) {
 		return
 	}
@@ -73,13 +73,23 @@ func (h *SupplierHandler) CompleteSupplyOAuth(c *gin.Context) {
 
 func (h *SupplierHandler) CancelSupplyOAuth(c *gin.Context) {
 	var req struct {
-		GrantID string `json:"grant_id"`
+		GrantID  string `json:"grant_id"`
+		Platform string `json:"platform"`
+		Session  string `json:"session_id"`
+		State    string `json:"state"`
 	}
 	userID, ok := bindSupplyOAuth(c, &req)
 	if !ok {
 		return
 	}
-	if response.ErrorFrom(c, h.supplierService.CancelSupplyOAuth(c.Request.Context(), userID, req.GrantID)) {
+	var err error
+	if req.GrantID != "" && req.Platform == "" && req.Session == "" && req.State == "" {
+		// A tab opened before the upgrade can still discard an old project ticket.
+		err = h.supplierService.CancelSupplyOAuth(c.Request.Context(), userID, req.GrantID)
+	} else {
+		err = h.supplierService.CancelIdentityOAuth(c.Request.Context(), userID, req.Platform, req.Session, req.State)
+	}
+	if response.ErrorFrom(c, err) {
 		return
 	}
 	response.Success(c, gin.H{"cancelled": true})

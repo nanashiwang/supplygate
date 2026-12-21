@@ -195,7 +195,11 @@ func TestPersonalOAuthOpenAI(t *testing.T) {
 				if caseID == "unknown-scope" {
 					scope += " extra"
 				}
-				return personalJSON(webToken{ID: id, Kind: "Bearer", Scope: scope, Access: "demo-access", Refresh: "demo-rotate", ExpiresIn: 3600})
+				token := webToken{ID: id, Kind: "Bearer", Scope: scope, Access: "demo-access", ExpiresIn: 3600}
+				if p.mode == planLink {
+					token.Refresh = "demo-rotate"
+				}
+				return personalJSON(token)
 			})
 			_, err = s.CompletePersonalOAuth(ctx, 13, p.platform, start.State, "callback-code", openAIWebIssuer)
 			require.ErrorIs(t, err, errSupplyOAuthExpired)

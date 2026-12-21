@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { suppliersAPI } from '@/api/admin/suppliers'
 import type { PersonalLink } from '@/api/supplier'
@@ -7,7 +7,7 @@ import OAuthReview from '../components/OAuthReview.vue'
 const app = vi.hoisted(() => ({ showSuccess: vi.fn(), showWarning: vi.fn(), showError: vi.fn() }))
 vi.mock('@/stores', () => ({ useAppStore: () => app }))
 vi.mock('@/api/admin/suppliers', () => ({
-  suppliersAPI: { oauthLinks: vi.fn(), reviewOAuthLink: vi.fn() }
+  suppliersAPI: { oauthLinks: vi.fn(), reviewOAuthLink: vi.fn(), setIdentityClient: vi.fn(), removeIdentityClient: vi.fn() }
 }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({
   default: { template: '<div class="dialog"><slot /><slot name="footer" /></div>' }
@@ -16,7 +16,7 @@ vi.mock('@/components/common/BaseDialog.vue', () => ({
 async function show(status: PersonalLink['status']) {
   vi.mocked(suppliersAPI.oauthLinks).mockResolvedValue({
     callback_base: 'https://example.org/supplier/oauth/callback',
-    providers: [{ platform: 'openai', mode: 'identity', redirect_uri: 'https://example.org/supplier/oauth/callback/openai' }],
+    providers: [{ platform: 'openai', mode: 'identity', source: 'site', redirect_uri: 'https://example.org/supplier/oauth/callback/openai' }],
     items: [{
       id: 92, user_id: 7, platform: status === 'identity' ? 'openai' : 'anthropic',
       mode: status === 'identity' ? 'identity' : 'organization',
@@ -30,7 +30,41 @@ async function show(status: PersonalLink['status']) {
 }
 
 describe('个人连接审核', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('isSecureContext', true)
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('配置网站应用后清空输入，只显示连接状态，并在移除前确认', async () => {
+    const wrapper = await show('identity')
+    const button = wrapper.get('article .btn')
+    await button.trigger('click')
+    await wrapper.get('form input').setValue('web-app')
+    await wrapper.get('input[type="password"]').setValue('demo-client-secret')
+    await wrapper.get('.dialog select').setValue('true')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(suppliersAPI.setIdentityClient).toHaveBeenCalledWith('openai', 'web-app', 'demo-client-secret', true)
+    expect(wrapper.text()).not.toContain('demo-client-secret')
+    expect(wrapper.find('form').exists()).toBe(false)
+    await button.trigger('click')
+    expect(wrapper.get<HTMLInputElement>('input[type="password"]').element.value).toBe('')
+    await wrapper.get('.dialog button').trigger('click')
+    expect(suppliersAPI.removeIdentityClient).not.toHaveBeenCalled()
+    await wrapper.get('.dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(suppliersAPI.removeIdentityClient).toHaveBeenCalledWith('openai')
+    wrapper.unmount()
+  })
+
+  it('通过非安全地址访问时禁用网站应用管理', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    const wrapper = await show('identity')
+    expect(wrapper.get('article .btn').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('form').exists()).toBe(false)
+    wrapper.unmount()
+  })
 
   it('按平台展示回调地址与配置状态，身份连接没有审核按钮', async () => {
     const wrapper = await show('identity')

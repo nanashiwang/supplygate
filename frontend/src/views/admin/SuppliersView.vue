@@ -4,7 +4,7 @@
       <div class="workspace-heading">
         <div>
           <h1>资源审核</h1>
-          <p>{{ tab === 'oauth' ? '查看网站授权配置，审核个人连接并核对每位用户的用量。' : '审核用户授权的服务账号和 API，确认模型与报价后分组调用。' }}</p>
+          <p>{{ tab === 'oauth' ? '管理网站授权应用和用户的个人连接。新绑定仅验证身份，不参与共享调用。' : '审核用户授权的服务账号和 API，确认模型与报价后分组调用。' }}</p>
         </div>
         <div class="workspace-tools">
           <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供给方 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>

@@ -13,6 +13,7 @@ func RegisterAdminRoutes(
 	v1 *gin.RouterGroup,
 	h *handler.Handlers,
 	adminAuth middleware.AdminAuthMiddleware,
+	trustedProxies ...string,
 ) {
 	admin := v1.Group("/admin")
 	admin.Use(gin.HandlerFunc(adminAuth))
@@ -105,17 +106,19 @@ func RegisterAdminRoutes(
 		registerAffiliateRoutes(admin, h)
 
 		// 供应商中心审核
-		registerSupplierAdminRoutes(admin, h)
+		registerSupplierAdminRoutes(admin, h, trustedProxies...)
 	}
 }
 
-func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers, trustedProxies ...string) {
 	suppliers := admin.Group("/suppliers")
 	{
 		suppliers.GET("", h.Admin.Supplier.ListProfiles)
 		suppliers.GET("/operations", h.Admin.Supplier.SupplyReport)
 		suppliers.GET("/operations/:id", h.Admin.Supplier.SupplyDetail)
 		suppliers.GET("/oauth", h.Admin.Supplier.ListOAuthLinks)
+		suppliers.PUT("/oauth/clients/:platform", middleware.SecureSupplyTransport(trustedProxies), h.Admin.Supplier.SetIdentityClient)
+		suppliers.DELETE("/oauth/clients/:platform", middleware.SecureSupplyTransport(trustedProxies), h.Admin.Supplier.SetIdentityClient)
 		suppliers.POST("/oauth/:id/review", h.Admin.Supplier.ReviewOAuthLink)
 		suppliers.PUT("/:id/review", h.Admin.Supplier.ReviewProfile)
 	}

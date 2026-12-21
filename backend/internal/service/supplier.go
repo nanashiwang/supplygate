@@ -343,6 +343,7 @@ type SupplierService struct {
 	vault              *SupplyVault
 	oauth              *supplyOAuth
 	personal           *personalOAuth
+	identities         *identityRegistry
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {

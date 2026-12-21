@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
 	"strconv"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
@@ -400,8 +403,36 @@ func (h *SupplierHandler) ListOAuthLinks(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
+	providers, err := h.supplierService.IdentityProviders(c.Request.Context(), true)
+	if response.ErrorFrom(c, err) {
+		return
+	}
 	response.Success(c, gin.H{"items": rows, "total": total, "page": page, "page_size": 20,
-		"providers": h.supplierService.SupplyOAuthProviders(), "callback_base": h.supplierService.OAuthCallbackBase()})
+		"providers": providers, "callback_base": h.supplierService.OAuthCallbackBase()})
+}
+
+func (h *SupplierHandler) SetIdentityClient(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	role, _ := middleware.GetUserRoleFromContext(c)
+	if !ok || subject.UserID <= 0 || role != service.RoleAdmin || c.GetString("auth_method") != "jwt" {
+		response.Forbidden(c, "请使用管理员账号登录后配置网站应用")
+		return
+	}
+	var req *service.IdentityClientInput
+	if c.Request.Method != http.MethodDelete {
+		req = &service.IdentityClientInput{}
+		decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(req) != nil || decoder.Decode(new(any)) != io.EOF {
+			response.BadRequest(c, "网站应用信息格式有误")
+			return
+		}
+	}
+	err := h.supplierService.SetIdentityClient(c.Request.Context(), c.Param("platform"), req)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, gin.H{"updated": true})
+	}
 }
 
 func (h *SupplierHandler) ReviewOAuthLink(c *gin.Context) {
