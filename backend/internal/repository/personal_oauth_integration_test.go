@@ -122,3 +122,21 @@ func TestPersonalOAuthOneClaudeCustomerAcrossTabs(t *testing.T) {
 	}
 	require.EqualValues(t, 1, count.Load())
 }
+
+func TestIdentityReverificationKeepsSameBinding(t *testing.T) {
+	ctx := t.Context()
+	owner := mustCreateUser(t, testEntClient(t), &service.User{})
+	repo := NewPersonalOAuthRepository(integrationDB)
+	link := &service.PersonalOAuthLink{UserID: owner.ID, Platform: "openai", Mode: "identity", Status: "identity", Binding: fmt.Sprintf("%064d", owner.ID)}
+	require.NoError(t, repo.AddLink(ctx, link))
+	created := link.CreatedAt
+	changed := *link
+	changed.Binding = fmt.Sprintf("%064d", owner.ID+1)
+	require.ErrorIs(t, repo.AddLink(ctx, &changed), service.ErrPersonalLinkChanged)
+	require.NoError(t, repo.AddLink(ctx, link))
+	require.Equal(t, created, link.CreatedAt)
+	require.NotNil(t, link.LastUsedAt)
+	_, err := repo.RemoveLink(ctx, link.ID, owner.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.AddLink(ctx, link), service.ErrPersonalLinkChanged)
+}

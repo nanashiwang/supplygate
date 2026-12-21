@@ -15,8 +15,9 @@
         <span class="workspace-caption">{{ t('supply.linkMode.' + link.mode) }}</span>
         <span class="link-status" :class="link.status">{{ t('supply.linkStatus.' + link.status) }}</span>
       </div>
-      <div class="workspace-caption">{{ link.mode === 'identity' ? new Date(link.created_at).toLocaleDateString() : usage(link) }}</div>
+      <div class="workspace-caption">{{ link.mode === 'identity' ? t('supply.verifiedAt', { time: new Date(link.last_used_at || link.created_at).toLocaleString() }) : usage(link) }}</div>
       <div class="flex gap-3">
+        <button v-if="!paused && link.mode === 'identity' && link.status === 'identity'" type="button" class="btn btn-secondary btn-sm" @click="emit('reverify', link.platform, link.id)">{{ t('supply.reverify') }}</button>
         <button type="button" class="text-xs text-rose-600" @click="removing = link">{{ t('supply.disconnect') }}</button>
       </div>
     </div>
@@ -45,6 +46,7 @@ import { platformName } from '@/stores/workload'
 import { useAppStore } from '@/stores'
 
 defineProps<{ paused: boolean }>()
+const emit = defineEmits<{ reverify: [platform: PersonalLink['platform'], linkId: number] }>()
 const { t } = useI18n()
 const app = useAppStore()
 const links = ref<PersonalLink[]>([])

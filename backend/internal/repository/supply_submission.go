@@ -225,3 +225,96 @@ func (r *accountRepository) RenewSupplyOAuth(ctx context.Context, id, supplierID
 	r.syncSchedulerAccountSnapshot(ctx, id)
 	return nil
 }
+
+// ChangeSupplyPool receives unique IDs ordered by the service. Locking in that
+// order prevents overlapping batches from locking accounts in opposite orders.
+func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*service.Account) error {
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	client := tx.Client()
+	accounts := newAccountRepositoryWithSQL(client, client, nil)
+	for _, a := range changes {
+		if a == nil || a.SupplierID == nil {
+			return service.ErrSupplierAccountDenied
+		}
+		current, err := client.Account.Query().Where(
+			dbaccount.IDEQ(a.ID), dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
+			dbaccount.SupplierIDEQ(*a.SupplierID), dbaccount.DeletedAtIsNil(),
+			dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
+			dbaccount.UpdatedAtEQ(a.UpdatedAt),
+		).ForUpdate().Only(ctx)
+		if dbent.IsNotFound(err) {
+			return service.ErrSupplyReviewChanged
+		}
+		if err != nil {
+			return err
+		}
+		before, err := accounts.loadAccountGroupIDs(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		update := client.Account.UpdateOneID(a.ID).SetSchedulable(a.Schedulable)
+		if a.Schedulable {
+			if current.Type != service.AccountTypeAPIKey || current.Status != service.StatusActive ||
+				(current.ExpiresAt != nil && !current.ExpiresAt.After(time.Now())) {
+				return service.ErrSupplyReviewChanged
+			}
+			groups, err := client.Group.Query().Where(dbgroup.IDIn(a.GroupIDs...), dbgroup.DeletedAtIsNil(),
+				dbgroup.PlatformEQ(current.Platform), dbgroup.StatusEQ(service.StatusActive)).ForShare().IDs(ctx)
+			if err != nil {
+				return err
+			}
+			if len(groups) == 0 || len(groups) != len(a.GroupIDs) {
+				return service.ErrSupplierDefaultGroupMissing
+			}
+			if _, err := client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(a.ID)).Exec(ctx); err != nil {
+				return err
+			}
+			for i, id := range a.GroupIDs {
+				if err := client.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(id).SetPriority(i + 1).Exec(ctx); err != nil {
+					return err
+				}
+			}
+			update.SetPriority(a.Priority).SetNillableRateMultiplier(a.RateMultiplier).SetNillableApprovedBy(a.ApprovedBy)
+		}
+		if err := update.Exec(ctx); err != nil {
+			return err
+		}
+		if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, buildSchedulerGroupPayload(append(before, a.GroupIDs...))); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, a := range changes {
+		r.syncSchedulerAccountSnapshot(ctx, a.ID)
+	}
+	return nil
+}
+
+// RenewSupplyAPI changes only the fields covered by the owner's new consent.
+// Never write back a stale pool flag, group, priority, multiplier or cooldown.
+func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Account) error {
+	return r.saveSupply(ctx, a, service.AccountApprovalStatusApproved, func(accounts *accountRepository, _ *supplierRepository) error {
+		if a.Type != service.AccountTypeAPIKey || a.SupplierTestedAt == nil || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+			return service.ErrSupplyReviewChanged
+		}
+		update := accounts.client.Account.UpdateOneID(a.ID).Where(dbaccount.TypeEQ(service.AccountTypeAPIKey), dbaccount.PlatformEQ(a.Platform)).
+			SetCredentials(a.Credentials).SetSupportedModels(a.SupportedModels).SetSupplierTestedModels(a.SupplierTestedModels).
+			SetSupplierTestedAt(*a.SupplierTestedAt).SetAutoPauseOnExpired(true)
+		if a.ExpiresAt != nil {
+			update.SetExpiresAt(*a.ExpiresAt)
+		}
+		if err := update.Exec(ctx); err != nil {
+			return err
+		}
+		if _, err := accounts.sql.ExecContext(ctx, "UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb) || jsonb_build_object('supply_authorized_at',$2::text) WHERE id=$1", a.ID, a.Extra["supply_authorized_at"]); err != nil {
+			return err
+		}
+		return enqueueSchedulerOutbox(ctx, accounts.sql, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, buildSchedulerGroupPayload(a.GroupIDs))
+	})
+}

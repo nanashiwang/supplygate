@@ -76,73 +76,6 @@ export interface SupplyOAuthProvider {
   source?: 'site' | 'server' | 'sub2api'
 }
 
-export interface SupplierClaudeAuthURL {
-  auth_url: string
-  session_id: string
-}
-
-export interface SupplierClaudeTokenInfo {
-  access_token?: string
-  refresh_token?: string
-  token_type?: string
-  expires_in?: number
-  expires_at?: number
-  scope?: string
-  org_uuid?: string
-  account_uuid?: string
-  email_address?: string
-  [key: string]: unknown
-}
-
-export interface SupplierOpenAIAuthURL {
-  auth_url: string
-  session_id: string
-}
-
-export interface SupplierOpenAITokenInfo {
-  access_token?: string
-  refresh_token?: string
-  client_id?: string
-  id_token?: string
-  token_type?: string
-  expires_in?: number
-  expires_at?: number
-  scope?: string
-  email?: string
-  name?: string
-  plan_type?: string
-  privacy_mode?: string
-  chatgpt_account_id?: string
-  chatgpt_user_id?: string
-  organization_id?: string
-  [key: string]: unknown
-}
-
-export interface SupplierGeminiOAuthCapabilities {
-  ai_studio_oauth_enabled: boolean
-  code_assist_oauth_enabled: boolean
-  required_redirect_uris: string[]
-}
-
-export interface SupplierGeminiAuthURL {
-  auth_url: string
-  session_id: string
-  state: string
-}
-
-export interface SupplierGeminiTokenInfo {
-  access_token?: string
-  refresh_token?: string
-  token_type?: string
-  scope?: string
-  expires_at?: number | string
-  project_id?: string
-  oauth_type?: string
-  tier_id?: string
-  extra?: Record<string, unknown>
-  [key: string]: unknown
-}
-
 export interface SupplyEndpoint {
   platform: AccountPlatform
   base_url: string
@@ -370,8 +303,10 @@ export const supplierAPI = {
     return data
   },
 
-  async startPersonalOAuth(platform: SupplyOAuthPlatform): Promise<SupplyOAuthStart> {
-    const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', { platform, consent: true }, { timeout: 90000 })
+  async startPersonalOAuth(platform: SupplyOAuthPlatform, reverifyId?: number): Promise<SupplyOAuthStart> {
+    const { data } = await apiClient.post<SupplyOAuthStart>('/supplier/oauth/start', {
+      platform, consent: true, ...(reverifyId ? { reverify_id: reverifyId } : {})
+    }, { timeout: 90000 })
     return data
   },
 
@@ -403,46 +338,6 @@ export const supplierAPI = {
     const { data } = await apiClient.post<PersonalAnswer>(`/supplier/oauth/links/${id}/invoke`, {
       model, prompt, consent: true
     }, { timeout: 90000 })
-    return data
-  },
-
-  async generateClaudeAuthUrl(setupToken = false): Promise<SupplierClaudeAuthURL> {
-    const endpoint = setupToken ? '/supplier/accounts/generate-setup-token-url' : '/supplier/accounts/generate-auth-url'
-    const { data } = await apiClient.post<SupplierClaudeAuthURL>(endpoint, {}, { timeout: 60000 })
-    return data
-  },
-
-  async exchangeClaudeCode(sessionId: string, code: string, setupToken = false): Promise<SupplierClaudeTokenInfo> {
-    const endpoint = setupToken ? '/supplier/accounts/exchange-setup-token-code' : '/supplier/accounts/exchange-code'
-    const { data } = await apiClient.post<SupplierClaudeTokenInfo>(endpoint, { session_id: sessionId, code }, { timeout: 90000 })
-    return data
-  },
-
-  async generateOpenAIAuthUrl(redirectUri?: string): Promise<SupplierOpenAIAuthURL> {
-    const payload = redirectUri ? { redirect_uri: redirectUri } : {}
-    const { data } = await apiClient.post<SupplierOpenAIAuthURL>('/supplier/openai/generate-auth-url', payload, { timeout: 60000 })
-    return data
-  },
-
-  async exchangeOpenAICode(sessionId: string, code: string, state: string, redirectUri?: string): Promise<SupplierOpenAITokenInfo> {
-    const payload: Record<string, string> = { session_id: sessionId, code, state }
-    if (redirectUri) payload.redirect_uri = redirectUri
-    const { data } = await apiClient.post<SupplierOpenAITokenInfo>('/supplier/openai/exchange-code', payload, { timeout: 90000 })
-    return data
-  },
-
-  async geminiOAuthCapabilities(): Promise<SupplierGeminiOAuthCapabilities> {
-    const { data } = await apiClient.get<SupplierGeminiOAuthCapabilities>('/supplier/gemini/oauth/capabilities')
-    return data
-  },
-
-  async generateGeminiAuthUrl(payload: { project_id?: string; oauth_type?: string; tier_id?: string }): Promise<SupplierGeminiAuthURL> {
-    const { data } = await apiClient.post<SupplierGeminiAuthURL>('/supplier/gemini/oauth/auth-url', payload, { timeout: 60000 })
-    return data
-  },
-
-  async exchangeGeminiCode(payload: { session_id: string; state: string; code: string; oauth_type?: string; tier_id?: string }): Promise<SupplierGeminiTokenInfo> {
-    const { data } = await apiClient.post<SupplierGeminiTokenInfo>('/supplier/gemini/oauth/exchange-code', payload, { timeout: 90000 })
     return data
   },
 
@@ -503,17 +398,8 @@ export const supplierAPI = {
 
   async defaultPricing(): Promise<ChannelModelPricing[]> {
     const { data } = await apiClient.get<ChannelModelPricing[]>('/supplier/default-pricing')
-    return (Array.isArray(data) ? data : []).map(normalizeChannelPricing)
-  },
-
-  async reauthorizeAccount(
-    id: number,
-    input: { credentials: Record<string, unknown>; extra?: Record<string, unknown>; expires_at?: number | null }
-  ): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/supplier/accounts/${id}/reauthorize`, input, {
-      timeout: 120000
-    })
-    return data
+    if (!Array.isArray(data)) throw new Error('Invalid supplier price list')
+    return data.map(normalizeChannelPricing)
   },
 
   async testAccount(input: SupplierAccountInput | CreateAccountRequest): Promise<SupplierAccountPretestResult> {

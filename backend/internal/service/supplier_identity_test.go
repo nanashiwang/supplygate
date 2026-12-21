@@ -255,6 +255,23 @@ func TestIdentityOwnerOnly(t *testing.T) {
 			require.ErrorIs(t, err, errSupplyOAuthExpired)
 			_, err = s.StartIdentityOAuth(ctx, 20, platform, true)
 			require.ErrorIs(t, err, ErrPersonalLinkChanged)
+			_, err = s.StartIdentityOAuthForLink(ctx, 20, platform, true, link.ID+1)
+			require.ErrorIs(t, err, ErrPersonalLinkChanged)
+			_, err = s.StartIdentityOAuthForLink(ctx, 19, platform, true, link.ID)
+			require.ErrorIs(t, err, ErrPersonalLinkChanged)
+			retry, err := s.StartIdentityOAuthForLink(ctx, 20, platform, true, link.ID)
+			require.NoError(t, err)
+			if platform != PlatformAnthropic {
+				next, parseErr := url.Parse(retry.URL)
+				require.NoError(t, parseErr)
+				q = next.Query()
+			}
+			renewed, err := s.CompleteIdentityOAuth(ctx, 20, platform, retry.SessionID, retry.State, "once", issuer.name)
+			require.NoError(t, err)
+			require.Equal(t, link.ID, renewed.ID)
+			require.Equal(t, link.Binding, renewed.Binding)
+			require.Empty(t, renewed.Sealed)
+			require.Nil(t, s.accountRepo.(*supplierOAuthAccountsStub).persisted)
 			_, err = s.PersonalOAuthModels(ctx, 20, link.ID)
 			require.Error(t, err)
 			_, err = s.InvokePersonalOAuth(ctx, 20, link.ID, "demo", "test", true)
@@ -263,7 +280,7 @@ func TestIdentityOwnerOnly(t *testing.T) {
 			require.Error(t, err)
 			_, err = s.DisconnectOAuthLink(ctx, link.ID, 20)
 			require.NoError(t, err)
-			require.Equal(t, 1, exchanges)
+			require.Equal(t, 2, exchanges)
 		})
 	}
 }

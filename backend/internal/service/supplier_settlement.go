@@ -39,6 +39,27 @@ func (s *SupplierService) GenerateSettlementStatement(ctx context.Context, input
 		Status:      SupplierSettlementStatusDraft,
 		CreatedBy:   operatorID,
 	}
+	if input.RepricePending {
+		rules, err := s.settingService.GetSupplierDefaultPricing(ctx)
+		if err != nil {
+			return nil, ErrSupplierPricingPending
+		}
+		return s.supplierRepo.RepricePendingAndDraft(ctx, statement, func(u *UsageLog) error {
+			pending := u.SupplierPricing
+			if pending == nil || pending.Source != "pending" {
+				return ErrSupplierPricingPending
+			}
+			tokens := UsageTokens{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheCreationTokens: u.CacheCreationTokens, CacheReadTokens: u.CacheReadTokens, ImageOutputTokens: u.ImageOutputTokens}
+			cost, price := resolveSupplierSettlementCost(rules, nil, s.billingService, pending.Platform, pending.Model, tokens, max(1, u.ImageCount), u.TotalCost)
+			if price.Source == "pending" {
+				return ErrSupplierPricingPending
+			}
+			price.ReviewedBy = operatorID
+			u.SupplierPricing = price
+			u.AccountStatsCost = &cost
+			return nil
+		})
+	}
 	return s.supplierRepo.UpsertDraftSettlementStatement(ctx, statement)
 }
 

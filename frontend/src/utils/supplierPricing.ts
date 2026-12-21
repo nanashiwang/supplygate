@@ -5,7 +5,7 @@ export type PriceField = typeof priceFields[number]
 export type SupplierPricingRow = { model: string } & Record<PriceField, number | null>
 
 export function perTokenToMTok(value: number | null | undefined) {
-  if (value == null || !Number.isFinite(value) || value <= 0) return null
+  if (value == null || !Number.isFinite(value) || value < 0) return null
   return Number((value * 1_000_000).toFixed(6))
 }
 
@@ -40,4 +40,25 @@ export function settlementPricing(
       intervals: []
     }
   })
+}
+
+// Keep this order identical to supplierPriceForModel on the server.
+export function matchSupplierPrice(rules: ChannelModelPricing[], platform: string, model: string) {
+  let best = -1
+  let matched: ChannelModelPricing | undefined
+  const id = model.trim().toLowerCase()
+  for (const rule of rules) {
+    if (rule.platform && rule.platform !== platform) continue
+    for (const raw of rule.models) {
+      const pattern = raw.toLowerCase()
+      const exact = pattern === id
+      if (!exact && !(pattern.endsWith('*') && id.startsWith(pattern.slice(0, -1)))) continue
+      const score = 2 * (exact ? id.length + 1 : pattern.length - 1) + Number(!!rule.platform)
+      if (score > best) {
+        matched = rule
+        best = score
+      }
+    }
+  }
+  return matched
 }

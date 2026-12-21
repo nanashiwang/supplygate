@@ -3927,7 +3927,7 @@ func (s *SettingService) SetStreamTimeoutSettings(ctx context.Context, settings 
 // GetSupplierDefaultPricing 读取管理员统一配置的供号结算单价表。
 func (s *SettingService) GetSupplierDefaultPricing(ctx context.Context) ([]ChannelModelPricing, error) {
 	if s == nil || s.settingRepo == nil {
-		return nil, nil
+		return nil, fmt.Errorf("supplier pricing store unavailable")
 	}
 	raw, err := s.settingRepo.GetValue(ctx, SettingKeySupplierDefaultPricing)
 	if err != nil {
@@ -3936,15 +3936,11 @@ func (s *SettingService) GetSupplierDefaultPricing(ctx context.Context) ([]Chann
 		}
 		return nil, err
 	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return []ChannelModelPricing{}, nil
-	}
 	var pricing []ChannelModelPricing
-	if err := json.Unmarshal([]byte(raw), &pricing); err != nil {
-		return []ChannelModelPricing{}, nil
+	if err := json.Unmarshal([]byte(raw), &pricing); err != nil || pricing == nil {
+		return nil, fmt.Errorf("invalid supplier default pricing configuration")
 	}
-	return pricing, nil
+	return normalizeSupplierDefaultPricing(pricing)
 }
 
 // SetSupplierDefaultPricing 保存管理员统一配置的供号结算单价表。

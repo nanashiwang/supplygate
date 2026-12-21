@@ -124,8 +124,12 @@ func (a *Account) EffectiveLoadFactor() int {
 }
 
 func (a *Account) IsSchedulable() bool {
-	if a.OwnerType == AccountOwnerTypeSupplier && a.ApprovalStatus != AccountApprovalStatusApproved {
-		return false
+	if a.OwnerType == AccountOwnerTypeSupplier {
+		// A scoped, sealed Cloud project grant is distinct from a personal login.
+		project := a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential(sealedSupplyKey) != "" && a.GetCredential("supply_quota_project") != ""
+		if a.ApprovalStatus != AccountApprovalStatusApproved || (a.Type != AccountTypeAPIKey && !project) {
+			return false
+		}
 	}
 	if !a.IsActive() || !a.Schedulable {
 		return false

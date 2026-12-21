@@ -123,7 +123,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	personalOAuthRepository := repository.NewPersonalOAuthRepository(db)
 	openAIOAuthClient := repository.NewOpenAIOAuthClient()
 	openAIOAuthService := service.NewOpenAIOAuthService(proxyRepository, openAIOAuthClient)
-	supplierService, err := service.ProvideSupplierService(supplierRepository, accountRepository, groupRepository, proxyRepository, userService, accountTestService, billingService, supplyVault, configConfig, oAuthService, openAIOAuthService, geminiOAuthService, supplyOAuthStore, settingService, personalOAuthRepository)
+	supplierService, err := service.ProvideSupplierService(supplierRepository, accountRepository, groupRepository, proxyRepository, userService, accountTestService, billingService, supplyVault, configConfig, geminiOAuthService, supplyOAuthStore, settingService, personalOAuthRepository)
 	if err != nil {
 		return nil, err
 	}

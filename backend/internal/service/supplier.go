@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ var (
 	ErrSupplierPricingInvalid      = infraerrors.BadRequest("SUPPLIER_PRICING_INVALID", "invalid supplier pricing")
 	ErrSupplierSettlementNotFound  = infraerrors.NotFound("SUPPLIER_SETTLEMENT_NOT_FOUND", "supplier settlement statement not found")
 	ErrSupplierSettlementInvalid   = infraerrors.BadRequest("SUPPLIER_SETTLEMENT_INVALID", "invalid supplier settlement statement")
+	ErrSupplierPricingPending      = infraerrors.Conflict("SUPPLIER_PRICING_PENDING", "本期存在待核算用量，请恢复单价配置并核对后重新生成账单")
 	ErrSupplierSettlementLocked    = infraerrors.Conflict("SUPPLIER_SETTLEMENT_LOCKED", "supplier settlement statement cannot be modified")
 )
 
@@ -167,12 +169,6 @@ type SupplierPoolParkInput struct {
 	AccountIDs []int64 `json:"account_ids"`
 }
 
-type SupplierReauthorizeInput struct {
-	Credentials map[string]any `json:"credentials"`
-	Extra       map[string]any `json:"extra"`
-	ExpiresAt   *int64         `json:"expires_at"`
-}
-
 type SupplierUsageSummary struct {
 	Requests       int64   `json:"requests"`
 	TotalCost      float64 `json:"total_cost"`
@@ -292,8 +288,9 @@ type SupplierSettlementListFilters struct {
 }
 
 type SupplierSettlementGenerateInput struct {
-	SupplierID  int64  `json:"supplier_id"`
-	PeriodMonth string `json:"period_month"`
+	RepricePending bool   `json:"reprice_pending"`
+	SupplierID     int64  `json:"supplier_id"`
+	PeriodMonth    string `json:"period_month"`
 }
 
 type SupplierSettlementConfirmInput struct {
@@ -337,6 +334,7 @@ type SupplierRepository interface {
 	ReviewPricingRevision(ctx context.Context, revisionID int64, status string, reviewerID int64, reviewNote string, effectiveAt *time.Time) (*SupplierAccountPricingRevision, error)
 	GetSettlementStatementByID(ctx context.Context, id int64) (*SupplierSettlementStatement, error)
 	GetOpenSettlementStatementByPeriod(ctx context.Context, supplierID int64, periodStart time.Time) (*SupplierSettlementStatement, error)
+	RepricePendingAndDraft(ctx context.Context, statement *SupplierSettlementStatement, price func(*UsageLog) error) (*SupplierSettlementStatement, error)
 	UpsertDraftSettlementStatement(ctx context.Context, statement *SupplierSettlementStatement) (*SupplierSettlementStatement, error)
 	ListSettlementStatements(ctx context.Context, params pagination.PaginationParams, filters SupplierSettlementListFilters) ([]SupplierSettlementStatement, *pagination.PaginationResult, error)
 	ConfirmSettlementStatement(ctx context.Context, id int64, reviewerID int64, adjustmentAmount float64, adjustmentReason string) (*SupplierSettlementStatement, error)
@@ -347,6 +345,8 @@ type SupplierRepository interface {
 var ErrSupplyReviewChanged = infraerrors.Conflict("SUPPLY_REVIEW_CHANGED", "这条申请已变更，请刷新后重试")
 
 type SupplierAccountRepository interface {
+	ChangeSupplyPool(ctx context.Context, changes []*Account) error
+	RenewSupplyAPI(ctx context.Context, account *Account) error
 	SubmitSupply(ctx context.Context, account *Account, pricing *SupplierAccountPricingRevision) error
 	ReviewSupply(ctx context.Context, account *Account, pricingID int64) error
 	WithdrawSupply(ctx context.Context, accountID, supplierID int64) error
@@ -369,18 +369,6 @@ type SupplierService struct {
 	oauth              *supplyOAuth
 	personal           *personalOAuth
 	identities         *identityRegistry
-	claudeOAuth        *OAuthService
-	openaiOAuth        *OpenAIOAuthService
-	geminiOAuth        *GeminiOAuthService
-}
-
-func (s *SupplierService) SetOAuthServices(claude *OAuthService, openai *OpenAIOAuthService, gemini *GeminiOAuthService) {
-	if s == nil {
-		return
-	}
-	s.claudeOAuth = claude
-	s.openaiOAuth = openai
-	s.geminiOAuth = gemini
 }
 
 func (s *SupplierService) SetSettingService(settingService *SettingService) {
@@ -388,129 +376,6 @@ func (s *SupplierService) SetSettingService(settingService *SettingService) {
 		return
 	}
 	s.settingService = settingService
-}
-
-type SupplierGeminiOAuthCapabilities struct {
-	AIStudioOAuthEnabled   bool     `json:"ai_studio_oauth_enabled"`
-	CodeAssistOAuthEnabled bool     `json:"code_assist_oauth_enabled"`
-	RequiredRedirectURIs   []string `json:"required_redirect_uris"`
-}
-
-func (s *SupplierService) GenerateClaudeAuthURL(ctx context.Context, setupToken bool) (*GenerateAuthURLResult, error) {
-	if s == nil || s.claudeOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	if setupToken {
-		return s.claudeOAuth.GenerateSetupTokenURL(ctx, nil)
-	}
-	return s.claudeOAuth.GenerateAuthURL(ctx, nil)
-}
-
-func (s *SupplierService) ExchangeClaudeCode(ctx context.Context, sessionID, code string) (*TokenInfo, error) {
-	if s == nil || s.claudeOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	code = strings.TrimSpace(code)
-	if sessionID == "" || code == "" {
-		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id 和 code 不能为空")
-	}
-	return s.claudeOAuth.ExchangeCode(ctx, &ExchangeCodeInput{
-		SessionID: sessionID,
-		Code:      code,
-	})
-}
-
-func (s *SupplierService) GenerateOpenAIAuthURL(ctx context.Context, redirectURI string) (*OpenAIAuthURLResult, error) {
-	if s == nil || s.openaiOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	return s.openaiOAuth.GenerateAuthURL(ctx, nil, strings.TrimSpace(redirectURI), PlatformOpenAI)
-}
-
-func (s *SupplierService) ExchangeOpenAICode(ctx context.Context, sessionID, code, state, redirectURI string) (*OpenAITokenInfo, error) {
-	if s == nil || s.openaiOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	code = strings.TrimSpace(code)
-	state = strings.TrimSpace(state)
-	if sessionID == "" || code == "" || state == "" {
-		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id、code 和 state 不能为空")
-	}
-	return s.openaiOAuth.ExchangeCode(ctx, &OpenAIExchangeCodeInput{
-		SessionID:   sessionID,
-		Code:        code,
-		State:       state,
-		RedirectURI: strings.TrimSpace(redirectURI),
-	})
-}
-
-func (s *SupplierService) GetGeminiOAuthCapabilities() *SupplierGeminiOAuthCapabilities {
-	caps := &SupplierGeminiOAuthCapabilities{
-		RequiredRedirectURIs: []string{geminicli.AIStudioOAuthRedirectURI},
-	}
-	if s == nil || s.geminiOAuth == nil {
-		return caps
-	}
-	base := s.geminiOAuth.GetOAuthConfig()
-	if base != nil {
-		caps.AIStudioOAuthEnabled = base.AIStudioOAuthEnabled
-		if len(base.RequiredRedirectURIs) > 0 {
-			caps.RequiredRedirectURIs = base.RequiredRedirectURIs
-		}
-	}
-	if s.geminiOAuth.cfg != nil {
-		cfg := geminicli.OAuthConfig{
-			ClientID:     s.geminiOAuth.cfg.Gemini.OAuth.ClientID,
-			ClientSecret: s.geminiOAuth.cfg.Gemini.OAuth.ClientSecret,
-			Scopes:       s.geminiOAuth.cfg.Gemini.OAuth.Scopes,
-		}
-		if _, err := geminicli.EffectiveOAuthConfig(cfg, "code_assist"); err == nil {
-			caps.CodeAssistOAuthEnabled = true
-		}
-	}
-	return caps
-}
-
-func (s *SupplierService) GenerateGeminiAuthURL(ctx context.Context, redirectURI, projectID, oauthType, tierID string) (*GeminiAuthURLResult, error) {
-	if s == nil || s.geminiOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	oauthType = strings.TrimSpace(oauthType)
-	if oauthType == "" {
-		oauthType = "code_assist"
-	}
-	if oauthType != "code_assist" && oauthType != "google_one" && oauthType != "ai_studio" {
-		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "无效的 Gemini OAuth 类型")
-	}
-	return s.geminiOAuth.GenerateAuthURL(ctx, nil, strings.TrimSpace(redirectURI), strings.TrimSpace(projectID), oauthType, strings.TrimSpace(tierID))
-}
-
-func (s *SupplierService) ExchangeGeminiCode(ctx context.Context, sessionID, state, code, oauthType, tierID string) (*GeminiTokenInfo, error) {
-	if s == nil || s.geminiOAuth == nil {
-		return nil, errSupplyOAuthNotReady
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	state = strings.TrimSpace(state)
-	code = strings.TrimSpace(code)
-	if sessionID == "" || state == "" || code == "" {
-		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "session_id、state 和 code 不能为空")
-	}
-	oauthType = strings.TrimSpace(oauthType)
-	if oauthType == "" {
-		oauthType = "code_assist"
-	}
-	if oauthType != "code_assist" && oauthType != "google_one" && oauthType != "ai_studio" {
-		return nil, infraerrors.BadRequest("SUPPLIER_OAUTH_INVALID", "无效的 Gemini OAuth 类型")
-	}
-	return s.geminiOAuth.ExchangeCode(ctx, &GeminiExchangeCodeInput{
-		SessionID: sessionID,
-		State:     state,
-		Code:      code,
-		OAuthType: oauthType,
-		TierID:    strings.TrimSpace(tierID),
-	})
 }
 
 func NewSupplierService(supplierRepo SupplierRepository, accountRepo SupplierAccountRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, userService *UserService, accountTestService *AccountTestService, optionalBillingService ...*BillingService) *SupplierService {
@@ -746,13 +611,6 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	if err := validateSupplierAccountInput(input.SupplierAccountInput); err != nil {
 		return nil, err
 	}
-	if len(input.SupportedModels) == 0 {
-		defaultModels, err := s.ListDefaultModels(input.Platform, input.Type)
-		if err != nil {
-			return nil, err
-		}
-		input.SupportedModels = defaultModels
-	}
 	models, err := validateAndNormalizeSupplierModels(input.SupportedModels)
 	if err != nil {
 		return nil, err
@@ -781,7 +639,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	if err != nil {
 		return nil, err
 	}
-	return &SupplierAccountPretestResult{TestToken: token, ExpiresAt: expiresAt, Models: models, TestedAt: now}, nil
+	return &SupplierAccountPretestResult{TestToken: token, ExpiresAt: expiresAt, Models: models[:1], TestedAt: now}, nil
 }
 
 func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, model string, prompt string, mode string) error {
@@ -797,12 +655,17 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	return nil
 }
 
+func canRenewSupplyAPI(account *Account, input SupplierAccountInput) bool {
+	return account.OwnerType == AccountOwnerTypeSupplier && account.ApprovalStatus == AccountApprovalStatusApproved &&
+		account.Type == AccountTypeAPIKey && input.Type == AccountTypeAPIKey && account.Platform == input.Platform
+}
+
 func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64, accountID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {
 	_, account, err := s.getOwnedSupplierAccount(c.Request.Context(), userID, accountID)
 	if err != nil {
 		return nil, err
 	}
-	if account.ApprovalStatus != AccountApprovalStatusReturned {
+	if account.ApprovalStatus != AccountApprovalStatusReturned && !canRenewSupplyAPI(account, input.SupplierAccountInput) {
 		return nil, ErrSupplierAccountDenied
 	}
 	return s.testSupply(c, userID, "update", accountID, input)
@@ -823,23 +686,9 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if err := validateSupplierAccountInput(input); err != nil {
 		return nil, err
 	}
-	if len(input.SupportedModels) == 0 {
-		defaultModels, err := s.ListDefaultModels(input.Platform, input.Type)
-		if err != nil {
-			return nil, err
-		}
-		input.SupportedModels = defaultModels
-	}
 	models, err := validateAndNormalizeSupplierModels(input.SupportedModels)
 	if err != nil {
 		return nil, err
-	}
-	var pricing []ChannelModelPricing
-	if len(input.SettlementPricing) > 0 {
-		pricing, err = validateSupplierSettlementPricing(input.SettlementPricing, models, input.Platform)
-		if err != nil {
-			return nil, err
-		}
 	}
 	testedAt, err := s.validateSupplierTestToken(profile.ID, "create", 0, input, models)
 	if err != nil {
@@ -859,7 +708,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	// 若管理员开启自动直通调度池，则直接加入该平台统一调度池（schedulable=true）。
 	schedulable := false
 	var groupIDs []int64
-	if s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
+	if input.Type == AccountTypeAPIKey && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
 		unifiedGroups, groupErr := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, strings.TrimSpace(input.Platform))
 		if groupErr == nil && len(unifiedGroups) > 0 {
 			schedulable = true
@@ -888,7 +737,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 		GroupIDs:             groupIDs,
 		SupportedModels:      models,
 		SupplierTestedAt:     &testedAt,
-		SupplierTestedModels: models,
+		SupplierTestedModels: models[:1],
 	}
 	if input.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
@@ -896,18 +745,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if err := s.protectSubmission(ctx, userID, input, account); err != nil {
 		return nil, err
 	}
-	var pricingRev *SupplierAccountPricingRevision
-	if len(pricing) > 0 {
-		pricingRev = &SupplierAccountPricingRevision{
-			SupplierID:   profile.ID,
-			RevisionKind: SupplierPricingRevisionKindInitial,
-			Status:       SupplierPricingRevisionStatusApproved,
-			Pricing:      pricing,
-			EffectiveAt:  &now,
-			SubmitNote:   strings.TrimSpace(input.SubmitNote),
-		}
-	}
-	if err := s.accountRepo.SubmitSupply(ctx, account, pricingRev); err != nil {
+	if err := s.accountRepo.SubmitSupply(ctx, account, nil); err != nil {
 		return nil, err
 	}
 	return account, nil
@@ -928,23 +766,9 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err := validateSupplierAccountInput(input); err != nil {
 		return nil, err
 	}
-	if len(input.SupportedModels) == 0 {
-		defaultModels, err := s.ListDefaultModels(input.Platform, input.Type)
-		if err != nil {
-			return nil, err
-		}
-		input.SupportedModels = defaultModels
-	}
 	models, err := validateAndNormalizeSupplierModels(input.SupportedModels)
 	if err != nil {
 		return nil, err
-	}
-	var pricing []ChannelModelPricing
-	if len(input.SettlementPricing) > 0 {
-		pricing, err = validateSupplierSettlementPricing(input.SettlementPricing, models, input.Platform)
-		if err != nil {
-			return nil, err
-		}
 	}
 	account, err := s.accountRepo.GetByID(ctx, accountID)
 	if err != nil {
@@ -953,12 +777,31 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if account.SupplierID == nil || *account.SupplierID != profile.ID {
 		return nil, ErrSupplierAccountDenied
 	}
-	if account.ApprovalStatus != AccountApprovalStatusReturned {
+	renew := canRenewSupplyAPI(account, input)
+	if account.ApprovalStatus != AccountApprovalStatusReturned && !renew {
 		return nil, infraerrors.Forbidden("SUPPLIER_ACCOUNT_EDIT_LOCKED", "supplier account must be returned before it can be edited")
 	}
 	testedAt, err := s.validateSupplierTestToken(profile.ID, "update", accountID, input, models)
 	if err != nil {
 		return nil, err
+	}
+	if renew {
+		if account.ExpiresAt != nil && input.ExpiresAt == nil {
+			return nil, supplierAccountInvalid("请明确选择新的授权截止时间")
+		}
+		account.ExpiresAt = unixSecondsPtrToTime(input.ExpiresAt)
+		account.Credentials = input.Credentials
+		account.Extra = input.Extra
+		account.SupportedModels = models
+		account.SupplierTestedAt = &testedAt
+		account.SupplierTestedModels = models[:1]
+		if err := s.protectSubmission(ctx, userID, input, account); err != nil {
+			return nil, err
+		}
+		if err := s.accountRepo.RenewSupplyAPI(ctx, account); err != nil {
+			return nil, err
+		}
+		return s.accountRepo.GetByID(ctx, account.ID)
 	}
 	now := time.Now()
 	account.Name = strings.TrimSpace(input.Name)
@@ -982,7 +825,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.ApprovalStatus = AccountApprovalStatusApproved
 	account.ApprovedAt = &now
 	account.Schedulable = false
-	if s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
+	if input.Type == AccountTypeAPIKey && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
 		if unifiedGroups, groupErr := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, account.Platform); groupErr == nil && len(unifiedGroups) > 0 {
 			account.Schedulable = true
 			account.GroupIDs = unifiedGroups
@@ -991,7 +834,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.RejectReason = ""
 	account.SupportedModels = models
 	account.SupplierTestedAt = &testedAt
-	account.SupplierTestedModels = models
+	account.SupplierTestedModels = models[:1]
 	account.SupplierEditRequestStatus = ""
 	account.SupplierEditRequestReason = ""
 	account.SupplierEditRequestReviewNote = ""
@@ -1001,108 +844,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err := s.protectSubmission(ctx, userID, input, account); err != nil {
 		return nil, err
 	}
-	var pricingRev *SupplierAccountPricingRevision
-	if len(pricing) > 0 {
-		pricingRev = &SupplierAccountPricingRevision{
-			SupplierID:   profile.ID,
-			RevisionKind: SupplierPricingRevisionKindInitial,
-			Status:       SupplierPricingRevisionStatusApproved,
-			Pricing:      pricing,
-			EffectiveAt:  &now,
-			SubmitNote:   strings.TrimSpace(input.SubmitNote),
-		}
-	}
-	if err := s.accountRepo.SubmitSupply(ctx, account, pricingRev); err != nil {
-		return nil, err
-	}
-	return account, nil
-}
-
-// ReauthorizeSupplierAccount 允许供号用户直接对自己的已入池 OAuth / SetupToken 账号重新授权续期，
-// 保留原候选池/调度池状态与分组，无需打回或重新审核。
-func (s *SupplierService) ReauthorizeSupplierAccount(c *gin.Context, userID int64, accountID int64, input SupplierReauthorizeInput) (*Account, error) {
-	ctx := c.Request.Context()
-	profile, account, err := s.getOwnedSupplierAccount(ctx, userID, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.OwnerType != AccountOwnerTypeSupplier {
-		return nil, ErrSupplierAccountDenied
-	}
-	if !supplierAccountSubmissionEnabled(profile) {
-		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
-	}
-	if account.Type != AccountTypeOAuth && account.Type != AccountTypeSetupToken {
-		return nil, infraerrors.BadRequest("SUPPLIER_REAUTH_OAUTH_ONLY", "仅支持 OAuth 或 Setup Token 类型账号直接重新授权")
-	}
-	creds := input.Credentials
-	if creds == nil {
-		creds = map[string]any{}
-	}
-	delete(creds, "model_mapping")
-	delete(creds, "compact_model_mapping")
-	required, err := requiredCredentialKeys(account.Platform, account.Type, creds)
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range required {
-		if !hasCredentialValue(creds, key) {
-			return nil, supplierAccountInvalid(fmt.Sprintf("credentials.%s is required", key))
-		}
-	}
-
-	models := account.SupportedModels
-	if len(models) == 0 {
-		models, err = s.ListDefaultModels(account.Platform, account.Type)
-		if err != nil || len(models) == 0 {
-			return nil, supplierAccountInvalid("unable to resolve test model for reauthorization")
-		}
-	}
-	if s.accountTestService != nil {
-		transient := &Account{
-			ID:          0,
-			Name:        account.Name,
-			Platform:    account.Platform,
-			Type:        account.Type,
-			Credentials: creds,
-			Extra:       input.Extra,
-			Concurrency: account.Concurrency,
-			Priority:    account.Priority,
-			Status:      StatusActive,
-			OwnerType:   AccountOwnerTypeSupplier,
-			SupplierID:  account.SupplierID,
-		}
-		if err := s.runSupplierPretest(c, transient, models[0], "", ""); err != nil {
-			return nil, err
-		}
-	}
-
-	now := time.Now()
-	account.Credentials = creds
-	extra := make(map[string]any, len(account.Extra)+len(input.Extra)+2)
-	for k, v := range account.Extra {
-		extra[k] = v
-	}
-	for k, v := range input.Extra {
-		extra[k] = v
-	}
-	extra["supply_kind"] = "oauth"
-	extra["supply_authorized_at"] = now.UTC().Format(time.RFC3339)
-	account.Extra = extra
-	if input.ExpiresAt != nil {
-		account.ExpiresAt = unixSecondsPtrToTime(input.ExpiresAt)
-	}
-	account.Status = StatusActive
-	account.ErrorMessage = ""
-	account.RateLimitedAt = nil
-	account.RateLimitResetAt = nil
-	account.OverloadUntil = nil
-	account.TempUnschedulableUntil = nil
-	account.TempUnschedulableReason = ""
-	account.SupplierTestedAt = &now
-	account.SupplierTestedModels = models
-
-	if err := s.accountRepo.Update(ctx, account); err != nil {
+	if err := s.accountRepo.SubmitSupply(ctx, account, nil); err != nil {
 		return nil, err
 	}
 	return account, nil
@@ -1110,9 +852,6 @@ func (s *SupplierService) ReauthorizeSupplierAccount(c *gin.Context, userID int6
 
 // GetDefaultPricing 读取管理员统一配置的平台供号结算单价。
 func (s *SupplierService) GetDefaultPricing(ctx context.Context) ([]ChannelModelPricing, error) {
-	if s.settingService == nil {
-		return []ChannelModelPricing{}, nil
-	}
 	return s.settingService.GetSupplierDefaultPricing(ctx)
 }
 
@@ -1121,38 +860,9 @@ func (s *SupplierService) SetDefaultPricing(ctx context.Context, pricing []Chann
 	if s.settingService == nil {
 		return nil, infraerrors.ServiceUnavailable("SETTING_SERVICE_UNAVAILABLE", "setting service unavailable")
 	}
-	normalized := make([]ChannelModelPricing, 0, len(pricing))
-	for _, entry := range pricing {
-		platform := strings.TrimSpace(entry.Platform)
-		switch platform {
-		case PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity:
-		default:
-			return nil, infraerrors.BadRequest("SUPPLIER_PRICING_INVALID", "invalid platform: "+platform)
-		}
-		models := normalizeSupportedModels(entry.Models)
-		if len(models) == 0 {
-			return nil, infraerrors.BadRequest("SUPPLIER_PRICING_INVALID", "each pricing row must include at least one model")
-		}
-		for _, ptr := range []*float64{entry.InputPrice, entry.OutputPrice, entry.CacheWritePrice, entry.CacheReadPrice, entry.ImageOutputPrice, entry.PerRequestPrice} {
-			if ptr != nil && *ptr < 0 {
-				return nil, infraerrors.BadRequest("SUPPLIER_PRICING_INVALID", "price cannot be negative")
-			}
-		}
-		billingMode := entry.BillingMode
-		if billingMode == "" {
-			billingMode = BillingModeToken
-		}
-		normalized = append(normalized, ChannelModelPricing{
-			Platform:         platform,
-			Models:           models,
-			BillingMode:      billingMode,
-			InputPrice:       entry.InputPrice,
-			OutputPrice:      entry.OutputPrice,
-			CacheWritePrice:  entry.CacheWritePrice,
-			CacheReadPrice:   entry.CacheReadPrice,
-			ImageOutputPrice: entry.ImageOutputPrice,
-			PerRequestPrice:  entry.PerRequestPrice,
-		})
+	normalized, err := normalizeSupplierDefaultPricing(pricing)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.settingService.SetSupplierDefaultPricing(ctx, normalized); err != nil {
 		return nil, err
@@ -1179,132 +889,97 @@ func (s *SupplierService) SetPoolPolicy(ctx context.Context, policy SupplierPool
 	return &SupplierPoolPolicy{AutoDispatch: policy.AutoDispatch}, nil
 }
 
-// DispatchAccounts 将候选池中的供号账号一键/批量拿号进入调度池，默认归入对应平台统一调度池。
+// Build the complete change set before writing. The repository rechecks each
+// version under lock and commits the batch, memberships and outbox together.
 func (s *SupplierService) DispatchAccounts(ctx context.Context, reviewerID int64, input SupplierPoolDispatchInput) (int, error) {
-	if len(input.AccountIDs) == 0 {
-		return 0, infraerrors.BadRequest("ACCOUNT_IDS_REQUIRED", "请选择至少一个账号")
-	}
 	if input.RateMultiplier != nil && *input.RateMultiplier < 0 {
 		return 0, infraerrors.BadRequest("SUPPLIER_RATE_INVALID", "倍率不能为负数")
 	}
-	seen := make(map[int64]struct{}, len(input.AccountIDs))
-	updated := 0
-	now := time.Now()
-	for _, id := range input.AccountIDs {
-		if id <= 0 {
-			continue
+	return s.changeSupplyPool(ctx, input.AccountIDs, func(a *Account) error {
+		if a.Type != AccountTypeAPIKey {
+			return infraerrors.BadRequest("SUPPLIER_API_REQUIRED", "个人 OAuth 连接仅用于本人身份验证，请使用专用 API 授权")
 		}
-		if _, dup := seen[id]; dup {
-			continue
+		if a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now()) {
+			return infraerrors.BadRequest("SUPPLY_EXPIRED", fmt.Sprintf("账号 #%d 授权已过期，请通知用户重新授权", a.ID))
 		}
-		seen[id] = struct{}{}
-
-		account, err := s.accountRepo.GetByID(ctx, id)
-		if err != nil {
-			return updated, err
+		if a.Status != StatusActive {
+			return infraerrors.BadRequest("SUPPLIER_INACTIVE", fmt.Sprintf("账号 #%d 当前已停用或异常", a.ID))
 		}
-		if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
-			return updated, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-		}
-		if account.ExpiresAt != nil && !account.ExpiresAt.After(now) {
-			return updated, infraerrors.BadRequest("SUPPLY_EXPIRED", fmt.Sprintf("账号 #%d 授权已过期，请通知用户重新授权", account.ID))
-		}
-
-		// 确定调度分组：若管理员显式指定了同平台分组则使用指定分组；否则自动归入该平台统一调度池。
-		var targetGroups []int64
 		if len(input.GroupIDs) > 0 {
-			for _, gid := range input.GroupIDs {
-				if gid <= 0 {
-					continue
+			a.GroupIDs = nil
+			for _, id := range input.GroupIDs {
+				group, err := s.groupRepo.GetByID(ctx, id)
+				if err != nil {
+					return err
 				}
-				group, gErr := s.groupRepo.GetByID(ctx, gid)
-				if gErr != nil {
-					return updated, gErr
+				if group == nil || !group.IsActive() || group.Platform != a.Platform {
+					return ErrSupplierDefaultGroupMissing
 				}
-				if group != nil && group.IsActive() && group.Platform == account.Platform {
-					targetGroups = append(targetGroups, gid)
+				if !slices.Contains(a.GroupIDs, id) {
+					a.GroupIDs = append(a.GroupIDs, id)
 				}
 			}
 		}
-		if len(targetGroups) == 0 && len(account.GroupIDs) > 0 {
-			targetGroups = account.GroupIDs
-		}
-		if len(targetGroups) == 0 {
-			unified, gErr := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, account.Platform)
-			if gErr != nil {
-				return updated, gErr
+		if len(a.GroupIDs) == 0 {
+			groups, err := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, a.Platform)
+			if err != nil {
+				return err
 			}
-			targetGroups = unified
+			a.GroupIDs = groups
 		}
-		if len(targetGroups) == 0 {
-			profile, pErr := s.supplierRepo.GetProfileByID(ctx, *account.SupplierID)
-			if pErr == nil && profile != nil {
-				_ = s.ensureSupplierMarketplaceGroups(ctx, profile)
-				fallback, _ := supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
-				targetGroups = fallback
+		if len(a.GroupIDs) == 0 {
+			groups, err := supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *a.SupplierID, a.Platform)
+			if err != nil {
+				return err
 			}
+			a.GroupIDs = groups
 		}
-
-		account.ApprovalStatus = AccountApprovalStatusApproved
-		if account.ApprovedAt == nil {
-			account.ApprovedAt = &now
+		if len(a.GroupIDs) == 0 {
+			return ErrSupplierDefaultGroupMissing
 		}
+		a.Schedulable = true
 		if reviewerID > 0 {
-			account.ApprovedBy = &reviewerID
+			a.ApprovedBy = &reviewerID
 		}
-		account.Status = StatusActive
-		account.Schedulable = true
 		if input.Priority != nil {
-			account.Priority = *input.Priority
+			a.Priority = *input.Priority
 		}
 		if input.RateMultiplier != nil {
-			account.RateMultiplier = input.RateMultiplier
+			a.RateMultiplier = input.RateMultiplier
 		}
-		account.GroupIDs = targetGroups
-
-		if err := s.accountRepo.Update(ctx, account); err != nil {
-			return updated, err
-		}
-		if len(targetGroups) > 0 {
-			if err := s.accountRepo.BindGroups(ctx, account.ID, targetGroups); err != nil {
-				return updated, err
-			}
-		}
-		updated++
-	}
-	return updated, nil
+		return nil
+	})
 }
 
-// ParkAccounts 将调度池中的供号账号移回候选池（暂停对外调度，保留账号与历史统计）。
 func (s *SupplierService) ParkAccounts(ctx context.Context, input SupplierPoolParkInput) (int, error) {
-	if len(input.AccountIDs) == 0 {
-		return 0, infraerrors.BadRequest("ACCOUNT_IDS_REQUIRED", "请选择至少一个账号")
-	}
-	seen := make(map[int64]struct{}, len(input.AccountIDs))
-	updated := 0
-	for _, id := range input.AccountIDs {
-		if id <= 0 {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
+	return s.changeSupplyPool(ctx, input.AccountIDs, func(a *Account) error { a.Schedulable = false; return nil })
+}
 
-		account, err := s.accountRepo.GetByID(ctx, id)
-		if err != nil {
-			return updated, err
-		}
-		if account.OwnerType != AccountOwnerTypeSupplier {
-			return updated, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-		}
-		account.Schedulable = false
-		if err := s.accountRepo.Update(ctx, account); err != nil {
-			return updated, err
-		}
-		updated++
+func (s *SupplierService) changeSupplyPool(ctx context.Context, ids []int64, prepare func(*Account) error) (int, error) {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 || ids[0] <= 0 {
+		return 0, infraerrors.BadRequest("ACCOUNT_IDS_REQUIRED", "请选择有效账号")
 	}
-	return updated, nil
+	changes := make([]*Account, 0, len(ids))
+	for _, id := range ids {
+		a, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if a.OwnerType != AccountOwnerTypeSupplier || a.SupplierID == nil || a.ApprovalStatus != AccountApprovalStatusApproved {
+			return 0, ErrSupplierAccountDenied
+		}
+		if err := prepare(a); err != nil {
+			return 0, err
+		}
+		changes = append(changes, a)
+	}
+	if err := s.accountRepo.ChangeSupplyPool(ctx, changes); err != nil {
+		return 0, err
+	}
+	return len(changes), nil
 }
 
 func normalizeSupplierAccountApprovalStatus(status string) string {
@@ -1582,13 +1257,15 @@ func (s *SupplierService) validateSupplierAccountSuggestions(ctx context.Context
 	return nil
 }
 
+const supplierModelLimit = 50
+
 func validateAndNormalizeSupplierModels(models []string) ([]string, error) {
 	normalized := normalizeSupportedModels(models)
 	if len(normalized) == 0 {
 		return nil, infraerrors.BadRequest("SUPPLIER_MODELS_REQUIRED", "at least one supported model is required")
 	}
-	if len(normalized) > 50 {
-		return nil, infraerrors.BadRequest("SUPPLIER_MODELS_TOO_MANY", "supported_models cannot exceed 50")
+	if len(normalized) > supplierModelLimit {
+		return nil, infraerrors.BadRequest("SUPPLIER_MODELS_TOO_MANY", fmt.Sprintf("最多选择 %d 个模型", supplierModelLimit))
 	}
 	return normalized, nil
 }

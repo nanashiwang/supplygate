@@ -43,29 +43,15 @@ func RegisterSupplierRoutes(
 	supplier.Use(middleware.SupplySubmissionAllowed())
 	{
 		supplier.GET("/models", h.Supplier.ListModels)
-		supplier.GET("/gemini/oauth/capabilities", h.Supplier.GetGeminiOAuthCapabilities)
 		secure := supplier.Group("", middleware.SecureSupplyTransport(trustedProxies))
 		secure.POST("/oauth/start", h.Supplier.StartSupplyOAuth)
 		secure.POST("/oauth/complete", h.Supplier.CompleteSupplyOAuth)
 		secure.GET("/oauth/links/:id/models", h.Supplier.PersonalModels)
 		secure.POST("/oauth/links/:id/invoke", h.Supplier.InvokePersonalModel)
-
-		// Sub2API built-in OAuth flows (no web app registration required)
-		secure.POST("/accounts/generate-auth-url", h.Supplier.GenerateClaudeAuthURL)
-		secure.POST("/accounts/generate-setup-token-url", h.Supplier.GenerateClaudeSetupTokenURL)
-		secure.POST("/accounts/exchange-code", h.Supplier.ExchangeClaudeCode)
-		secure.POST("/accounts/exchange-setup-token-code", h.Supplier.ExchangeClaudeCode)
-		secure.POST("/openai/generate-auth-url", h.Supplier.GenerateOpenAIAuthURL)
-		secure.POST("/openai/exchange-code", h.Supplier.ExchangeOpenAICode)
-		secure.POST("/gemini/oauth/auth-url", h.Supplier.GenerateGeminiAuthURL)
-		secure.POST("/gemini/oauth/exchange-code", h.Supplier.ExchangeGeminiCode)
-
 		secure.POST("/accounts/test", h.Supplier.TestAccount)
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)
 		secure.PUT("/accounts/:id", h.Supplier.UpdateAccount)
-		secure.POST("/accounts/:id/reauthorize", h.Supplier.ReauthorizeAccount)
 		supplier.POST("/accounts/:id/edit-request", h.Supplier.RequestAccountEdit)
-		supplier.POST("/accounts/:id/pricing-change", h.Supplier.SubmitPricingChange)
 	}
 }

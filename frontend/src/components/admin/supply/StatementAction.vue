@@ -8,6 +8,10 @@
         <p v-if="statement" class="mt-2 text-sm">跑量 {{ exactUSD(statement.usage_amount) }} · 应付 {{ exactUSD(statement.payable_amount) }}</p>
       </div>
       <template v-if="action === 'generate'">
+        <label v-if="hasPending" class="warning mt-2 flex items-start gap-2">
+          <input v-model="reprice" type="checkbox" class="mt-1" />
+          <span>已核对当前单价。仅对该用户本月待核算的请求，按当前统一单价补算。未匹配的模型使用标准参考价，已计价的记录保持原金额。</span>
+        </label>
         <p class="workspace-description">按当月实际调用和当时的结算价计算。若已有草稿，会按最新数据重新计算。已确认或已付款的账单不会被覆盖。</p>
       </template>
       <template v-if="action === 'confirm' && statement">
@@ -79,6 +83,8 @@ const paidTime = ref(new Date(now.getTime() - now.getTimezoneOffset() * 60_000).
 const reference = ref('')
 const note = ref('')
 const busy = ref(false)
+const hasPending = ref(false)
+const reprice = ref(false)
 const failure = ref('')
 
 function cancel() {
@@ -91,7 +97,7 @@ async function submit() {
   const { statement, action, month, provider } = props
   try {
     if (action === 'generate' && provider && month) {
-      await suppliersAPI.generateSettlementStatement({ supplier_id: provider.supplier_id, period_month: month })
+      await suppliersAPI.generateSettlementStatement({ supplier_id: provider.supplier_id, period_month: month, ...(hasPending.value && reprice.value ? { reprice_pending: true } : {}) })
     } else if (action === 'confirm' && statement) {
       if (!Number.isFinite(adjustment.value) || (adjustment.value !== 0 && !reason.value)) {
         failure.value = '请核对调整金额并填写原因。'
@@ -116,7 +122,15 @@ async function submit() {
       return
     }
     emit('done')
-  } catch {
+  } catch (error: unknown) {
+    const result = error as { reason?: string; response?: { data?: { reason?: string } } }
+    const code = result?.reason ?? result?.response?.data?.reason
+    if (action === 'generate' && code === 'SUPPLIER_PRICING_PENDING') {
+      hasPending.value = true
+      reprice.value = false
+      failure.value = '本期存在待核算用量。请先核对统一单价，再确认补算。'
+      return
+    }
     failure.value = '未能确认操作结果，请刷新页面核对账单状态后再操作。'
   } finally {
     busy.value = false

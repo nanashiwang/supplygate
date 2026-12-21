@@ -30,6 +30,7 @@ export interface SupplierSettlementListParams {
 }
 
 export interface SupplierSettlementGenerateInput {
+  reprice_pending?: boolean
   supplier_id: number
   period_month: string
 }
@@ -219,12 +220,14 @@ export const suppliersAPI = {
 
   async getDefaultPricing(): Promise<ChannelModelPricing[]> {
     const { data } = await apiClient.get<ChannelModelPricing[]>('/admin/suppliers/default-pricing')
-    return Array.isArray(data) ? data : []
+    if (!Array.isArray(data)) throw new Error('统一单价数据异常，请重新加载')
+    return data
   },
 
   async setDefaultPricing(pricing: ChannelModelPricing[]): Promise<ChannelModelPricing[]> {
     const { data } = await apiClient.put<ChannelModelPricing[]>('/admin/suppliers/default-pricing', { pricing })
-    return Array.isArray(data) ? data : []
+    if (!Array.isArray(data)) throw new Error('统一单价数据异常，请重新加载')
+    return data
   },
 
   async getPoolPolicy(): Promise<{ auto_dispatch: boolean }> {

@@ -5388,7 +5388,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		if apiKey.GroupID != nil {
 			statsGroupID = *apiKey.GroupID
 		}
-		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.supplierRepo, s.settingService, account,
+		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.settingService, account,
 			account.ID, statsGroupID, result.UpstreamModel, result.Model,
 			tokens, cost.TotalCost,
 		)

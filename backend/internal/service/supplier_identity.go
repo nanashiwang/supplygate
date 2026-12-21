@@ -239,6 +239,10 @@ func (s *SupplierService) SetIdentityClient(ctx context.Context, platform string
 }
 
 func (s *SupplierService) StartIdentityOAuth(ctx context.Context, uid int64, platform string, consent bool) (*SupplyOAuthStart, error) {
+	return s.StartIdentityOAuthForLink(ctx, uid, platform, consent, 0)
+}
+
+func (s *SupplierService) StartIdentityOAuthForLink(ctx context.Context, uid int64, platform string, consent bool, linkID int64) (*SupplyOAuthStart, error) {
 	if uid < 1 || !consent {
 		return nil, supplierAccountInvalid("请确认仅绑定本人账号")
 	}
@@ -256,7 +260,7 @@ func (s *SupplierService) StartIdentityOAuth(ctx context.Context, uid int64, pla
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}
-	return o.start(ctx, uid, platform)
+	return o.startForLink(ctx, uid, platform, linkID)
 }
 
 func (s *SupplierService) identitySession(ctx context.Context, uid int64, platform, session, state string) (*personalOAuth, error) {

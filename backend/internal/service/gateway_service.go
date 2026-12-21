@@ -8435,7 +8435,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		if apiKey.GroupID != nil {
 			statsGroupID = *apiKey.GroupID
 		}
-		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.supplierRepo, s.settingService, account,
+		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.settingService, account,
 			account.ID, statsGroupID, result.UpstreamModel, result.Model,
 			// Anthropic's input_tokens excludes cache_read and cache_creation (billed separately);
 			// OpenAI gateway uses actualInputTokens which also excludes cache_read for the same reason.

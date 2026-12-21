@@ -131,3 +131,119 @@ func TestSupplierOAuthRenewalMustNotRestoreWithdrawnGrant(t *testing.T) {
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT credentials = '{}'::jsonb AND deleted_at IS NOT NULL FROM accounts WHERE id=$1", grant.ID).Scan(&wiped))
 	require.True(t, wiped)
 }
+
+func TestSupplyBatchRollbackAndRenewalIsolation(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	store := newAccountRepositoryWithSQL(client, integrationDB, nil)
+	suppliers := NewSupplierRepository(client, integrationDB)
+	owner := mustCreateUser(t, client, &service.User{})
+	require.NoError(t, suppliers.CreateWorkspaceIfMissing(ctx, owner.ID))
+	profile, err := suppliers.GetProfileByUserID(ctx, owner.ID)
+	require.NoError(t, err)
+	group, err := client.Group.Create().SetName(fmt.Sprintf("batch-%d", profile.ID)).
+		SetPlatform(service.PlatformOpenAI).SetStatus(service.StatusActive).SetSubscriptionType(service.SubscriptionTypeStandard).Save(ctx)
+	require.NoError(t, err)
+	load := func(id int64) *service.Account {
+		a, e := store.GetByID(ctx, id)
+		require.NoError(t, e)
+		return a
+	}
+	create := func(name string) *service.Account {
+		a := &service.Account{Name: name, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+			OwnerType: service.AccountOwnerTypeSupplier, SupplierID: &profile.ID, Status: service.StatusActive,
+			ApprovalStatus: service.AccountApprovalStatusApproved, Concurrency: 1, Priority: 50,
+			Credentials: map[string]any{"test": true}, SupportedModels: []string{"test-model"}}
+		require.NoError(t, store.SubmitSupply(ctx, a, nil))
+		return load(a.ID)
+	}
+	first, second := create("a"), create("b")
+	first.GroupIDs = []int64{group.ID}
+	first.Schedulable = true
+	second.Schedulable = true
+	second.GroupIDs = []int64{-1}
+	require.ErrorIs(t, store.ChangeSupplyPool(ctx, []*service.Account{first, second}), service.ErrSupplierDefaultGroupMissing)
+	unchanged := load(first.ID)
+	require.False(t, unchanged.Schedulable)
+	require.Empty(t, unchanged.GroupIDs)
+	second.GroupIDs = first.GroupIDs
+	require.NoError(t, store.ChangeSupplyPool(ctx, []*service.Account{first, second}))
+	active := load(first.ID)
+	require.True(t, active.Schedulable)
+	require.Equal(t, first.GroupIDs, active.GroupIDs)
+	stale := *active
+	active.Schedulable = false
+	require.NoError(t, store.ChangeSupplyPool(ctx, []*service.Account{active}))
+	now := time.Now()
+	stale.SupplierTestedAt = &now
+	require.ErrorIs(t, store.RenewSupplyAPI(ctx, &stale), service.ErrSupplyReviewChanged)
+	renew := load(first.ID)
+	until := now.Add(time.Hour).Truncate(time.Second)
+	renew.SupplierTestedAt = &now
+	renew.SupplierTestedModels = []string{"test-model"}
+	renew.ExpiresAt = &until
+	renew.Extra = map[string]any{"supply_authorized_at": now.Format(time.RFC3339)}
+	renew.Schedulable = true
+	renew.Priority = 666
+	require.NoError(t, store.RenewSupplyAPI(ctx, renew))
+	final := load(first.ID)
+	require.False(t, final.Schedulable)
+	require.Equal(t, 50, final.Priority)
+	require.Equal(t, []int64{group.ID}, final.GroupIDs)
+	require.Equal(t, until.Unix(), final.ExpiresAt.Unix())
+}
+
+func TestSupplyPriceSnapshotAndPendingDraft(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	owner := mustCreateUser(t, client, &service.User{})
+	admin := mustCreateUser(t, client, &service.User{Role: service.RoleAdmin})
+	suppliers := NewSupplierRepository(client, integrationDB)
+	require.NoError(t, suppliers.CreateWorkspaceIfMissing(ctx, owner.ID))
+	profile, err := suppliers.GetProfileByUserID(ctx, owner.ID)
+	require.NoError(t, err)
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: admin.ID, Key: fmt.Sprintf("usage-test-%d", admin.ID), Name: "price test"})
+	account := mustCreateAccount(t, client, &service.Account{Name: fmt.Sprintf("price-test-%d", admin.ID)})
+	usage := newUsageLogRepositoryWithSQL(client, integrationDB)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	draft := &service.SupplierSettlementStatement{SupplierID: profile.ID, PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), CreatedBy: admin.ID}
+	record := func(source string) int64 {
+		zero := 0.0
+		u := &service.UsageLog{UserID: admin.ID, APIKeyID: key.ID, AccountID: account.ID, SupplierID: &profile.ID,
+			AccountOwnerType: service.AccountOwnerTypeSupplier, RequestID: fmt.Sprintf("snapshot-%s-%d", source, key.ID), Model: "test",
+			InputTokens: 1_000_000, TotalCost: 99, AccountStatsCost: &zero, CreatedAt: start.Add(time.Hour),
+			SupplierPricing: &service.SupplierPriceSnapshot{Source: source, Model: "test", Platform: "openai", Input: &zero}}
+		ok, err := usage.Create(ctx, u)
+		require.NoError(t, err)
+		require.True(t, ok)
+		got, err := usage.GetByID(ctx, u.ID)
+		require.NoError(t, err)
+		require.Equal(t, source, got.SupplierPricing.Source)
+		require.Zero(t, *got.AccountStatsCost)
+		return u.ID
+	}
+	record("unified")
+	first, err := suppliers.UpsertDraftSettlementStatement(ctx, draft)
+	require.NoError(t, err)
+	require.Zero(t, first.UsageAmount)
+	id := record("pending")
+	_, err = suppliers.UpsertDraftSettlementStatement(ctx, draft)
+	require.ErrorIs(t, err, service.ErrSupplierPricingPending)
+	_, err = suppliers.ConfirmSettlementStatement(ctx, first.ID, admin.ID, 0, "")
+	require.Error(t, err)
+	repriced, err := suppliers.RepricePendingAndDraft(ctx, draft, func(log *service.UsageLog) error {
+		require.Equal(t, id, log.ID)
+		cost := 4.0
+		log.SupplierPricing.Source = "unified"
+		log.SupplierPricing.ReviewedBy = admin.ID
+		log.AccountStatsCost = &cost
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4.0, repriced.UsageAmount)
+	got, err := usage.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, admin.ID, got.SupplierPricing.ReviewedBy)
+	_, err = suppliers.ConfirmSettlementStatement(ctx, repriced.ID, admin.ID, 0, "")
+	require.NoError(t, err)
+}

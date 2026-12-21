@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,6 +50,63 @@ func (r *supplierRepository) GetOpenSettlementStatementByPeriod(ctx context.Cont
 	return translateSupplierSettlementNotFound(row, err)
 }
 
+// Only an explicit administrator action can apply today's prices to pending
+// rows. Updating the draft and its underlying rows must commit together.
+func (r *supplierRepository) RepricePendingAndDraft(ctx context.Context, statement *service.SupplierSettlementStatement, price func(*service.UsageLog) error) (*service.SupplierSettlementStatement, error) {
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	client := tx.Client()
+	for {
+		rows, err := client.QueryContext(ctx, "SELECT "+usageLogSelectColumns+" FROM usage_logs WHERE supplier_id=$1 AND created_at >= $2 AND created_at < $3 AND supplier_pricing->>'source'='pending' ORDER BY id LIMIT 250 FOR UPDATE", statement.SupplierID, statement.PeriodStart, statement.PeriodEnd)
+		if err != nil {
+			return nil, err
+		}
+		var batch []*service.UsageLog
+		for rows.Next() {
+			log, err := scanUsageLog(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			batch = append(batch, log)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, log := range batch {
+			if err := price(log); err != nil {
+				return nil, err
+			}
+			if log.SupplierPricing == nil || log.SupplierPricing.Source == "pending" || log.AccountStatsCost == nil {
+				return nil, service.ErrSupplierPricingPending
+			}
+			raw, err := json.Marshal(log.SupplierPricing)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = client.ExecContext(ctx, "UPDATE usage_logs SET account_stats_cost=$2, supplier_pricing=$3::jsonb WHERE id=$1 AND supplier_pricing->>'source'='pending'", log.ID, *log.AccountStatsCost, string(raw)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	scoped := &supplierRepository{client: client, sql: client}
+	result, err := scoped.UpsertDraftSettlementStatement(ctx, statement)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 func (r *supplierRepository) UpsertDraftSettlementStatement(ctx context.Context, statement *service.SupplierSettlementStatement) (*service.SupplierSettlementStatement, error) {
 	if statement == nil {
 		return nil, service.ErrSupplierSettlementInvalid
@@ -73,6 +131,7 @@ func (r *supplierRepository) UpsertDraftSettlementStatement(ctx context.Context,
 				COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS total_tokens
 			FROM usage_logs
 			WHERE supplier_id = $1 AND created_at >= $2 AND created_at < $3
+			HAVING COUNT(*) FILTER (WHERE supplier_pricing->>'source' = 'pending') = 0
 		),
 		updated AS (
 			UPDATE supplier_settlement_statements s
@@ -112,6 +171,9 @@ func (r *supplierRepository) UpsertDraftSettlementStatement(ctx context.Context,
 		statementID,
 		service.SupplierSettlementStatusDraft,
 	}, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrSupplierPricingPending
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +230,10 @@ func (r *supplierRepository) ConfirmSettlementStatement(ctx context.Context, id 
 			confirmed_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $1 AND status = $6
+		  AND request_count = (SELECT COUNT(*) FROM usage_logs u
+			WHERE u.supplier_id = supplier_settlement_statements.supplier_id
+			  AND u.created_at >= period_start AND u.created_at < period_end
+			  HAVING COUNT(*) FILTER (WHERE u.supplier_pricing->>'source' = 'pending') = 0)
 		RETURNING id
 	`, []any{id, service.SupplierSettlementStatusConfirmed, adjustmentAmount, adjustmentReason, reviewerID, service.SupplierSettlementStatusDraft}, &updatedID)
 	if errors.Is(err, sql.ErrNoRows) {

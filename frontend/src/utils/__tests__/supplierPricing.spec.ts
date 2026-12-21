@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { perTokenToMTok, settlementPricing, type SupplierPricingRow } from '../supplierPricing'
+import { matchSupplierPrice, perTokenToMTok, settlementPricing, type SupplierPricingRow } from '../supplierPricing'
 
 const quote: SupplierPricingRow = {
   model: 'sample-model',
@@ -41,4 +41,20 @@ describe('supplier settlement quotes', () => {
     const row = { ...quote, input_mtok: 0, output_mtok: 0, cache_write_mtok: null, cache_read_mtok: null, image_output_mtok: null }
     expect(() => settlementPricing([row], 'openai', translate)).toThrow('supplierQuote.missing sample-model')
   })
+})
+
+it('matches generic, platform, wildcard and zero prices like the billing service', () => {
+  const [base] = settlementPricing([quote], 'openai', translate)
+  const rules = [
+    { ...base, platform: '', models: ['*'] },
+    { ...base, models: ['gpt-*'] },
+    { ...base, platform: '', models: ['gpt-5*'] },
+    { ...base, platform: '', models: ['gpt-5'] },
+    { ...base, models: ['gpt-5'], input_price: 0 }
+  ]
+  expect(matchSupplierPrice(rules, 'openai', 'GPT-5')).toBe(rules[4])
+  expect(matchSupplierPrice(rules, 'openai', 'gpt-5-mini')).toBe(rules[2])
+  expect(matchSupplierPrice(rules, 'anthropic', 'claude')).toBe(rules[0])
+  expect(perTokenToMTok(0)).toBe(0)
+  expect(perTokenToMTok(null)).toBeNull()
 })

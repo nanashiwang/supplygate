@@ -33,6 +33,22 @@ describe('monthly reconciliation', () => {
     list.mockResolvedValue({ items: [], total: 0 })
   })
 
+  it('only retries pending usage at current rates after explicit consent', async () => {
+    generate.mockRejectedValueOnce({ reason: 'SUPPLIER_PRICING_PENDING' })
+    const view = mount(SupplierSettlementsView, { global: { stubs } })
+    await flushPromises()
+    await view.get('.workspace-panel .btn-primary').trigger('click')
+    await view.get('#statement-form').trigger('submit')
+    await flushPromises()
+    expect(view.text()).toContain('待核算')
+    expect(generate).toHaveBeenCalledTimes(1)
+    await view.get('#statement-form input[type=checkbox]').setValue(true)
+    await view.get('#statement-form').trigger('submit')
+    await flushPromises()
+    expect(generate).toHaveBeenLastCalledWith({ supplier_id: 81, period_month: '2026-01', reprice_pending: true })
+    view.unmount()
+  })
+
   it('resolves the user and supplier independently and only generates from explicit confirmation', async () => {
     const view = mount(SupplierSettlementsView, { global: { stubs } })
     await flushPromises()

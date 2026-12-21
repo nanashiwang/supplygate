@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"os"
 	"regexp"
@@ -86,142 +85,36 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 	if input.ConnectionKind != "oauth" {
 		return prepareSupplyConnection(input)
 	}
-	if !input.Authorized {
-		return supplierAccountInvalid("请确认你有权授权平台调用该服务")
+	if !input.Authorized || input.Platform != PlatformGemini || input.Type != AccountTypeOAuth ||
+		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil {
+		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
 	}
-	if input.OAuthGrantID != "" {
-		if input.Platform != PlatformGemini || input.Type != AccountTypeOAuth ||
-			len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil {
-			return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
-		}
-		t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
-		if err != nil {
-			return err
-		}
-		input.oauthGrant = &t.Tokens
-		input.Credentials = map[string]any{
-			"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
-			"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
-		}
-		return prepareSupplyParameters(input, input.OAuthGrantID)
-	}
-	return prepareSupplyOAuthConnection(input)
-}
-
-func prepareSupplyOAuthConnection(input *SupplierAccountInput) error {
-	if input.ProxyID != nil {
-		input.ProxyID = nil
-	}
-	var allowedKeys map[string]bool
-	var allowedExtra map[string]bool
-	switch input.Platform {
-	case PlatformOpenAI:
-		if input.Type != AccountTypeOAuth {
-			return supplierAccountInvalid("OpenAI 账号授权仅支持 OAuth 类型")
-		}
-		allowedKeys = map[string]bool{
-			"access_token": true, "refresh_token": true, "id_token": true,
-			"expires_at": true, "token_type": true, "scope": true,
-			"client_id": true, "email": true, "chatgpt_account_id": true,
-			"chatgpt_user_id": true, "organization_id": true, "plan_type": true,
-		}
-		allowedExtra = map[string]bool{"email": true, "name": true, "privacy_mode": true}
-	case PlatformAnthropic:
-		if input.Type != AccountTypeOAuth && input.Type != AccountTypeSetupToken {
-			return supplierAccountInvalid("Claude 账号授权仅支持 OAuth 或 Setup Token 类型")
-		}
-		allowedKeys = map[string]bool{
-			"access_token": true, "refresh_token": true, "expires_at": true,
-			"token_type": true, "scope": true, "org_uuid": true,
-			"account_uuid": true, "email_address": true,
-		}
-		allowedExtra = map[string]bool{"org_uuid": true, "account_uuid": true, "email_address": true}
-	case PlatformGemini:
-		if input.Type != AccountTypeOAuth {
-			return supplierAccountInvalid("Gemini 账号授权仅支持 OAuth 类型")
-		}
-		allowedKeys = map[string]bool{
-			"access_token": true, "refresh_token": true, "expires_at": true,
-			"token_type": true, "scope": true, "project_id": true,
-			"oauth_type": true, "tier_id": true, "base_url": true,
-		}
-		allowedExtra = map[string]bool{"email": true, "name": true}
-	default:
-		return supplierAccountInvalid("不支持此平台的 OAuth 授权")
-	}
-
-	if len(input.Credentials) == 0 {
-		return supplierAccountInvalid("请先完成 OAuth 授权后再提交")
-	}
-	accessToken := strings.TrimSpace(credentialString(input.Credentials, "access_token"))
-	if len(accessToken) < 8 || len(accessToken) > 16384 || strings.IndexFunc(accessToken, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-		return supplierAccountInvalid("OAuth 授权令牌无效，请重新授权")
-	}
-	cleanCreds := make(map[string]any, len(input.Credentials))
-	for k, v := range input.Credentials {
-		if !allowedKeys[k] || v == nil {
-			continue
-		}
-		switch val := v.(type) {
-		case string:
-			trimmed := strings.TrimSpace(val)
-			if trimmed == "" {
-				continue
-			}
-			if k == "base_url" && trimmed != geminicli.AIStudioBaseURL {
-				return supplierAccountInvalid("仅支持官方接口地址")
-			}
-			cleanCreds[k] = trimmed
-		case float64, int64, int, json.Number:
-			if k == "expires_at" {
-				cleanCreds[k] = val
-			}
-		}
-	}
-	cleanCreds["access_token"] = accessToken
-	if input.Platform == PlatformGemini {
-		if oauthType := credentialString(cleanCreds, "oauth_type"); oauthType != "" &&
-			oauthType != "code_assist" && oauthType != "google_one" && oauthType != "ai_studio" {
-			return supplierAccountInvalid("无效的 Gemini OAuth 类型")
-		}
-	}
-	input.Credentials = cleanCreds
-
-	preservedExtra := make(map[string]any)
-	for k, v := range input.Extra {
-		if !allowedExtra[k] {
-			continue
-		}
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" && len(s) <= 256 {
-			preservedExtra[k] = strings.TrimSpace(s)
-		}
-	}
-	if err := prepareSupplyParameters(input, accessToken); err != nil {
+	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
+	if err != nil {
 		return err
 	}
-	for k, v := range preservedExtra {
-		input.Extra[k] = v
+	input.oauthGrant = &t.Tokens
+	input.Credentials = map[string]any{
+		"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
+		"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
 	}
-	return nil
+	return prepareSupplyParameters(input, input.OAuthGrantID)
 }
 
 // Only consume after ownership, test receipt, pricing and expiry checks pass.
 // GETDEL makes the final submission single-use even across multiple replicas.
 func (s *SupplierService) protectSubmission(ctx context.Context, userID int64, input SupplierAccountInput, account *Account) error {
-	if input.oauthGrant != nil {
-		t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
-		if err != nil {
-			return err
-		}
-		if t.Tokens != *input.oauthGrant {
-			return errSupplyOAuthExpired
-		}
-		return s.vault.protectOAuth(account, &t.Tokens)
+	if input.oauthGrant == nil {
+		return s.vault.protect(account)
 	}
-	if account.Type == AccountTypeOAuth || account.Type == AccountTypeSetupToken {
-		return nil
+	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
+	if err != nil {
+		return err
 	}
-	return s.vault.protect(account)
+	if t.Tokens != *input.oauthGrant {
+		return errSupplyOAuthExpired
+	}
+	return s.vault.protectOAuth(account, &t.Tokens)
 }
 
 func prepareSupplyParameters(input *SupplierAccountInput, key string) error {
@@ -232,9 +125,11 @@ func prepareSupplyParameters(input *SupplierAccountInput, key string) error {
 	if input.Concurrency < 1 || input.Concurrency > 100 {
 		return supplierAccountInvalid("并发数应为 1 至 100")
 	}
-	if len(input.SupportedModels) == 0 || len(input.SupportedModels) > 10 {
-		return supplierAccountInvalid("请选择 1 至 10 个可用模型")
+	models, err := validateAndNormalizeSupplierModels(input.SupportedModels)
+	if err != nil {
+		return err
 	}
+	input.SupportedModels = models
 	for _, model := range input.SupportedModels {
 		if !supplyModelName.MatchString(model) || strings.Contains(model, key) {
 			return supplierAccountInvalid("请填写具体的模型标识")

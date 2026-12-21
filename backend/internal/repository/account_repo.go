@@ -730,6 +730,7 @@ func (r *accountRepository) ListAvailableSupplierAccounts(ctx context.Context) (
 	accounts, err := r.client.Account.Query().
 		Where(
 			dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
+			dbaccount.TypeEQ(service.AccountTypeAPIKey),
 			dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
 			dbaccount.StatusEQ(service.StatusActive),
 			dbaccount.SchedulableEQ(true),

@@ -5,9 +5,15 @@ import AccountsView from '../AccountsView.vue'
 import { supplierAPI } from '@/api'
 import i18n, { loadLocaleMessages } from '@/i18n'
 
+vi.mock('vue-router', async (importOriginal) => ({
+  ...await importOriginal<typeof import('vue-router')>(),
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
+}))
 vi.mock('@/api', () => ({
   supplierAPI: {
     listAccounts: vi.fn(),
+    defaultPricing: vi.fn().mockResolvedValue([]),
     listPricingRevisions: vi.fn(),
     createAccount: vi.fn(),
     updateAccount: vi.fn(),
@@ -97,6 +103,7 @@ describe('supplier AccountsView runtime status', () => {
       global: {
         plugins: [createPinia(), i18n],
         stubs: {
+          PersonalOAuthLinks: true,
           RouterLink: { template: '<a><slot /></a>' },
           AppLayout: { template: '<div><slot /></div>' }
         }

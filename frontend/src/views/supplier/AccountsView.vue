@@ -29,7 +29,7 @@
         <MetricCard compact :label="t('pool.yesterday')" :value="current ? formatAmount(current.yesterday_amount) : '—'" :hint="t('pool.yesterdayHint')" />
       </div>
       <LoadStatus v-if="load.failed" />
-      <PersonalOAuthLinks :key="auth.user?.id" ref="connections" :paused="submissionPaused" />
+      <PersonalOAuthLinks :key="auth.user?.id" ref="connections" :paused="submissionPaused" @reverify="reverify" />
 
       <div>
         <div class="tabs">
@@ -80,6 +80,7 @@
                   </div>
                   <div v-if="account.supplier_tested_at" class="workspace-caption mt-1">
                     {{ t('pool.passed') }} · {{ formatDateTime(account.supplier_tested_at) }}
+                    <div v-if="account.supplier_tested_models?.length">{{ t('supply.checkedModel') }} · {{ account.supplier_tested_models[0] }}</div>
                   </div>
                   <div v-if="account.reject_reason" class="mt-1 text-xs text-red-600">{{ account.reject_reason }}</div>
                   <div v-if="account.supplier_edit_request_status === 'pending'" class="mt-1 text-xs text-amber-600">
@@ -98,22 +99,7 @@
                   <span class="workspace-chip border-transparent" :class="poolStatusClass(account)">{{ poolStatusLabel(account) }}</span>
                 </td>
                 <td>
-                  <template v-if="effectiveRevision(account.id)">
-                    <span class="workspace-chip border-transparent bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300">
-                      {{ t('pool.effective') }}
-                    </span>
-                    <div class="workspace-caption mt-1">
-                      {{ formatPricingSummary(effectiveRevision(account.id)) }}
-                    </div>
-                  </template>
-                  <template v-else>
-                    <span class="workspace-chip border-transparent bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300">
-                      {{ t('pool.platformUnifiedPrice') }}
-                    </span>
-                    <div v-if="scheduledRevision(account.id)" class="mt-1 text-xs text-amber-600">
-                      {{ t('pool.scheduled') }} · {{ formatDateTime(scheduledRevision(account.id)?.effective_at) }}
-                    </div>
-                  </template>
+                  <SupplierRates :rules="pricing" :platform="account.platform" :models="account.supported_models ?? []" />
                 </td>
                 <td class="account-runtime"><SupplierAccountRuntimeStatus :account="account" /></td>
                 <td class="account-actions">
@@ -122,7 +108,7 @@
                       v-if="canReauthorize(account)"
                       class="btn btn-secondary btn-sm"
                       :disabled="submissionPaused"
-                      @click="reauthTarget = account"
+                      @click="startEdit(account)"
                     >
                       {{ t('pool.reauthorize') }}
                     </button>
@@ -142,15 +128,10 @@
         :account="editingAccount"
         :initial-platform="load.platform"
         :requested-provider="requestedProvider"
+        :reverify-id="reverifyId"
         @close="closeModal"
         @submitted="onSubmitted"
         @linked="onLinked"
-      />
-      <SupplierReauthorizeDialog
-        v-if="reauthTarget"
-        :account="reauthTarget"
-        @close="reauthTarget = null"
-        @updated="refresh"
       />
       <BaseDialog v-if="withdrawTarget" :show="true" :title="t('supply.withdraw')" width="narrow" @close="!withdrawing && (withdrawTarget = null)">
         <p class="break-words font-medium">{{ withdrawTarget.name }}</p>
@@ -183,32 +164,31 @@ import { formatAmount, formatCount } from '@/utils/supplierReport'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
-import SupplierReauthorizeDialog from './components/SupplierReauthorizeDialog.vue'
+import SupplierRates from './components/SupplierRates.vue'
 import PersonalOAuthLinks from './components/PersonalOAuthLinks.vue'
 import { useRouter, useRoute } from 'vue-router'
-import { perTokenToMTok } from '@/utils/supplierPricing'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SupplierAccountRuntimeStatus from './components/SupplierAccountRuntimeStatus.vue'
 import { supplierAPI } from '@/api'
 import { useAppStore, useAuthStore } from '@/stores'
-import type { Account } from '@/types'
-import type { SupplierAccountPricingRevision, SupplyOAuthPlatform } from '@/api/supplier'
+import type { Account, ChannelModelPricing } from '@/types'
+import type { SupplyOAuthPlatform } from '@/api/supplier'
 import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/utils/supplierAccountRuntime'
 
 const accounts = ref<Account[]>([])
 const showCreate = ref(false)
 const editingAccount = ref<Account | null>(null)
-const reauthTarget = ref<Account | null>(null)
 const withdrawTarget = ref<Account | null>(null)
 const withdrawing = ref(false)
 const router = useRouter()
 const route = useRoute()
 const requestedProvider = ref<SupplyOAuthPlatform>()
-const revisionsByAccount = ref<Record<number, SupplierAccountPricingRevision[]>>({})
+const reverifyId = ref<number>()
+const pricing = ref<ChannelModelPricing[] | null>(null)
 const appStore = useAppStore()
 
 function canReauthorize(account: Account): boolean {
-  return account.type === 'oauth' || account.type === 'setup-token'
+  return account.type === 'apikey' && account.approval_status === 'approved'
 }
 
 function poolStatusLabel(account: Account): string {
@@ -301,10 +281,10 @@ async function loadAccounts() {
   loading.value = true
   failed.value = false
   try {
-    const data = await supplierAPI.listAccounts(page.value, pageSize, {
+    const [data, rules] = await Promise.all([supplierAPI.listAccounts(page.value, pageSize, {
       platform: load.platform, scope: scope.value, type: type.value,
       status: status.value, sort: sort.value, search: query.value.trim()
-    }, request.signal)
+    }, request.signal), supplierAPI.defaultPricing().catch(() => null)])
     if (request.signal.aborted) return
     total.value = data.total
     if (page.value > Math.max(data.pages, 1)) {
@@ -312,7 +292,7 @@ async function loadAccounts() {
       return
     }
     accounts.value = data.items
-    revisionsByAccount.value = Object.fromEntries(data.items.map(item => [item.id, item.pricing_revisions ?? []]))
+    pricing.value = rules
   } catch {
     if (!request.signal.aborted) {
       failed.value = true
@@ -347,6 +327,12 @@ watch(() => props.connect, connect => {
 }, { immediate: true })
 onBeforeUnmount(() => pending?.abort())
 
+function reverify(platform: SupplyOAuthPlatform, linkId: number) {
+  reverifyId.value = linkId
+  requestedProvider.value = platform
+  startCreate()
+}
+
 function startCreate() {
   editingAccount.value = null
   showCreate.value = true
@@ -357,36 +343,9 @@ function startEdit(account: Account) {
   showCreate.value = true
 }
 
-function effectiveRevision(accountId: number) {
-  return revisionsByAccount.value[accountId]?.find(revision => isRevisionActive(revision))
-}
-
-function scheduledRevision(accountId: number) {
-  return revisionsByAccount.value[accountId]?.find(revision => isRevisionScheduled(revision))
-}
-
-function formatPricingSummary(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.pricing?.length) return '-'
-  return revision.pricing.map(item => {
-    const models = Array.isArray(item.models) ? item.models : []
-    const model = models.length ? models.join('/') : '-'
-    return `${model}: $${perTokenToMTok(item.input_price) ?? 0}/$${perTokenToMTok(item.output_price) ?? 0}`
-  }).join('，')
-}
-
 function formatDateTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
-}
-
-function isRevisionActive(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.effective_at || revision.status !== 'approved') return false
-  return new Date(revision.effective_at).getTime() <= Date.now()
-}
-
-function isRevisionScheduled(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.effective_at || revision.status !== 'approved') return false
-  return new Date(revision.effective_at).getTime() > Date.now()
 }
 
 function onLinked() {
@@ -422,6 +381,7 @@ async function withdraw() {
 function closeModal() {
   showCreate.value = false
   requestedProvider.value = undefined
+  reverifyId.value = undefined
   editingAccount.value = null
 }
 </script>

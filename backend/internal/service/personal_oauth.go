@@ -128,6 +128,7 @@ func (o *personalOAuth) provider(platform string) *webProvider {
 }
 
 type personalTicket struct {
+	ReverifyID                          int64
 	Key, Verifier, Nonce, Mode, Profile string
 	Until                               time.Time
 }
@@ -140,6 +141,10 @@ func (p *webProvider) ticketKey(uid int64, state string) string {
 }
 
 func (o *personalOAuth) start(ctx context.Context, uid int64, platform string) (*SupplyOAuthStart, error) {
+	return o.startForLink(ctx, uid, platform, 0)
+}
+
+func (o *personalOAuth) startForLink(ctx context.Context, uid int64, platform string, requestedID int64) (*SupplyOAuthStart, error) {
 	p := o.provider(platform)
 	if p == nil {
 		return nil, errSupplyOAuthNotReady
@@ -148,16 +153,23 @@ func (o *personalOAuth) start(ctx context.Context, uid int64, platform string) (
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}
+	var reverifyID int64
 	for _, l := range existing {
 		if l.Platform == platform {
-			return nil, ErrPersonalLinkChanged
+			if l.Mode != identityLink || l.Status != identityLink || p.mode != identityLink || l.ID <= 0 || l.ID != requestedID || l.UserID != uid {
+				return nil, ErrPersonalLinkChanged
+			}
+			reverifyID = l.ID
 		}
+	}
+	if requestedID != reverifyID {
+		return nil, ErrPersonalLinkChanged
 	}
 	state, err := oauth.GenerateState()
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}
-	t := personalTicket{Key: p.ticketKey(uid, state), Mode: p.mode}
+	t := personalTicket{Key: p.ticketKey(uid, state), Mode: p.mode, ReverifyID: reverifyID}
 	var target string
 	if p.mode != organizationLink {
 		t.Nonce, err = oauth.GenerateState()
@@ -263,6 +275,7 @@ func (o *personalOAuth) complete(ctx context.Context, uid int64, platform, state
 	if g.Mode == identityLink {
 		// An identity assertion never becomes an inference grant.
 		link.Status = identityLink
+		link.ID = t.ReverifyID
 	} else {
 		link.Sealed, err = o.encrypt(g)
 		if err != nil {

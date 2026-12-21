@@ -41,6 +41,14 @@ describe('个人 OAuth 连接', () => {
     wrapper.unmount()
   })
 
+  it('本人可重新验证身份，开始前不删除现有连接', async () => {
+    const wrapper = await show('identity')
+    await wrapper.get('.link-row .btn-secondary').trigger('click')
+    expect(wrapper.emitted('reverify')).toEqual([['openai', 42]])
+    expect(supplierAPI.disconnectLink).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('暂停录入后仍可本地断开，并区分服务商撤销未确认', async () => {
     const wrapper = await show('approved', true)
     expect(wrapper.text()).not.toContain('调用模型')

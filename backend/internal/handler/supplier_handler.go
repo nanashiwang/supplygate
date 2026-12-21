@@ -197,29 +197,6 @@ func (h *SupplierHandler) GetDefaultPricing(c *gin.Context) {
 	response.Success(c, items)
 }
 
-func (h *SupplierHandler) ReauthorizeAccount(c *gin.Context) {
-	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok {
-		response.Unauthorized(c, "Unauthorized")
-		return
-	}
-	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || accountID <= 0 {
-		response.BadRequest(c, "invalid account id")
-		return
-	}
-	var req service.SupplierReauthorizeInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-	account, err := h.supplierService.ReauthorizeSupplierAccount(c, subject.UserID, accountID, req)
-	if response.ErrorFrom(c, err) {
-		return
-	}
-	response.Success(c, dto.AccountFromService(account))
-}
-
 func (h *SupplierHandler) TestAccount(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -267,16 +244,12 @@ func (h *SupplierHandler) CreateAccount(c *gin.Context) {
 		response.Unauthorized(c, "Unauthorized")
 		return
 	}
-	var req struct {
-		service.SupplierAccountInput
-		SettlementPricing []supplierChannelModelPricingRequest `json:"settlement_pricing"`
-	}
+	var req service.SupplierAccountInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	input := req.SupplierAccountInput
-	input.SettlementPricing = supplierPricingRequestToService(req.SettlementPricing)
+	input := req
 	account, err := h.supplierService.CreateSupplierAccount(c.Request.Context(), subject.UserID, input)
 	if response.ErrorFrom(c, err) {
 		return
@@ -295,16 +268,12 @@ func (h *SupplierHandler) UpdateAccount(c *gin.Context) {
 		response.BadRequest(c, "invalid account id")
 		return
 	}
-	var req struct {
-		service.SupplierAccountInput
-		SettlementPricing []supplierChannelModelPricingRequest `json:"settlement_pricing"`
-	}
+	var req service.SupplierAccountInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	input := req.SupplierAccountInput
-	input.SettlementPricing = supplierPricingRequestToService(req.SettlementPricing)
+	input := req
 	account, err := h.supplierService.UpdateSupplierAccount(c.Request.Context(), subject.UserID, accountID, input)
 	if response.ErrorFrom(c, err) {
 		return

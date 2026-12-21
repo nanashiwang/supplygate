@@ -520,6 +520,10 @@ func (h *SupplierHandler) SetDefaultPricing(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
+	if req.Pricing == nil {
+		response.BadRequest(c, "请提交完整的价格表，清空时请提交空数组")
+		return
+	}
 	in := make([]service.ChannelModelPricing, 0, len(req.Pricing))
 	for _, r := range req.Pricing {
 		mode := service.BillingMode(r.BillingMode)

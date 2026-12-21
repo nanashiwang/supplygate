@@ -51,6 +51,11 @@ func linkError(err error) error {
 }
 
 func (r *personalOAuthRepository) AddLink(ctx context.Context, l *service.PersonalOAuthLink) error {
+	// Only acknowledge the same active identity. Never recreate a disconnected link.
+	if l.ID != 0 && l.Mode == "identity" && l.Status == "identity" {
+		return linkError(r.db.QueryRowContext(ctx, "UPDATE supplier_oauth_links SET last_used_at=NOW() WHERE id=$1 AND user_id=$2 AND platform=$3 AND binding=$4 AND mode='identity' AND status='identity' RETURNING created_at,last_used_at",
+			l.ID, l.UserID, l.Platform, l.Binding).Scan(&l.CreatedAt, &l.LastUsedAt))
+	}
 	return linkError(r.db.QueryRowContext(ctx, `INSERT INTO supplier_oauth_links
 		(user_id,platform,mode,status,binding,sealed) VALUES ($1,$2,$3,$4,$5,$6)
 		ON CONFLICT DO NOTHING RETURNING id,created_at`, l.UserID, l.Platform, l.Mode, l.Status, l.Binding, l.Sealed).Scan(&l.ID, &l.CreatedAt))

@@ -15,12 +15,24 @@ vi.mock('@/api/client', () => ({
 }))
 
 import { supplierAPI } from '@/api/supplier'
+import { suppliersAPI } from '@/api/admin/suppliers'
 
 describe('supplier api', () => {
   beforeEach(() => {
     get.mockReset()
     put.mockReset()
     post.mockReset()
+  })
+
+  it('rejects malformed pricing responses instead of silently switching to reference prices', async () => {
+    get.mockResolvedValue({ data: null })
+    put.mockResolvedValue({ data: {} })
+    await expect(supplierAPI.defaultPricing()).rejects.toThrow()
+    await expect(suppliersAPI.getDefaultPricing()).rejects.toThrow()
+    await expect(suppliersAPI.setDefaultPricing([])).rejects.toThrow()
+    get.mockResolvedValue({ data: [] })
+    await expect(supplierAPI.defaultPricing()).resolves.toEqual([])
+    await expect(suppliersAPI.getDefaultPricing()).resolves.toEqual([])
   })
 
   it('updates profiles through /supplier/profile instead of the removed /supplier/apply entry', async () => {

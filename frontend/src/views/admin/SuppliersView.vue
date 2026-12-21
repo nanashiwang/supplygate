@@ -4,7 +4,7 @@
       <div class="workspace-heading">
         <div>
           <h1>供号池管理</h1>
-          <p>用户授权账号与 API 通过检测后直通候选池，管理员一键拿号加入调度池、随时移回候选池，并统一配置平台结算单价。</p>
+          <p>专用 API 通过检测后按入池策略分配，管理员一键拿号加入调度池、随时移回候选池，并统一配置平台结算单价。</p>
         </div>
         <div class="workspace-tools">
           <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供号用户 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
@@ -19,6 +19,7 @@
           <button class="tab" :class="{ 'tab-active': tab === 'candidate' }" @click="switchTab('candidate')">候选池 · 待拿号</button>
           <button class="tab" :class="{ 'tab-active': tab === 'dispatch' }" @click="switchTab('dispatch')">调度池 · 运行中</button>
           <button class="tab" :class="{ 'tab-active': tab === 'pricing' }" @click="switchTab('pricing')">统一结算单价</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'oauth' }" @click="switchTab('oauth')">OAuth 连接</button>
           <button class="tab" :class="{ 'tab-active': tab === 'profiles' }" @click="switchTab('profiles')">供号用户</button>
         </div>
         <div v-if="tab === 'profiles'" class="max-w-48">
@@ -64,17 +65,25 @@
         </button>
       </div>
 
-      <!-- Dispatch success banner -->
       <div
-        v-if="(tab === 'candidate' || tab === 'dispatch') && lastBatchNotice"
-        role="status"
-        class="workspace-box flex flex-wrap items-center justify-between gap-3 border-emerald-200 dark:border-emerald-800/50"
+        v-if="(tab === 'candidate' || tab === 'dispatch') && lastBatch"
+        :role="lastBatch.ok ? 'status' : 'alert'"
+        class="workspace-box flex flex-wrap items-center justify-between gap-3 text-sm"
+        :class="lastBatch.ok ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'"
       >
-        <div class="flex items-center gap-2 text-sm font-medium text-emerald-800 dark:text-emerald-200">
-          <CheckCircle2 :size="16" class="shrink-0 text-emerald-600" />
-          <span>{{ lastBatchNotice }}</span>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 font-medium">
+            <CheckCircle2 v-if="lastBatch.ok" :size="16" class="shrink-0 text-emerald-600" />
+            <span>{{ lastBatch.message }}</span>
+          </div>
+          <details v-if="lastBatch.ids.length" class="mt-1">
+            <summary class="cursor-pointer text-xs">查看本批 {{ lastBatch.ids.length }} 个账号的结果</summary>
+            <ul class="mt-2 flex max-h-36 flex-wrap gap-2 overflow-auto">
+              <li v-for="id in lastBatch.ids" :key="id" class="rounded border px-2 py-1 text-xs">#{{ id }} · {{ lastBatch.state }}</li>
+            </ul>
+          </details>
         </div>
-        <div class="flex flex-wrap gap-2">
+        <div v-if="lastBatch.ok" class="flex flex-wrap gap-2">
           <RouterLink to="/keys?pool=all" class="btn btn-primary btn-sm"><KeyRound :size="14" />全号池统一 Key</RouterLink>
           <RouterLink to="/admin/accounts" class="btn btn-secondary btn-sm">管理账号池</RouterLink>
         </div>
@@ -304,13 +313,13 @@
           <div>
             <h2 class="text-lg font-medium text-gray-900 dark:text-white">平台统一结算单价</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
-              单位为美元 / 百万 Token（USD / 1M Tokens）。用户无需填写报价，系统按此处配置的规则自动核算供号跑量与月度结算；未匹配到的模型自动回退至标准参考价。
+              单位为美元 / 百万 Token（USD / 1M Tokens）。支持通用规则和平台规则。精确模型优先，其次匹配最长前缀，同等条件下优先使用指定平台单价。零价和留空项按零计算。未匹配的模型使用标准参考价。
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="btn btn-secondary btn-sm" @click="applyStarterPricing">填入常用模型模板</button>
             <button type="button" class="btn btn-secondary btn-sm" @click="addPricingRow"><Plus :size="14" />添加规则</button>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="pricingSaving" @click="saveUnifiedPricing">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="pricingLoading || pricingSaving || !pricingLoaded" @click="saveUnifiedPricing">
               {{ pricingSaving ? '保存中...' : '保存统一单价' }}
             </button>
           </div>
@@ -318,6 +327,7 @@
 
         <div v-if="pricingError" role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
           {{ pricingError }}
+          <button v-if="!pricingLoaded" class="underline" @click="loadUnifiedPricing">重新加载</button>
         </div>
 
         <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
@@ -341,6 +351,7 @@
                     <option value="openai">OpenAI</option>
                     <option value="anthropic">Claude</option>
                     <option value="gemini">Gemini</option>
+                    <option value="antigravity">Antigravity</option>
                   </select>
                 </td>
                 <td class="px-3 py-2.5">
@@ -352,16 +363,16 @@
                   />
                 </td>
                 <td class="px-3 py-2.5">
-                  <input v-model.number="row.input_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="0" />
+                  <input v-model.number="row.input_mtok" type="number" step="any" min="0" class="input h-9 text-xs" placeholder="0" />
                 </td>
                 <td class="px-3 py-2.5">
-                  <input v-model.number="row.output_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="0" />
+                  <input v-model.number="row.output_mtok" type="number" step="any" min="0" class="input h-9 text-xs" placeholder="0" />
                 </td>
                 <td class="px-3 py-2.5">
-                  <input v-model.number="row.cache_write_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="可选" />
+                  <input v-model.number="row.cache_write_mtok" type="number" step="any" min="0" class="input h-9 text-xs" placeholder="可选" />
                 </td>
                 <td class="px-3 py-2.5">
-                  <input v-model.number="row.cache_read_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="可选" />
+                  <input v-model.number="row.cache_read_mtok" type="number" step="any" min="0" class="input h-9 text-xs" placeholder="可选" />
                 </td>
                 <td class="px-3 py-2.5 text-right">
                   <button type="button" class="text-xs text-rose-600 hover:underline dark:text-rose-400" @click="pricingRows.splice(idx, 1)">
@@ -379,6 +390,7 @@
         </div>
       </div>
 
+      <OAuthReview v-else-if="tab === 'oauth'" />
       <!-- Contributor Profiles Tab -->
       <div v-else class="card overflow-x-auto">
         <table class="w-full min-w-[760px] divide-y divide-gray-200 dark:divide-dark-700">
@@ -580,15 +592,17 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
+import OAuthReview from './components/OAuthReview.vue'
 import { useAppStore } from '@/stores'
 import type { Account, AdminGroup, ChannelModelPricing } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
 import { perTokenToMTok } from '@/utils/supplierPricing'
 
-type AdminSupplierTab = 'candidate' | 'dispatch' | 'pricing' | 'profiles'
+type AdminSupplierTab = 'candidate' | 'dispatch' | 'pricing' | 'profiles' | 'oauth'
 
 interface UnifiedPricingRow {
   platform: string
+  original?: ChannelModelPricing
   modelsText: string
   input_mtok: number | null
   output_mtok: number | null
@@ -607,7 +621,7 @@ const selectedSupplier = computed(() => {
 
 const initialTab = (): AdminSupplierTab => {
   const raw = route.query.tab
-  if (raw === 'dispatch' || raw === 'pricing' || raw === 'profiles' || raw === 'candidate') return raw
+  if (raw === 'dispatch' || raw === 'oauth' || raw === 'pricing' || raw === 'profiles' || raw === 'candidate') return raw
   return 'candidate'
 }
 
@@ -628,7 +642,7 @@ const accountSearch = ref('')
 const selectedAccountIds = ref<number[]>([])
 const batchTargetGroupId = ref<number>(0)
 const batchActing = ref(false)
-const lastBatchNotice = ref('')
+const lastBatch = ref<{ ok: boolean; message: string; ids: number[]; state: string } | null>(null)
 let accountSeq = 0
 
 // Groups
@@ -650,6 +664,7 @@ const detailDraft = reactive<{ group_ids: number[]; priority?: number; rate_mult
 // Unified pricing tab
 const pricingRows = ref<UnifiedPricingRow[]>([])
 const pricingLoading = ref(false)
+const pricingLoaded = ref(false)
 const pricingSaving = ref(false)
 const pricingError = ref('')
 
@@ -690,8 +705,8 @@ watch(batchGroupOptions, options => {
 function switchTab(next: AdminSupplierTab) {
   tab.value = next
   selectedAccountIds.value = []
-  lastBatchNotice.value = ''
-  if (next === 'pricing' && pricingRows.value.length === 0) {
+  lastBatch.value = null
+  if (next === 'pricing' && !pricingLoaded.value) {
     void loadUnifiedPricing()
   }
 }
@@ -824,8 +839,17 @@ async function loadAccounts() {
   }
 }
 
+function showBatchError(ids: number[], err: unknown) {
+  const status = Number((err as { status?: number } | null)?.status)
+  const rejected = status >= 400 && status < 500 && status !== 408
+  const message = apiErrorMessage(err, '操作未完成，请刷新列表核对')
+  lastBatch.value = { ok: false, message, ids, state: rejected ? '整批未提交' : '结果待核对' }
+  appStore.showError(message)
+}
+
 async function dispatchSelected(ids: number[], custom?: { group_ids?: number[]; priority?: number; rate_multiplier?: number }) {
   if (!ids.length || batchActing.value) return
+  ids = [...new Set(ids)]
   batchActing.value = true
   try {
     const groupIds = custom?.group_ids?.length
@@ -840,11 +864,13 @@ async function dispatchSelected(ids: number[], custom?: { group_ids?: number[]; 
       rate_multiplier: custom?.rate_multiplier
     })
     selectedAccountIds.value = []
-    lastBatchNotice.value = `已成功拿号 ${res.updated} 个进入统一调度池，现在可用全号池 Key 统一调用。`
+    lastBatch.value = { ok: true, ids, message: '已将 ' + res.updated + ' 个账号加入调度池。', state: '已加入调度池' }
     appStore.showSuccess(`已将 ${res.updated} 个账号拿号加入调度池`)
     await loadAccounts()
+    return true
   } catch (err) {
-    appStore.showError(apiErrorMessage(err, '拿号入调度池失败'))
+    showBatchError(ids, err)
+    await loadAccounts()
   } finally {
     batchActing.value = false
   }
@@ -852,16 +878,18 @@ async function dispatchSelected(ids: number[], custom?: { group_ids?: number[]; 
 
 async function parkSelected(ids: number[], closeDetail = false) {
   if (!ids.length || batchActing.value) return
+  ids = [...new Set(ids)]
   batchActing.value = true
   try {
     const res = await adminAPI.suppliers.parkAccounts(ids)
     selectedAccountIds.value = []
     if (closeDetail) selectedAccount.value = null
-    lastBatchNotice.value = `已将 ${res.updated} 个账号移回候选池，已暂停调度分配。`
+    lastBatch.value = { ok: true, ids, message: '已将 ' + res.updated + ' 个账号移回候选池。', state: '已移回候选池' }
     appStore.showSuccess(`已移回候选池（${res.updated} 个）`)
     await loadAccounts()
   } catch (err) {
-    appStore.showError(apiErrorMessage(err, '移回候选池失败'))
+    showBatchError(ids, err)
+    await loadAccounts()
   } finally {
     batchActing.value = false
   }
@@ -877,12 +905,12 @@ function openAccountDetail(account: Account) {
 
 async function dispatchFromDetail() {
   if (!selectedAccount.value) return
-  await dispatchSelected([selectedAccount.value.id], {
+  const saved = await dispatchSelected([selectedAccount.value.id], {
     group_ids: detailDraft.group_ids,
     priority: detailDraft.priority,
     rate_multiplier: detailDraft.rate_multiplier
   })
-  selectedAccount.value = null
+  if (saved) selectedAccount.value = null
 }
 
 function goCreateKey(account: Account) {
@@ -896,11 +924,14 @@ function goCreateKey(account: Account) {
 
 // Unified Pricing
 async function loadUnifiedPricing() {
+  if (pricingLoading.value) return
   pricingLoading.value = true
+  pricingLoaded.value = false
   pricingError.value = ''
   try {
     const res = await adminAPI.suppliers.getDefaultPricing()
-    pricingRows.value = (Array.isArray(res) ? res : []).map(item => ({
+    pricingRows.value = res.map(item => ({
+      original: item,
       platform: item.platform || '',
       modelsText: (item.models || []).join(', '),
       input_mtok: perTokenToMTok(item.input_price),
@@ -908,8 +939,9 @@ async function loadUnifiedPricing() {
       cache_write_mtok: perTokenToMTok(item.cache_write_price),
       cache_read_mtok: perTokenToMTok(item.cache_read_price)
     }))
+    pricingLoaded.value = true
   } catch (err) {
-    pricingError.value = apiErrorMessage(err, '加载统一结算单价失败')
+    pricingError.value = apiErrorMessage(err, '加载统一结算单价失败，请刷新重试')
   } finally {
     pricingLoading.value = false
   }
@@ -945,11 +977,12 @@ function applyStarterPricing() {
 }
 
 function toPerToken(val: number | null): number | null {
-  if (val == null || !Number.isFinite(val) || val <= 0) return null
+  if (val == null || !Number.isFinite(val) || val < 0) return null
   return val / 1_000_000
 }
 
 async function saveUnifiedPricing() {
+  if (pricingLoading.value || pricingSaving.value || !pricingLoaded.value) return
   pricingError.value = ''
   const payload: ChannelModelPricing[] = []
   for (let i = 0; i < pricingRows.value.length; i++) {
@@ -962,25 +995,25 @@ async function saveUnifiedPricing() {
       pricingError.value = `第 ${i + 1} 行请填写至少一个模型名称或通配符（如 *）`
       return
     }
-    const vals = [row.input_mtok, row.output_mtok, row.cache_write_mtok, row.cache_read_mtok]
+    const vals = [row.input_mtok, row.output_mtok, row.cache_write_mtok, row.cache_read_mtok].map(v => v == null || String(v) === '' ? null : v)
     if (vals.some(v => v != null && (!Number.isFinite(v) || v < 0))) {
       pricingError.value = `第 ${i + 1} 行单价不能为负数`
       return
     }
-    if (!vals.some(v => v != null && v > 0)) {
-      pricingError.value = `第 ${i + 1} 行至少需要填写一项大于 0 的单价`
+    if (!vals.some(v => v != null) && row.original?.image_output_price == null && row.original?.per_request_price == null) {
+      pricingError.value = `第 ${i + 1} 行至少需要填写一项单价，允许填 0`
       return
     }
     payload.push({
       platform: row.platform,
       models,
-      billing_mode: 'token',
+      billing_mode: row.original?.billing_mode ?? 'token',
       input_price: toPerToken(row.input_mtok),
       output_price: toPerToken(row.output_mtok),
       cache_write_price: toPerToken(row.cache_write_mtok),
       cache_read_price: toPerToken(row.cache_read_mtok),
-      image_output_price: null,
-      per_request_price: null,
+      image_output_price: row.original?.image_output_price ?? null,
+      per_request_price: row.original?.per_request_price ?? null,
       intervals: []
     })
   }
@@ -988,6 +1021,7 @@ async function saveUnifiedPricing() {
   try {
     await adminAPI.suppliers.setDefaultPricing(payload)
     appStore.showSuccess('平台统一结算单价已保存并立即生效')
+    await loadUnifiedPricing()
   } catch (err) {
     const msg = apiErrorMessage(err, '保存统一单价失败')
     pricingError.value = msg
