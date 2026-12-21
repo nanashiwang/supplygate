@@ -219,8 +219,31 @@
         </div>
 
         <div>
-          <label for="supply-model" class="input-label">{{ t('supplierQuote.supported') }}</label>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="supply-model" class="input-label mb-0">
+              {{ t('supplierQuote.supported') }}
+              <span class="workspace-caption ml-1">({{ selectedModels.length }}/50)</span>
+            </label>
+            <div class="flex items-center gap-2 text-xs">
+              <button
+                v-if="availableModels.length && selectedModels.length < 50"
+                type="button"
+                class="text-primary-600 hover:underline dark:text-primary-400"
+                @click="selectRecommendedModels"
+              >
+                一键填入推荐模型
+              </button>
+              <button
+                v-if="selectedModels.length"
+                type="button"
+                class="text-gray-500 hover:underline dark:text-dark-400"
+                @click="selectedModels = []"
+              >
+                清空
+              </button>
+            </div>
+          </div>
+          <div class="mt-1.5 flex gap-2">
             <input
               id="supply-model"
               v-model.trim="model"
@@ -233,7 +256,7 @@
             <datalist id="supply-models">
               <option v-for="id in availableModels" :key="id" :value="id" />
             </datalist>
-            <button type="button" class="btn btn-secondary" :disabled="!model || rows.length >= 10" @click="addModel">
+            <button type="button" class="btn btn-secondary" :disabled="!model || selectedModels.length >= 50" @click="addModel">
               <Plus />{{ t('supply.addModel') }}
             </button>
           </div>
@@ -245,7 +268,7 @@
                 :key="id"
                 type="button"
                 class="suggest-chip"
-                :disabled="rows.length >= 10"
+                :disabled="selectedModels.length >= 50"
                 @click="quickAddModel(id)"
               >
                 + {{ id }}
@@ -254,27 +277,38 @@
           </div>
           <div class="mt-2 flex flex-wrap gap-1.5">
             <button
-              v-for="item in rows"
-              :key="item.model"
+              v-for="id in selectedModels"
+              :key="id"
               type="button"
               class="workspace-chip"
-              :aria-label="t('supplierQuote.remove', { model: item.model })"
-              @click="rows = rows.filter(row => row.model !== item.model)"
+              :aria-label="t('supplierQuote.remove', { model: id })"
+              @click="selectedModels = selectedModels.filter(item => item !== id)"
             >
-              <span class="break-all">{{ item.model }}</span><X :size="13" />
+              <span class="break-all">{{ id }}</span><X :size="13" />
             </button>
           </div>
-          <p v-if="!rows.length" class="workspace-caption mt-1">{{ t('supply.modelHelp') }}</p>
+          <p class="workspace-caption mt-1.5">{{ t('supply.modelHelp') }}</p>
         </div>
 
-        <section v-if="rows.length" class="space-y-3">
+        <section class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 text-xs dark:border-dark-700 dark:bg-dark-900/30">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-medium">{{ t('supplierQuote.heading') }} <span class="workspace-caption">USD / 1M tokens</span></h3>
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="prefilling" @click="prefill">
-              {{ t(prefilling ? 'common.loading' : 'supplierQuote.prefill') }}
-            </button>
+            <span class="font-medium text-gray-900 dark:text-white">平台统一结算单价 · 直通入池</span>
+            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+              免审核 · 无需报价
+            </span>
           </div>
-          <SupplierPricingEditor v-model="rows" />
+          <p class="mt-1.5 leading-5 text-gray-600 dark:text-dark-300">
+            结算单价由管理员统一配置，无需逐条填写。验证通过后账号将直接进入候选池（等待管理员拿号加入调度池），跑量与月度结算自动核算。
+          </p>
+          <div v-if="platformDefaultPricing.length" class="mt-2 flex flex-wrap gap-1.5">
+            <span
+              v-for="(entry, idx) in platformDefaultPricing"
+              :key="idx"
+              class="rounded bg-white px-2 py-1 font-mono text-[11px] text-gray-700 ring-1 ring-gray-200 dark:bg-dark-800 dark:text-dark-200 dark:ring-dark-600"
+            >
+              {{ (entry.models || []).join('/') }}: 输入 ${{ perTokenToMTok(entry.input_price) ?? 0 }} / 输出 ${{ perTokenToMTok(entry.output_price) ?? 0 }} / MTok
+            </span>
+          </div>
         </section>
 
         <label class="flex flex-wrap items-center gap-3 text-sm">
@@ -310,7 +344,6 @@ import { useI18n } from 'vue-i18n'
 import { ArrowRight, Check, Cloud, Copy, ExternalLink, KeyRound, Plus, ShieldCheck, X } from '@lucide/vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
-import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
 import {
   supplierAPI,
   type SupplierAccountInput,
@@ -323,7 +356,7 @@ import { useAppStore } from '@/stores'
 import { parseOAuthCallbackInput } from '@/utils/supplyOAuth'
 import { platformName } from '@/stores/workload'
 import type { Account, AccountPlatform, AccountType, ChannelModelPricing } from '@/types'
-import { perTokenToMTok, settlementPricing, type SupplierPricingRow } from '@/utils/supplierPricing'
+import { perTokenToMTok } from '@/utils/supplierPricing'
 
 const props = defineProps<{
   account: Account | null
@@ -409,21 +442,22 @@ const oauthCodePlaceholder = computed(() => ({
 
 const model = ref('')
 const models = ref<string[]>([])
-const rows = ref<SupplierPricingRow[]>((props.account?.supported_models ?? []).map(id =>
-  quote(id, props.pricing?.find(entry => entry.models.includes(id)))
-))
-const availableModels = computed(() => models.value.filter(id => !rows.value.some(row => row.model === id)))
-const suggestedModels = computed(() => availableModels.value.slice(0, 6))
+const selectedModels = ref<string[]>(props.account?.supported_models ? [...props.account.supported_models] : [])
+const defaultPricingEntries = ref<ChannelModelPricing[]>([])
+const platformDefaultPricing = computed(() =>
+  defaultPricingEntries.value.filter(entry => !entry.platform || entry.platform === platform.value)
+)
+const availableModels = computed(() => models.value.filter(id => !selectedModels.value.includes(id)))
+const suggestedModels = computed(() => availableModels.value.slice(0, 8))
 const expiry = ref('')
 const authorized = ref(false)
 const step = ref(1)
 const error = ref('')
 const saving = ref(false)
-const prefilling = ref(false)
 
 const canContinue = computed(() => {
-  if (saving.value || generating.value || prefilling.value || !secure) return false
-  if (step.value === 2) return rows.value.length > 0 && authorized.value
+  if (saving.value || generating.value || !secure) return false
+  if (step.value === 2) return selectedModels.value.length > 0 && authorized.value
   if (!isOAuth.value) return !!baseUrl.value && !!name.value && !!secret.value
   if (!platformReady(oauthPlatform.value)) return false
   if (oauthCredentials.value) return true
@@ -446,7 +480,7 @@ watch([baseUrl, kind], () => {
 })
 watch(platform, () => {
   if (!accountId) {
-    rows.value = []
+    selectedModels.value = []
   }
   models.value = []
   model.value = ''
@@ -633,6 +667,11 @@ onMounted(async () => {
   void supplierAPI.endpoints().then(data => { endpoints.value = data }).catch(() => {
     if (!isOAuth.value) error.value = t('workspace.loadFailed')
   })
+  void supplierAPI.defaultPricing?.().then(data => {
+    if (!unmounted && Array.isArray(data)) defaultPricingEntries.value = data
+  }).catch(() => {
+    // Non-blocking: platform unified pricing summary is informational
+  })
   try {
     const caps = await supplierAPI.geminiOAuthCapabilities()
     if (!unmounted && caps) {
@@ -656,56 +695,27 @@ onBeforeUnmount(() => {
   oauthExtra.value = undefined
 })
 
-function quote(id: string, price?: ChannelModelPricing): SupplierPricingRow {
-  return {
-    model: id,
-    input_mtok: perTokenToMTok(price?.input_price),
-    output_mtok: perTokenToMTok(price?.output_price),
-    cache_write_mtok: perTokenToMTok(price?.cache_write_price),
-    cache_read_mtok: perTokenToMTok(price?.cache_read_price),
-    image_output_mtok: perTokenToMTok(price?.image_output_price)
-  }
-}
-
 function addModel() {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(model.value) || rows.value.length >= 10) {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(model.value) || selectedModels.value.length >= 50) {
     error.value = t('supply.invalidModel')
     return
   }
-  if (!rows.value.some(row => row.model === model.value)) rows.value.push(quote(model.value))
+  if (!selectedModels.value.includes(model.value)) selectedModels.value.push(model.value)
   error.value = model.value = ''
 }
 
 function quickAddModel(id: string) {
-  if (rows.value.length >= 10 || rows.value.some(row => row.model === id)) return
-  rows.value.push(quote(id))
+  if (selectedModels.value.length >= 50 || selectedModels.value.includes(id)) return
+  selectedModels.value.push(id)
   error.value = ''
 }
 
-async function prefill() {
-  prefilling.value = true
-  error.value = ''
-  try {
-    const pricing = await Promise.all(rows.value.map(async row => quote(row.model, await supplierAPI.modelPricing(row.model))))
-    const missing = pricing.some(row => !row.input_mtok && !row.output_mtok && !row.image_output_mtok)
-    rows.value = rows.value.map(row => {
-      const rate = pricing.find(price => price.model === row.model)
-      if (!rate) return row
-      return {
-        ...row,
-        input_mtok: row.input_mtok ?? rate.input_mtok,
-        output_mtok: row.output_mtok ?? rate.output_mtok,
-        cache_read_mtok: row.cache_read_mtok ?? rate.cache_read_mtok,
-        cache_write_mtok: row.cache_write_mtok ?? rate.cache_write_mtok,
-        image_output_mtok: row.image_output_mtok ?? rate.image_output_mtok
-      }
-    })
-    if (missing) error.value = t('supply.manualPrice')
-  } catch {
-    error.value = t('supplierQuote.pricesFailed')
-  } finally {
-    prefilling.value = false
+function selectRecommendedModels() {
+  for (const id of models.value) {
+    if (selectedModels.value.length >= 50) break
+    if (!selectedModels.value.includes(id)) selectedModels.value.push(id)
   }
+  error.value = ''
 }
 
 function back() {
@@ -727,7 +737,11 @@ function showModels() {
   const current = platform.value
   const acctType = currentAccountType.value
   supplierAPI.listModels(current, acctType).then(items => {
-    if (platform.value === current) models.value = items
+    if (platform.value !== current) return
+    models.value = items
+    if (!accountId && selectedModels.value.length === 0 && items.length > 0) {
+      selectedModels.value = items.slice(0, 6)
+    }
   }).catch(() => { models.value = [] })
 }
 
@@ -750,7 +764,7 @@ async function proceed() {
     return
   }
 
-  if (!authorized.value || prefilling.value || !rows.value.length) return
+  if (!authorized.value || !selectedModels.value.length) return
   if (model.value) {
     error.value = t('supply.unadded')
     return
@@ -773,8 +787,7 @@ async function proceed() {
         ? { ...(oauthCredentials.value || {}) }
         : { api_key: secret.value, base_url: baseUrl.value },
       extra: isOAuth.value ? oauthExtra.value : undefined,
-      supported_models: rows.value.map(row => row.model),
-      settlement_pricing: settlementPricing(rows.value, platform.value, t),
+      supported_models: [...selectedModels.value],
       expires_at: expiresAt
     }
     const id = accountId

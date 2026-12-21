@@ -104,9 +104,9 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, ArrowUpRight, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder, Gift,
+  Activity, ArrowUpRight, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder,
   KeyRound, Layers, ListChecks, MessageSquareText, Network, Radio, ReceiptText, Server,
-  Settings, ShieldCheck, ShoppingBag, Tag, Ticket, UsersRound, X
+  Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { platforms, useWorkloadStore } from '@/stores/workload'
@@ -203,15 +203,12 @@ const adminNavItems = computed((): NavItem[] => {
         { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: Radio, featureFlag: flagChannelMonitor },
       ],
     },
-    { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: Database },
     { path: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/tickets', label: t('workspace.tickets'), icon: MessageSquareText },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: Bell },
     { path: '/admin/proxies', label: t('nav.proxies'), icon: Server },
     { path: '/admin/risk-control', label: t('nav.riskControl'), icon: ShieldCheck, hideInSimpleMode: true, featureFlag: flagRiskControl },
-    { path: '/admin/redeem', label: t('nav.redeemCodes'), icon: Ticket, hideInSimpleMode: true },
-    { path: '/admin/promo-codes', label: t('nav.promoCodes'), icon: Gift, hideInSimpleMode: true },
     {
       path: '/admin/orders',
       label: t('nav.orderManagement'),
@@ -308,7 +305,7 @@ const sections = computed(() => {
       '/admin/platform-stats', '/admin/ops', '/admin/proxies'
     ]),
     section(t('workspace.billingGroup'), [
-      '/admin/supplier-settlements', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes'
+      '/admin/supplier-settlements', '/admin/orders'
     ]),
     { name: t('workspace.systemGroup'), items: [...remaining.values()] }
   ].filter(section => section.items.length)

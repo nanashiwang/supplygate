@@ -596,6 +596,10 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 	switch filter.Scope {
 	case "pool":
 		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved))
+	case "candidate":
+		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(false))
+	case "dispatch":
+		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(true))
 	case "review":
 		q.Where(dbaccount.ApprovalStatusNEQ(service.AccountApprovalStatusApproved))
 	case "edit":
@@ -653,22 +657,44 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 }
 
 func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters service.SupplierAccountListFilters) ([]service.Account, *pagination.PaginationResult, error) {
-	q := r.client.Account.Query().Where(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier))
+	q := r.client.Account.Query().Where(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.DeletedAtIsNil())
 	if filters.SupplierID > 0 {
 		q = q.Where(dbaccount.SupplierIDEQ(filters.SupplierID))
 	}
-	if filters.ApprovalStatus != "" {
-		if filters.ApprovalStatus == service.AccountApprovalStatusPending {
-			q = q.Where(dbaccount.Or(
-				dbaccount.ApprovalStatusEQ(filters.ApprovalStatus),
-				dbaccount.SupplierEditRequestStatusEQ(service.SupplierEditRequestStatusPending),
-				dbaccount.And(
-					dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
-					supplierAccountPendingPricingPredicate(),
-				),
-			))
-		} else {
-			q = q.Where(dbaccount.ApprovalStatusEQ(filters.ApprovalStatus))
+	if filters.Platform != "" {
+		q = q.Where(dbaccount.PlatformEQ(strings.TrimSpace(filters.Platform)))
+	}
+	if search := strings.TrimSpace(filters.Search); search != "" {
+		match := dbaccount.NameContainsFold(search)
+		if id, err := strconv.ParseInt(strings.TrimPrefix(search, "#"), 10, 64); err == nil {
+			match = dbaccount.Or(match, dbaccount.IDEQ(id))
+		}
+		q = q.Where(match)
+	}
+	switch strings.TrimSpace(filters.Pool) {
+	case "candidate":
+		q = q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(false))
+	case "dispatch":
+		q = q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(true))
+	case "pending":
+		q = q.Where(dbaccount.Or(
+			dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusPending),
+			dbaccount.SupplierEditRequestStatusEQ(service.SupplierEditRequestStatusPending),
+		))
+	default:
+		if filters.ApprovalStatus != "" {
+			if filters.ApprovalStatus == service.AccountApprovalStatusPending {
+				q = q.Where(dbaccount.Or(
+					dbaccount.ApprovalStatusEQ(filters.ApprovalStatus),
+					dbaccount.SupplierEditRequestStatusEQ(service.SupplierEditRequestStatusPending),
+					dbaccount.And(
+						dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
+						supplierAccountPendingPricingPredicate(),
+					),
+				))
+			} else {
+				q = q.Where(dbaccount.ApprovalStatusEQ(filters.ApprovalStatus))
+			}
 		}
 	}
 	total, err := q.Count(ctx)
@@ -747,6 +773,17 @@ func supplierAccountPendingPricingPredicate() dbpredicate.Account {
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.client.Account.Query().Where(supplierApprovedAccountPredicate())
+
+	if ownerFilter, ok := service.AccountListOwnerFilterFromContext(ctx); ok {
+		if ownerFilter.OwnerType == service.AccountOwnerTypeSupplier {
+			q = q.Where(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier))
+		} else if ownerFilter.OwnerType == service.AccountOwnerTypePlatform {
+			q = q.Where(dbaccount.OwnerTypeNEQ(service.AccountOwnerTypeSupplier))
+		}
+		if ownerFilter.SupplierID > 0 {
+			q = q.Where(dbaccount.SupplierIDEQ(ownerFilter.SupplierID))
+		}
+	}
 
 	if platform != "" {
 		q = q.Where(dbaccount.PlatformEQ(platform))
@@ -844,6 +881,9 @@ func (r *accountRepository) ListWithFilters(ctx context.Context, params paginati
 	}
 
 	accountsQuery := q.
+		WithSupplier(func(sq *dbent.SupplierProfileQuery) {
+			sq.WithUser()
+		}).
 		Offset(params.Offset()).
 		Limit(params.Limit())
 	for _, order := range accountListOrder(params) {
@@ -858,6 +898,12 @@ func (r *accountRepository) ListWithFilters(ctx context.Context, params paginati
 	outAccounts, err := r.accountsToService(ctx, accounts)
 	if err != nil {
 		return nil, nil, err
+	}
+	for i := range outAccounts {
+		if i >= len(accounts) || accounts[i] == nil || accounts[i].Edges.Supplier == nil {
+			continue
+		}
+		outAccounts[i].Supplier = supplierProfileEntityToService(accounts[i].Edges.Supplier)
 	}
 	return outAccounts, paginationResultFromTotal(int64(total), params), nil
 }

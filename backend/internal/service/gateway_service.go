@@ -8435,7 +8435,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		if apiKey.GroupID != nil {
 			statsGroupID = *apiKey.GroupID
 		}
-		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.supplierRepo, account,
+		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService, s.supplierRepo, s.settingService, account,
 			account.ID, statsGroupID, result.UpstreamModel, result.Model,
 			// Anthropic's input_tokens excludes cache_read and cache_creation (billed separately);
 			// OpenAI gateway uses actualInputTokens which also excludes cache_read for the same reason.
@@ -9407,7 +9407,7 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		accounts = filtered
 	}
 
-	// Collect unique models from all accounts
+	// Collect unique models from all accounts (both model_mapping and supplier supported_models)
 	modelSet := make(map[string]struct{})
 	hasAnyMapping := false
 
@@ -9417,6 +9417,14 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 			hasAnyMapping = true
 			for model := range mapping {
 				modelSet[model] = struct{}{}
+			}
+		}
+		if len(acc.SupportedModels) > 0 {
+			hasAnyMapping = true
+			for _, model := range acc.SupportedModels {
+				if trimmed := strings.TrimSpace(model); trimmed != "" {
+					modelSet[trimmed] = struct{}{}
+				}
 			}
 		}
 	}

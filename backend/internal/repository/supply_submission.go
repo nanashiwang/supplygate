@@ -68,7 +68,13 @@ func (r *accountRepository) saveSupply(ctx context.Context, a *service.Account, 
 
 func (r *accountRepository) SubmitSupply(ctx context.Context, a *service.Account, pricing *service.SupplierAccountPricingRevision) error {
 	return r.saveSupply(ctx, a, service.AccountApprovalStatusReturned, func(accounts *accountRepository, suppliers *supplierRepository) error {
-		if pricing == nil || pricing.SupplierID != *a.SupplierID || a.ApprovalStatus != service.AccountApprovalStatusPending || a.Schedulable || len(a.GroupIDs) != 0 {
+		if pricing != nil && pricing.SupplierID != *a.SupplierID {
+			return service.ErrSupplierAccountDenied
+		}
+		if a.ApprovalStatus != service.AccountApprovalStatusPending && a.ApprovalStatus != service.AccountApprovalStatusApproved {
+			return service.ErrSupplierAccountDenied
+		}
+		if a.ApprovalStatus == service.AccountApprovalStatusPending && (a.Schedulable || len(a.GroupIDs) != 0) {
 			return service.ErrSupplierAccountDenied
 		}
 		if a.ID == 0 {
@@ -89,6 +95,20 @@ func (r *accountRepository) SubmitSupply(ctx context.Context, a *service.Account
 				WHERE account_id = $1 AND status = $3`, a.ID, service.SupplierPricingRevisionStatusRejected, service.SupplierPricingRevisionStatusPending); err != nil {
 				return err
 			}
+		}
+		// 若直通调度池且带有目标统一分组，在事务内绑定分组并同步调度快照。
+		if a.ApprovalStatus == service.AccountApprovalStatusApproved && len(a.GroupIDs) > 0 {
+			for i, groupID := range a.GroupIDs {
+				if groupID <= 0 {
+					continue
+				}
+				if err := accounts.client.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(groupID).SetPriority(i + 1).Exec(ctx); err != nil {
+					return err
+				}
+			}
+		}
+		if pricing == nil {
+			return nil
 		}
 		pricing.AccountID = a.ID
 		return suppliers.CreatePricingRevision(ctx, pricing)

@@ -39,6 +39,8 @@ export async function list(
     group?: string
     search?: string
     privacy_mode?: string
+    owner_type?: string
+    supplier_id?: number
     lite?: string
     sort_by?: string
     sort_order?: 'asc' | 'desc'
@@ -74,6 +76,8 @@ export async function listWithEtag(
     group?: string
     search?: string
     privacy_mode?: string
+    owner_type?: string
+    supplier_id?: number
     lite?: string
     sort_by?: string
     sort_order?: 'asc' | 'desc'

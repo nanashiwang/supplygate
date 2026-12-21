@@ -3,52 +3,389 @@
     <div class="space-y-6">
       <div class="workspace-heading">
         <div>
-          <h1>资源审核</h1>
-          <p>{{ tab === 'oauth' ? '查看历史个人身份绑定或可选的站点登录应用。' : '审核用户通过 OAuth 授权或 API 接入提交的资源，批准后可分配至统一调度池或专属分组。' }}</p>
+          <h1>供号池管理</h1>
+          <p>用户授权账号与 API 通过检测后直通候选池，管理员一键拿号加入调度池、随时移回候选池，并统一配置平台结算单价。</p>
         </div>
         <div class="workspace-tools">
-          <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供给方 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
+          <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供号用户 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
           <RouterLink to="/admin/accounts" class="btn btn-secondary">账号池调度</RouterLink>
           <RouterLink to="/admin/provider-usage" class="btn btn-secondary">用户跑量</RouterLink>
-          <RouterLink v-if="tab !== 'oauth'" to="/keys" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
+          <RouterLink to="/keys?pool=all" class="btn btn-secondary"><KeyRound />调用密钥</RouterLink>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="tabs">
-          <button class="tab" :class="{ 'tab-active': tab === 'accounts' }" @click="tab = 'accounts'">账号与 API</button>
-          <button class="tab" :class="{ 'tab-active': tab === 'oauth' }" @click="tab = 'oauth'">OAuth 连接</button>
-          <button class="tab" :class="{ 'tab-active': tab === 'profiles' }" @click="tab = 'profiles'">用户资料</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'candidate' }" @click="switchTab('candidate')">候选池 · 待拿号</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'dispatch' }" @click="switchTab('dispatch')">调度池 · 运行中</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'pricing' }" @click="switchTab('pricing')">统一结算单价</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'profiles' }" @click="switchTab('profiles')">供号用户</button>
         </div>
         <div v-if="tab === 'profiles'" class="max-w-48">
-        <select v-model="status" class="input w-40">
-          <option value="pending">待审核</option>
-          <option value="approved">已通过</option>
-          <option value="rejected">已驳回</option>
-          <option value="">全部状态</option>
-        </select>
+          <select v-model="profileStatus" class="input w-40">
+            <option value="approved">已启用</option>
+            <option value="pending">待审核</option>
+            <option value="rejected">已暂停</option>
+            <option value="">全部状态</option>
+          </select>
         </div>
       </div>
 
-      <div v-if="tab === 'accounts' && lastApproved?.group_ids?.length" role="status" class="workspace-box flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="flex items-center gap-2 font-medium"><CheckCircle2 :size="16" class="text-emerald-600" />{{ lastApproved.name }} 已入池</div>
-          <p class="workspace-caption mt-1">已进入所选 {{ platformLabel(lastApproved.platform) }} 调度池，管理员可在「调用密钥」用统一全号池 Key 调度所有用户的号池，或为该分组单独创建 Key。</p>
+      <!-- Auto-dispatch policy banner on pool tabs -->
+      <div
+        v-if="tab === 'candidate' || tab === 'dispatch'"
+        class="workspace-box flex flex-wrap items-center justify-between gap-3"
+      >
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
+            <span>入池策略：</span>
+            <span
+              class="rounded-full px-2.5 py-0.5 text-xs font-medium"
+              :class="autoDispatch ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'"
+            >
+              {{ autoDispatch ? '新号直通调度池' : '新号先入候选池（推荐）' }}
+            </span>
+          </div>
+          <p class="workspace-caption mt-1">
+            {{
+              autoDispatch
+                ? '用户提交的新账号通过检测后将自动绑定平台统一分组并立即进入调度池参与调度。'
+                : '用户提交的新账号通过检测后免审核直接进入候选池，等待管理员在此按需一键拿号入调度池。'
+            }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm shrink-0"
+          :disabled="policySaving"
+          @click="toggleAutoDispatch"
+        >
+          {{ policySaving ? '切换中...' : autoDispatch ? '改为先入候选池' : '开启新号直通调度池' }}
+        </button>
+      </div>
+
+      <!-- Dispatch success banner -->
+      <div
+        v-if="(tab === 'candidate' || tab === 'dispatch') && lastBatchNotice"
+        role="status"
+        class="workspace-box flex flex-wrap items-center justify-between gap-3 border-emerald-200 dark:border-emerald-800/50"
+      >
+        <div class="flex items-center gap-2 text-sm font-medium text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 :size="16" class="shrink-0 text-emerald-600" />
+          <span>{{ lastBatchNotice }}</span>
         </div>
         <div class="flex flex-wrap gap-2">
-          <RouterLink to="/admin/accounts" class="btn btn-secondary">管理账号池</RouterLink>
-          <RouterLink to="/keys?pool=all" class="btn btn-secondary"><KeyRound />全号池统一 Key</RouterLink>
-          <button class="btn btn-primary" @click="createKey(lastApproved)"><KeyRound />创建该分组 Key</button>
+          <RouterLink to="/keys?pool=all" class="btn btn-primary btn-sm"><KeyRound :size="14" />全号池统一 Key</RouterLink>
+          <RouterLink to="/admin/accounts" class="btn btn-secondary btn-sm">管理账号池</RouterLink>
         </div>
       </div>
 
-      <OAuthReview v-if="tab === 'oauth'" />
-      <div v-else-if="tab === 'profiles'" class="card overflow-x-auto">
+      <!-- Candidate Pool & Dispatch Pool Tabs -->
+      <div v-if="tab === 'candidate' || tab === 'dispatch'" class="workspace-panel space-y-4">
+        <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
+              {{ tab === 'candidate' ? '候选池 · 待拿号' : '调度池 · 运行中' }}
+              <span class="ml-1.5 text-sm font-normal text-gray-500">({{ accountTotal }})</span>
+            </h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
+              {{
+                tab === 'candidate'
+                  ? '以下账号均已通过用户授权与连通性验证，暂不参与调度。选中后可一键拿号加入平台统一调度池。'
+                  : '以下供号账号正在统一调度池中运行，管理员的全号池 Key 或对应分组 Key 可直接调度。'
+              }}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model.trim="accountSearch"
+              type="search"
+              class="input w-48"
+              placeholder="搜索账号名 / 邮箱"
+              @keyup.enter="loadAccounts"
+            />
+            <select v-model="accountPlatform" class="input w-36">
+              <option value="">全部平台</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Claude</option>
+              <option value="gemini">Gemini</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="accountsLoading" @click="loadAccounts">
+              <RefreshCw :size="14" :class="{ 'animate-spin': accountsLoading }" />刷新
+            </button>
+          </div>
+        </div>
+
+        <!-- Batch Action Bar -->
+        <div
+          v-if="selectedAccountIds.length"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary-200 bg-primary-50/60 px-4 py-2.5 text-sm dark:border-primary-800/40 dark:bg-primary-900/20"
+        >
+          <div class="flex items-center gap-3">
+            <span class="font-medium text-gray-900 dark:text-white">已选择 {{ selectedAccountIds.length }} 个账号</span>
+            <button type="button" class="text-xs text-gray-500 underline hover:text-gray-700" @click="selectedAccountIds = []">
+              取消选择
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <template v-if="tab === 'candidate'">
+              <select
+                v-if="batchGroupOptions.length"
+                v-model="batchTargetGroupId"
+                class="input h-8 w-52 text-xs"
+              >
+                <option :value="0">自动绑定各平台统一调度池</option>
+                <option v-for="group in batchGroupOptions" :key="group.id" :value="group.id">
+                  指定分组：{{ group.name }}
+                </option>
+              </select>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="batchActing"
+                @click="dispatchSelected(selectedAccountIds)"
+              >
+                {{ batchActing ? '拿号中...' : `一键拿号入调度池 (${selectedAccountIds.length})` }}
+              </button>
+            </template>
+            <template v-else>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm text-amber-700 dark:text-amber-300"
+                :disabled="batchActing"
+                @click="parkSelected(selectedAccountIds)"
+              >
+                {{ batchActing ? '移回中...' : `批量移回候选池 (${selectedAccountIds.length})` }}
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <!-- Accounts Table -->
+        <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
+          <table class="w-full min-w-[780px] divide-y divide-gray-200 text-left text-sm dark:divide-dark-700">
+            <thead class="bg-gray-50 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50">
+              <tr>
+                <th class="w-10 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    class="rounded border-gray-300"
+                    :checked="allPageSelected"
+                    :indeterminate.prop="somePageSelected && !allPageSelected"
+                    :disabled="!accounts.length"
+                    @change="toggleSelectAllPage"
+                  />
+                </th>
+                <th class="px-4 py-3">账号 / 模型</th>
+                <th class="px-4 py-3">供号用户</th>
+                <th class="px-4 py-3">{{ tab === 'dispatch' ? '分组 / 运行状态' : '来源 / 状态' }}</th>
+                <th class="px-4 py-3 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+              <tr v-for="account in accounts" :key="account.id" class="hover:bg-gray-50/70 dark:hover:bg-dark-700/30">
+                <td class="px-4 py-3 align-top">
+                  <input
+                    v-model="selectedAccountIds"
+                    type="checkbox"
+                    :value="account.id"
+                    class="mt-0.5 rounded border-gray-300"
+                  />
+                </td>
+                <td class="px-4 py-3 align-top">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      class="font-medium text-gray-900 hover:text-primary-600 dark:text-white dark:hover:text-primary-400"
+                      @click="openAccountDetail(account)"
+                    >
+                      #{{ account.id }} {{ account.name }}
+                    </button>
+                    <span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-dark-700 dark:text-dark-300">
+                      {{ platformLabel(account.platform) }}
+                    </span>
+                    <span class="text-xs text-gray-500 dark:text-dark-400">{{ sourceLabel(account) }}</span>
+                  </div>
+                  <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">
+                    {{ modelSummary(account) }} · 并发 {{ account.concurrency }}
+                    <span v-if="account.supplier_tested_at"> · 检测通过 {{ formatDateTime(account.supplier_tested_at) }}</span>
+                  </div>
+                </td>
+                <td class="px-4 py-3 align-top">
+                  <div class="font-medium text-gray-800 dark:text-dark-200">
+                    {{ account.supplier?.user?.username || account.supplier?.company_name || `用户 #${account.supplier_id || '-'}` }}
+                  </div>
+                  <div class="text-xs text-gray-500 dark:text-dark-400">
+                    {{ account.supplier?.user?.email || '-' }}
+                  </div>
+                  <RouterLink
+                    v-if="account.supplier?.user_id"
+                    class="mt-1 inline-block text-xs text-primary-600 hover:underline dark:text-primary-400"
+                    :to="{ path: '/admin/provider-usage', query: { user_id: account.supplier.user_id } }"
+                  >
+                    查看跑量 ↗
+                  </RouterLink>
+                </td>
+                <td class="px-4 py-3 align-top">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span
+                      class="rounded-full px-2 py-0.5 text-xs font-medium"
+                      :class="account.schedulable ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'"
+                    >
+                      {{ account.schedulable ? '调度中' : '候选待拿号' }}
+                    </span>
+                    <span
+                      class="rounded-full px-2 py-0.5 text-xs font-medium"
+                      :class="runtimeStatusClass(account.status)"
+                    >
+                      {{ runtimeStatusLabel(account.status) }}
+                    </span>
+                  </div>
+                  <div v-if="accountGroupNames(account).length" class="mt-1.5 flex flex-wrap gap-1">
+                    <span
+                      v-for="name in accountGroupNames(account)"
+                      :key="name"
+                      class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-dark-700 dark:text-dark-300"
+                    >
+                      {{ name }}
+                    </span>
+                  </div>
+                  <div v-if="account.error_message" class="mt-1 max-w-xs truncate text-xs text-rose-600 dark:text-rose-400" :title="account.error_message">
+                    {{ account.error_message }}
+                  </div>
+                </td>
+                <td class="px-4 py-3 align-top text-right">
+                  <div class="inline-flex items-center justify-end gap-2">
+                    <button
+                      v-if="tab === 'candidate'"
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      :disabled="batchActing"
+                      @click="dispatchSelected([account.id])"
+                    >
+                      拿号入调度池
+                    </button>
+                    <button
+                      v-else
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      :disabled="batchActing"
+                      @click="parkSelected([account.id])"
+                    >
+                      移回候选池
+                    </button>
+                    <button type="button" class="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400" @click="openAccountDetail(account)">
+                      详情
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!accountsLoading && accounts.length === 0">
+                <td colspan="5" class="px-4 py-10 text-center text-sm text-gray-500">
+                  {{ tab === 'candidate' ? '候选池暂无待拿号账号' : '调度池暂无供号账号，请先从「候选池」拿号加入' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          v-if="accountTotal > pageSize"
+          v-model:page="accountPage"
+          :total="accountTotal"
+          :page-size="pageSize"
+          :show-page-size-selector="false"
+        />
+      </div>
+
+      <!-- Unified Settlement Pricing Tab -->
+      <div v-else-if="tab === 'pricing'" class="workspace-panel space-y-5">
+        <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">平台统一结算单价</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
+              单位为美元 / 百万 Token（USD / 1M Tokens）。用户无需填写报价，系统按此处配置的规则自动核算供号跑量与月度结算；未匹配到的模型自动回退至标准参考价。
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" @click="applyStarterPricing">填入常用模型模板</button>
+            <button type="button" class="btn btn-secondary btn-sm" @click="addPricingRow"><Plus :size="14" />添加规则</button>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="pricingSaving" @click="saveUnifiedPricing">
+              {{ pricingSaving ? '保存中...' : '保存统一单价' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="pricingError" role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
+          {{ pricingError }}
+        </div>
+
+        <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
+          <table class="w-full min-w-[820px] divide-y divide-gray-200 text-left text-sm dark:divide-dark-700">
+            <thead class="bg-gray-50 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50">
+              <tr>
+                <th class="px-3 py-3 w-32">平台</th>
+                <th class="px-3 py-3">模型匹配（逗号分隔，支持 * 通配）</th>
+                <th class="px-3 py-3 w-28">输入 $/1M</th>
+                <th class="px-3 py-3 w-28">输出 $/1M</th>
+                <th class="px-3 py-3 w-28">缓存写 $/1M</th>
+                <th class="px-3 py-3 w-28">缓存读 $/1M</th>
+                <th class="px-3 py-3 w-16 text-right">删除</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+              <tr v-for="(row, idx) in pricingRows" :key="idx">
+                <td class="px-3 py-2.5">
+                  <select v-model="row.platform" class="input h-9 text-xs">
+                    <option value="">通用</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Claude</option>
+                    <option value="gemini">Gemini</option>
+                  </select>
+                </td>
+                <td class="px-3 py-2.5">
+                  <input
+                    v-model="row.modelsText"
+                    type="text"
+                    class="input h-9 font-mono text-xs"
+                    placeholder="例如 gpt-5*, gpt-4.1-mini 或 *"
+                  />
+                </td>
+                <td class="px-3 py-2.5">
+                  <input v-model.number="row.input_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="0" />
+                </td>
+                <td class="px-3 py-2.5">
+                  <input v-model.number="row.output_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="0" />
+                </td>
+                <td class="px-3 py-2.5">
+                  <input v-model.number="row.cache_write_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="可选" />
+                </td>
+                <td class="px-3 py-2.5">
+                  <input v-model.number="row.cache_read_mtok" type="number" step="0.01" min="0" class="input h-9 text-xs" placeholder="可选" />
+                </td>
+                <td class="px-3 py-2.5 text-right">
+                  <button type="button" class="text-xs text-rose-600 hover:underline dark:text-rose-400" @click="pricingRows.splice(idx, 1)">
+                    移除
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!pricingLoading && pricingRows.length === 0">
+                <td colspan="7" class="px-4 py-8 text-center text-sm text-gray-500">
+                  尚未配置自定义统一单价（当前自动使用标准参考价）。可点击上方「填入常用模型模板」或「添加规则」进行统一配置。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Contributor Profiles Tab -->
+      <div v-else class="card overflow-x-auto">
         <table class="w-full min-w-[760px] divide-y divide-gray-200 dark:divide-dark-700">
           <thead class="bg-gray-50 dark:bg-dark-700/50">
             <tr>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">主体</th>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">用户</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">供号主体</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">账号邮箱</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">状态</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">备注</th>
               <th class="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">操作</th>
@@ -61,114 +398,67 @@
                 <div class="text-xs text-gray-500">{{ profile.contact_name }} {{ profile.contact_email }}</div>
               </td>
               <td class="px-4 py-3 text-sm text-gray-600 dark:text-dark-300">{{ profile.user?.email || profile.user_id }}</td>
-              <td class="px-4 py-3 text-sm">{{ statusLabel(profile.status) }}</td>
+              <td class="px-4 py-3 text-sm">{{ profileStatusLabel(profile.status) }}</td>
               <td class="px-4 py-3 text-sm text-gray-600 dark:text-dark-300">{{ profile.review_note || '-' }}</td>
               <td class="px-4 py-3 align-top text-right text-sm">
-                <div v-if="profile.status === 'pending'" class="flex justify-end gap-4 whitespace-nowrap">
-                  <button class="font-medium text-green-600 hover:text-green-700" @click="review(profile.id, 'approved')">通过</button>
-                  <button class="font-medium text-red-600 hover:text-red-700" @click="openRejectProfile(profile.id)">驳回</button>
+                <div class="flex justify-end gap-3 whitespace-nowrap">
+                  <RouterLink
+                    class="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    :to="{ path: '/admin/suppliers', query: { supplier_id: profile.id } }"
+                  >
+                    查看供号
+                  </RouterLink>
+                  <button
+                    v-if="profile.status !== 'approved'"
+                    class="font-medium text-green-600 hover:text-green-700"
+                    @click="reviewProfile(profile.id, 'approved')"
+                  >
+                    启用
+                  </button>
+                  <button
+                    v-if="profile.status !== 'rejected'"
+                    class="font-medium text-red-600 hover:text-red-700"
+                    @click="openRejectProfile(profile.id)"
+                  >
+                    暂停
+                  </button>
                 </div>
-                <span v-else class="text-gray-400 dark:text-dark-500">-</span>
               </td>
             </tr>
             <tr v-if="profiles.length === 0">
-              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500">暂无用户资料</td>
+              <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-500">暂无供号用户</td>
             </tr>
           </tbody>
         </table>
         <Pagination v-if="profileTotal > pageSize" v-model:page="profilePage" :total="profileTotal" :page-size="pageSize" :show-page-size-selector="false" />
       </div>
 
-      <div v-else class="workspace-panel">
-        <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div>
-            <h2 class="text-lg font-medium text-gray-900 dark:text-white">接入资源</h2>
-            <p class="mt-1 text-sm text-gray-500">批准后默认进入对应平台的统一调度池，管理员可在「调用密钥」使用统一 Key 调度所有用户的号池。</p>
-          </div>
-          <select v-model="accountStatus" class="input w-40">
-            <option value="pending">待审核</option>
-            <option value="approved">已通过</option>
-            <option value="rejected">已驳回</option>
-            <option value="returned">已退回修改</option>
-            <option value="">全部账号</option>
-          </select>
-        </div>
-
-        <div class="mt-4 overflow-hidden rounded-lg border border-gray-200 dark:border-dark-700">
-          <div class="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_120px_120px_90px] gap-3 bg-gray-50 px-4 py-3 text-xs font-medium uppercase text-gray-500 dark:bg-dark-700/50 max-lg:hidden">
-            <div>账号</div>
-            <div>提供者</div>
-            <div>账号状态</div>
-            <div>报价状态</div>
-            <div class="text-right">详情</div>
-          </div>
-          <div v-if="accounts.length" class="divide-y divide-gray-100 dark:divide-dark-700">
-            <button
-              v-for="account in accounts"
-              :key="account.id"
-              type="button"
-              class="grid w-full gap-3 px-4 py-3 text-left transition hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500/40 dark:hover:bg-dark-700/40 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1.2fr)_120px_120px_90px] lg:items-center"
-              @click="openAccountDetail(account)"
-            >
-              <div class="min-w-0">
-                <div class="flex min-w-0 items-center gap-2">
-                  <span class="truncate text-sm font-medium text-gray-900 dark:text-white">#{{ account.id }} {{ account.name }}</span>
-                  <span v-if="account.supplier_edit_request_status === 'pending'" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">退回申请</span>
-                </div>
-                <div class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
-                  <span>{{ platformLabel(account.platform) }} / {{ sourceLabel(account) }}</span>
-                  <span>{{ modelSummary(account) }}</span>
-                </div>
-              </div>
-              <div class="min-w-0 text-sm text-gray-600 dark:text-dark-300">
-                <div class="truncate">{{ account.supplier?.user?.username || account.supplier?.company_name || account.supplier_id || '-' }}</div>
-                <div class="truncate text-xs text-gray-500 dark:text-dark-400">{{ account.supplier?.user?.email || '-' }}</div>
-              </div>
-              <div>
-                <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="statusClass(account.approval_status || '')">
-                  {{ statusLabel(account.approval_status || '') }}
-                </span>
-              </div>
-              <div>
-                <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="pricingClass(pendingPricing(account.id)?.status || effectivePricing(account.id)?.status || scheduledPricing(account.id)?.status)">
-                  {{ pricingLabel(account.id) }}
-                </span>
-              </div>
-              <div class="text-right text-sm font-medium text-primary-600 dark:text-primary-400">查看</div>
-            </button>
-          </div>
-          <div v-else class="px-4 py-8 text-center text-sm text-gray-500">当前筛选条件下暂无资源</div>
-        </div>
-        <Pagination v-if="accountTotal > pageSize" v-model:page="accountPage" :total="accountTotal" :page-size="pageSize" :show-page-size-selector="false" />
-      </div>
       <div class="flex justify-end">
         <RouterLink to="/admin/supplier-settlements" class="workspace-tool">月度对账 <ArrowRight /></RouterLink>
       </div>
     </div>
 
-    <BaseDialog :show="showRejectProfileDialog" title="驳回用户资料" @close="closeRejectProfileDialog">
+    <!-- Suspend / Reject Profile Dialog -->
+    <BaseDialog :show="showRejectProfileDialog" title="暂停供号权限" @close="closeRejectProfileDialog">
       <div class="space-y-4">
-        <p class="text-sm text-gray-500 dark:text-dark-400">填写驳回原因后，这条待审核申请会从当前列表中移除。</p>
-        <textarea
-          v-model="rejectProfileReason"
-          class="input min-h-[120px]"
-          placeholder="请输入驳回原因"
-        />
+        <p class="text-sm text-gray-500 dark:text-dark-400">暂停后该用户将无法新增供号，历史跑量与月度结算单不受影响。</p>
+        <textarea v-model="rejectProfileReason" class="input min-h-[120px]" placeholder="请输入暂停原因" />
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">
           <button class="btn btn-secondary" @click="closeRejectProfileDialog">取消</button>
-          <button class="btn btn-primary" :disabled="!rejectProfileReason.trim()" @click="submitRejectProfile">确认驳回</button>
+          <button class="btn btn-primary" :disabled="!rejectProfileReason.trim()" @click="submitRejectProfile">确认暂停</button>
         </div>
       </template>
     </BaseDialog>
 
+    <!-- Account Detail & Custom Dispatch Dialog -->
     <BaseDialog
       :show="!!selectedAccount"
-      :title="selectedAccount ? `接入资源 #${selectedAccount.id}` : '接入资源详情'"
+      :title="selectedAccount ? `供号详情 #${selectedAccount.id}` : '供号详情'"
       width="wide"
       :z-index="40"
-      @close="closeAccountDetail"
+      @close="selectedAccount = null"
     >
       <div v-if="selectedAccount" class="space-y-5">
         <div class="grid gap-4 md:grid-cols-3">
@@ -178,162 +468,104 @@
             <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ platformLabel(selectedAccount.platform) }} / {{ sourceLabel(selectedAccount) }}</div>
           </div>
           <div>
-            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">提供者</div>
-            <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.company_name || selectedAccount.supplier_id || '-' }}</div>
+            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">供号用户</div>
+            <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.user?.username || selectedAccount.supplier?.company_name || '-' }}</div>
             <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.email || '-' }}</div>
-            <RouterLink v-if="selectedAccount.supplier?.user_id" class="mt-2 inline-block text-xs font-medium hover:underline"
-              :to="{ path: '/admin/provider-usage', query: { user_id: selectedAccount.supplier.user_id } }">
+            <RouterLink
+              v-if="selectedAccount.supplier?.user_id"
+              class="mt-1.5 inline-block text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+              :to="{ path: '/admin/provider-usage', query: { user_id: selectedAccount.supplier.user_id } }"
+            >
               查看用户跑量 ↗
             </RouterLink>
           </div>
           <div>
-            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">状态</div>
+            <div class="text-xs font-medium text-gray-500 dark:text-dark-400">池与运行状态</div>
             <div class="mt-2 flex flex-wrap gap-2">
-              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="statusClass(selectedAccount.approval_status || '')">资源{{ statusLabel(selectedAccount.approval_status || '') }}</span>
-              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="pricingClass(pendingPricing(selectedAccount.id)?.status || effectivePricing(selectedAccount.id)?.status || scheduledPricing(selectedAccount.id)?.status)">报价{{ pricingLabel(selectedAccount.id) }}</span>
+              <span
+                class="rounded-full px-2.5 py-1 text-xs font-medium"
+                :class="selectedAccount.schedulable ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'"
+              >
+                {{ selectedAccount.schedulable ? '调度池 · 运行中' : '候选池 · 待拿号' }}
+              </span>
+              <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="runtimeStatusClass(selectedAccount.status)">
+                {{ runtimeStatusLabel(selectedAccount.status) }}
+              </span>
             </div>
           </div>
         </div>
 
-        <div v-if="selectedAccount.reject_reason || selectedAccount.supplier_edit_request_status === 'pending'" class="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-          <div v-if="selectedAccount.reject_reason">驳回原因：{{ selectedAccount.reject_reason }}</div>
-          <div v-if="selectedAccount.supplier_edit_request_status === 'pending'">退回申请：{{ selectedAccount.supplier_edit_request_reason || '-' }}</div>
-        </div>
-        <div v-if="!canApproveSelectedAccount" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-          该用户的录入权限已暂停，请先核查用户资料。
-        </div>
-        <div v-if="accountDetailError" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
-          {{ accountDetailError }}
+        <div v-if="selectedAccount.error_message" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
+          异常信息：{{ selectedAccount.error_message }}
         </div>
 
         <div>
-          <h3 class="text-sm font-medium text-gray-900 dark:text-white">模型</h3>
-          <div v-if="selectedAccount.supported_models?.length" class="mt-2 flex flex-wrap gap-2">
-            <span v-for="model in selectedAccount.supported_models" :key="model" class="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-700 dark:bg-dark-700 dark:text-dark-300">{{ model }}</span>
+          <h3 class="text-sm font-medium text-gray-900 dark:text-white">支持模型</h3>
+          <div v-if="selectedAccount.supported_models?.length" class="mt-2 flex flex-wrap gap-1.5">
+            <span
+              v-for="model in selectedAccount.supported_models"
+              :key="model"
+              class="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-700 dark:bg-dark-700 dark:text-dark-300"
+            >
+              {{ model }}
+            </span>
           </div>
-          <p v-else class="mt-2 text-sm text-gray-500 dark:text-dark-400">未提交模型列表</p>
-          <p v-if="selectedAccount.authorized_at" class="mt-2 text-xs text-gray-500">授权时间 {{ formatDateTime(selectedAccount.authorized_at) }} · 并发 {{ selectedAccount.concurrency }}</p>
-          <p v-if="selectedAccount.expires_at" class="mt-2 text-xs text-amber-600">授权到期 {{ formatDateTime(new Date(selectedAccount.expires_at * 1000).toISOString()) }}</p>
-          <p v-if="selectedAccount.supplier_tested_at"  class="mt-2 text-xs text-green-600">测试通过：{{ formatDateTime(selectedAccount.supplier_tested_at) }}</p>
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(210px,1fr))]">
-          <div v-if="pendingPricing(selectedAccount.id)" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
-            <div class="font-medium">待审报价</div>
-            <div class="mt-2 whitespace-pre-line text-xs leading-5">{{ pricingSummary(pendingPricing(selectedAccount.id)) }}</div>
-            <div v-if="pendingPricing(selectedAccount.id)?.submit_note" class="mt-2 text-xs">说明：{{ pendingPricing(selectedAccount.id)?.submit_note }}</div>
-          </div>
-          <div v-if="effectivePricing(selectedAccount.id)" class="rounded-lg bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/20 dark:text-green-200">
-            <div class="font-medium">当前生效报价</div>
-            <div class="mt-2 whitespace-pre-line text-xs leading-5">{{ pricingSummary(effectivePricing(selectedAccount.id)) }}</div>
-          </div>
-          <div v-if="scheduledPricing(selectedAccount.id)" class="rounded-lg bg-blue-50 p-3 text-sm text-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
-            <div class="font-medium">待生效报价</div>
-            <div class="mt-2 text-xs">生效时间：{{ formatDateTime(scheduledPricing(selectedAccount.id)?.effective_at) }}</div>
-            <div class="mt-2 whitespace-pre-line text-xs leading-5">{{ pricingSummary(scheduledPricing(selectedAccount.id)) }}</div>
-          </div>
+          <p v-else class="mt-2 text-sm text-gray-500">使用平台默认模型列表</p>
+          <p class="mt-2 text-xs text-gray-500">
+            并发上限 {{ selectedAccount.concurrency }}
+            <span v-if="selectedAccount.supplier_tested_at"> · 连通性验证通过于 {{ formatDateTime(selectedAccount.supplier_tested_at) }}</span>
+            <span v-if="selectedAccount.expires_at"> · 授权截止 {{ formatDateTime(new Date(selectedAccount.expires_at * 1000).toISOString()) }}</span>
+          </p>
         </div>
 
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
-          <div class="flex flex-col gap-1">
-            <h3 class="text-sm font-medium text-gray-900 dark:text-white">批准与统一调度策略</h3>
-            <p class="text-xs text-gray-500 dark:text-dark-400">默认加入管理员的 {{ platformLabel(selectedAccount.platform) }} 统一调度池，便于使用统一 Key 调度所有用户的号池；也可按需多选或改选专属分组。</p>
-          </div>
-          <div v-if="platformGroups(selectedAccount.platform).length" class="mt-3">
-            <span class="text-xs font-medium text-gray-600 dark:text-dark-300">分配调度分组（支持多选）</span>
-            <div class="mt-2 flex flex-wrap gap-2">
-              <label
-                v-for="group in platformGroups(selectedAccount.platform)"
-                :key="group.id"
-                class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs dark:border-dark-600 dark:bg-dark-800"
-              >
-                <input
-                  v-model="accountDrafts[selectedAccount.id].group_ids"
-                  type="checkbox"
-                  :value="group.id"
-                  class="rounded border-gray-300 accent-neutral-900 dark:accent-neutral-100"
-                />
-                <span>{{ group.name }}</span>
-                <span class="text-[10px] text-gray-400">{{ group.supplier_profile_id ? '专属' : '统一池' }}</span>
-              </label>
-            </div>
+          <h3 class="text-sm font-medium text-gray-900 dark:text-white">调度分组与参数</h3>
+          <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
+            拿号入调度池时默认绑定 {{ platformLabel(selectedAccount.platform) }} 统一池分组，也可按需勾选其他分组并调整调度优先级或统计倍率。
+          </p>
+          <div v-if="platformGroups(selectedAccount.platform).length" class="mt-3 flex flex-wrap gap-2">
+            <label
+              v-for="group in platformGroups(selectedAccount.platform)"
+              :key="group.id"
+              class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs dark:border-dark-600 dark:bg-dark-800"
+            >
+              <input v-model="detailDraft.group_ids" type="checkbox" :value="group.id" class="rounded border-gray-300" />
+              <span>{{ group.name }}</span>
+              <span class="text-[10px] text-gray-400">{{ group.supplier_profile_id ? '专属' : '统一池' }}</span>
+            </label>
           </div>
           <div class="mt-3 grid gap-3 md:grid-cols-2">
             <label class="block">
               <span class="text-xs font-medium text-gray-600 dark:text-dark-300">调度优先级</span>
-              <input
-                v-model.number="accountDrafts[selectedAccount.id].priority"
-                class="input mt-1"
-                placeholder="50"
-                type="number"
-              />
-              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">数字越小越优先，默认 50。</span>
+              <input v-model.number="detailDraft.priority" class="input mt-1" type="number" placeholder="50" />
             </label>
             <label class="block">
-              <span class="text-xs font-medium text-gray-600 dark:text-dark-300">计费倍率</span>
-              <input
-                v-model.number="accountDrafts[selectedAccount.id].rate_multiplier"
-                class="input mt-1"
-                placeholder="1"
-                type="number"
-                step="0.01"
-              />
-              <span class="mt-1 block text-[11px] leading-4 text-gray-500 dark:text-dark-400">账号成本统计倍率，1 为原价，0 为不计费。</span>
+              <span class="text-xs font-medium text-gray-600 dark:text-dark-300">成本统计倍率</span>
+              <input v-model.number="detailDraft.rate_multiplier" class="input mt-1" type="number" step="0.01" placeholder="1" />
             </label>
           </div>
         </div>
       </div>
+
       <template #footer>
         <div v-if="selectedAccount" class="flex flex-wrap justify-end gap-2">
-          <button class="btn btn-secondary" @click="closeAccountDetail">关闭</button>
-          <template v-if="selectedAccount.approval_status === 'pending' && selectedAccount.supplier_edit_request_status !== 'pending'">
-            <button
-              class="btn btn-primary"
-              :disabled="accountApproving || !canApproveSelectedAccount || !pendingPricing(selectedAccount.id) || !!(selectedAccount.expires_at && selectedAccount.expires_at * 1000 <= Date.now())"
-              @click="approveAccount(selectedAccount)"
-            >
-              {{ accountApproving ? '批准中...' : '批准账号及报价' }}
-            </button>
-            <button class="btn btn-secondary text-red-600 hover:text-red-700" @click="rejectAccount(selectedAccount)">驳回账号</button>
-          </template>
-          <button v-if="selectedAccount.approval_status === 'approved' && selectedAccount.schedulable && selectedAccount.group_ids?.length"
-            class="btn btn-primary" @click="createKey(selectedAccount)"><KeyRound />创建调用 Key</button>
-          <template v-if="selectedAccount.approval_status === 'approved' && pendingPricing(selectedAccount.id) && selectedAccount.supplier_edit_request_status !== 'pending'">
-            <button class="btn btn-primary" :disabled="pricingApproving" @click="approvePricing(selectedAccount)">
-              {{ pricingApproving ? '批准中...' : '批准报价' }}
-            </button>
-            <button class="btn btn-secondary text-rose-600 hover:text-rose-700" @click="rejectPricing(selectedAccount)">拒绝报价</button>
-          </template>
-          <template v-if="selectedAccount.supplier_edit_request_status === 'pending'">
-            <button class="btn btn-primary" @click="returnAccount(selectedAccount)">批准退回</button>
-            <button class="btn btn-secondary text-amber-600 hover:text-amber-700" @click="rejectEditRequest(selectedAccount)">驳回退回</button>
-          </template>
-        </div>
-      </template>
-    </BaseDialog>
-
-    <BaseDialog :show="accountActionDialog.show" :title="activeAccountAction.title" @close="closeAccountActionDialog">
-      <div class="space-y-4">
-        <p class="text-sm text-gray-500 dark:text-dark-400">{{ activeAccountAction.description }}</p>
-        <div v-if="accountActionDialog.account" class="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-dark-900/40 dark:text-dark-300">
-          #{{ accountActionDialog.account.id }} {{ accountActionDialog.account.name }}
-        </div>
-        <textarea
-          v-model="accountActionDialog.note"
-          class="input min-h-[120px]"
-          :placeholder="activeAccountAction.placeholder"
-        />
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <button class="btn btn-secondary" :disabled="accountActionDialog.submitting" @click="closeAccountActionDialog">取消</button>
+          <button class="btn btn-secondary" @click="selectedAccount = null">关闭</button>
           <button
+            v-if="!selectedAccount.schedulable"
             class="btn btn-primary"
-            :disabled="accountActionDialog.submitting || accountActionNoteInvalid"
-            @click="submitAccountAction"
+            :disabled="batchActing"
+            @click="dispatchFromDetail"
           >
-            {{ accountActionDialog.submitting ? '处理中...' : activeAccountAction.confirmText }}
+            {{ batchActing ? '处理中...' : '拿号入调度池' }}
           </button>
+          <template v-else>
+            <button class="btn btn-secondary" :disabled="batchActing" @click="parkSelected([selectedAccount.id], true)">
+              移回候选池
+            </button>
+            <button class="btn btn-primary" @click="goCreateKey(selectedAccount)">
+              <KeyRound :size="14" />调用密钥
+            </button>
+          </template>
         </div>
       </template>
     </BaseDialog>
@@ -342,161 +574,172 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowRight, CheckCircle2, KeyRound } from '@lucide/vue'
+import { ArrowRight, CheckCircle2, KeyRound, Plus, RefreshCw } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import OAuthReview from './components/OAuthReview.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
-import type { Account, AdminGroup } from '@/types'
+import type { Account, AdminGroup, ChannelModelPricing } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
-import type { SupplierAccountPricingRevision } from '@/api/supplier'
+import { perTokenToMTok } from '@/utils/supplierPricing'
+
+type AdminSupplierTab = 'candidate' | 'dispatch' | 'pricing' | 'profiles'
+
+interface UnifiedPricingRow {
+  platform: string
+  modelsText: string
+  input_mtok: number | null
+  output_mtok: number | null
+  cache_write_mtok: number | null
+  cache_read_mtok: number | null
+}
 
 const appStore = useAppStore()
 const router = useRouter()
 const route = useRoute()
+
 const selectedSupplier = computed(() => {
   const id = Number(route.query.supplier_id)
   return Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
-const tab = ref<'accounts' | 'oauth' | 'profiles'>(route.query.tab === 'oauth' ? 'oauth' : 'accounts')
-const lastApproved = ref<Account | null>(null)
 
-function sourceLabel(account: Account) {
-  if (account.connection_kind === 'oauth') return '账号授权 · OAuth'
-  if (account.connection_kind === 'service_account') return '服务账号（旧版密钥）'
-  if (account.connection_kind === 'api') return 'API Key'
-  return account.type
+const initialTab = (): AdminSupplierTab => {
+  const raw = route.query.tab
+  if (raw === 'dispatch' || raw === 'pricing' || raw === 'profiles' || raw === 'candidate') return raw
+  return 'candidate'
 }
 
-function createKey(account: Account) {
-  const group = account.group_ids?.[0]
-  if (!group) {
-    void router.push({ path: '/keys', query: { pool: 'all' } })
-    return
-  }
-  void router.push({ path: '/keys', query: { group } })
-}
-
+const tab = ref<AdminSupplierTab>(initialTab())
 const pageSize = 20
-const profilePage = ref(1)
-const profileTotal = ref(0)
+
+// Pool policy
+const autoDispatch = ref(false)
+const policySaving = ref(false)
+
+// Accounts list (candidate / dispatch)
+const accounts = ref<Account[]>([])
 const accountPage = ref(1)
 const accountTotal = ref(0)
-let profileSeq = 0
+const accountsLoading = ref(false)
+const accountPlatform = ref('')
+const accountSearch = ref('')
+const selectedAccountIds = ref<number[]>([])
+const batchTargetGroupId = ref<number>(0)
+const batchActing = ref(false)
+const lastBatchNotice = ref('')
 let accountSeq = 0
-const profiles = ref<SupplierProfile[]>([])
-const status = ref<SupplierStatus | ''>('pending')
-const accountStatus = ref<'' | 'pending' | 'approved' | 'rejected' | 'returned'>(selectedSupplier.value ? '' : 'pending')
-const accounts = ref<Account[]>([])
+
+// Groups
 const allGroups = ref<AdminGroup[]>([])
-const accountDrafts = reactive<Record<number, { priority?: number; rate_multiplier?: number; group_ids: number[] }>>({})
-const revisionsByAccount = reactive<Record<number, SupplierAccountPricingRevision[]>>({})
+const groupNameById = computed(() => {
+  const map = new Map<number, string>()
+  for (const g of allGroups.value) map.set(g.id, g.name)
+  return map
+})
+
+// Account detail dialog
 const selectedAccount = ref<Account | null>(null)
-const accountApproving = ref(false)
-const pricingApproving = ref(false)
-const accountDetailError = ref('')
+const detailDraft = reactive<{ group_ids: number[]; priority?: number; rate_multiplier?: number }>({
+  group_ids: [],
+  priority: 50,
+  rate_multiplier: 1
+})
+
+// Unified pricing tab
+const pricingRows = ref<UnifiedPricingRow[]>([])
+const pricingLoading = ref(false)
+const pricingSaving = ref(false)
+const pricingError = ref('')
+
+// Profiles tab
+const profiles = ref<SupplierProfile[]>([])
+const profilePage = ref(1)
+const profileTotal = ref(0)
+const profileStatus = ref<SupplierStatus | ''>('')
 const showRejectProfileDialog = ref(false)
 const rejectProfileId = ref<number | null>(null)
 const rejectProfileReason = ref('')
+let profileSeq = 0
 
-type AccountActionKind = 'reject-account' | 'return-account' | 'reject-edit-request' | 'approve-pricing' | 'reject-pricing'
+const allPageSelected = computed(() =>
+  accounts.value.length > 0 && accounts.value.every(acc => selectedAccountIds.value.includes(acc.id))
+)
+const somePageSelected = computed(() =>
+  accounts.value.some(acc => selectedAccountIds.value.includes(acc.id))
+)
 
-interface AccountActionConfig {
-  title: string
-  description: string
-  placeholder: string
-  confirmText: string
-  noteRequired: boolean
-}
+const selectedAccounts = computed(() =>
+  accounts.value.filter(acc => selectedAccountIds.value.includes(acc.id))
+)
 
-const accountActionConfigs: Record<AccountActionKind, AccountActionConfig> = {
-  'reject-account': {
-    title: '驳回接入资源',
-    description: '填写驳回原因后，这个账号会从待审核列表中移除。',
-    placeholder: '请输入账号驳回原因',
-    confirmText: '确认驳回',
-    noteRequired: true
-  },
-  'return-account': {
-    title: '批准退回修改',
-    description: '用户将可以重新编辑并提交这个账号。',
-    placeholder: '请输入退回修改备注，可留空',
-    confirmText: '确认退回',
-    noteRequired: false
-  },
-  'reject-edit-request': {
-    title: '驳回退回申请',
-    description: '用户的退回修改申请会被驳回，账号保持当前状态。',
-    placeholder: '请输入驳回原因，可留空',
-    confirmText: '确认驳回',
-    noteRequired: false
-  },
-  'approve-pricing': {
-    title: '批准资源报价',
-    description: '批准后报价会按生效时间启用；生效前仍使用原报价计费。',
-    placeholder: '请输入报价审核备注，可留空',
-    confirmText: '批准报价',
-    noteRequired: false
-  },
-  'reject-pricing': {
-    title: '拒绝资源报价',
-    description: '拒绝后这次报价不会生效，当前价格保持不变。',
-    placeholder: '请输入拒绝原因',
-    confirmText: '拒绝报价',
-    noteRequired: true
+const batchGroupOptions = computed(() => {
+  const platforms = new Set(selectedAccounts.value.map(acc => acc.platform))
+  if (platforms.size !== 1) return []
+  const onlyPlatform = [...platforms][0]
+  return platformGroups(onlyPlatform)
+})
+
+watch(batchGroupOptions, options => {
+  if (!options.some(g => g.id === batchTargetGroupId.value)) {
+    batchTargetGroupId.value = 0
+  }
+})
+
+function switchTab(next: AdminSupplierTab) {
+  tab.value = next
+  selectedAccountIds.value = []
+  lastBatchNotice.value = ''
+  if (next === 'pricing' && pricingRows.value.length === 0) {
+    void loadUnifiedPricing()
   }
 }
 
-const accountActionDialog = reactive<{
-  show: boolean
-  kind: AccountActionKind | null
-  account: Account | null
-  note: string
-  submitting: boolean
-}>({
-  show: false,
-  kind: null,
-  account: null,
-  note: '',
-  submitting: false
-})
-
-const activeAccountAction = computed<AccountActionConfig>(() => {
-  if (accountActionDialog.kind) return accountActionConfigs[accountActionDialog.kind]
-  return accountActionConfigs['approve-pricing']
-})
-
-const accountActionNoteInvalid = computed(() => activeAccountAction.value.noteRequired && !accountActionDialog.note.trim())
-const canApproveSelectedAccount = computed(() => {
-  const supplier = selectedAccount.value?.supplier
-  return !supplier || supplier.status === 'approved' || (supplier.status === 'pending' && supplier.account_submission_enabled === true)
-})
-
-function statusLabel(value: string): string {
-  return ({ pending: '待审核', approved: '已通过', rejected: '已驳回', returned: '已退回修改' } as Record<string, string>)[value] || value
-}
-
-function statusClass(value: string) {
-  if (value === 'approved') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-  if (value === 'rejected') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (value === 'returned') return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-  if (value === 'pending') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300'
+function toggleSelectAllPage() {
+  if (allPageSelected.value) {
+    selectedAccountIds.value = []
+  } else {
+    selectedAccountIds.value = accounts.value.map(acc => acc.id)
+  }
 }
 
 function platformLabel(value: string) {
-  return ({ anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', antigravity: 'Antigravity' } as Record<string, string>)[value] || value
+  return ({ anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', antigravity: 'Antigravity' } as Record<string, string>)[value] || value
+}
+
+function sourceLabel(account: Account) {
+  if (account.type === 'setup-token') return 'Setup Token'
+  if (account.connection_kind === 'oauth' || account.type === 'oauth') return 'OAuth'
+  if (account.connection_kind === 'api' || account.type === 'apikey') return 'API Key'
+  return account.type
+}
+
+function runtimeStatusLabel(status?: string) {
+  return ({ active: '正常', error: '异常', inactive: '停用' } as Record<string, string>)[status || ''] || (status || '-')
+}
+
+function runtimeStatusClass(status?: string) {
+  if (status === 'active') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+  if (status === 'error') return 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'
+}
+
+function profileStatusLabel(status: string) {
+  return ({ approved: '已启用', pending: '待审核', rejected: '已暂停' } as Record<string, string>)[status] || status
 }
 
 function modelSummary(account: Account) {
-  const count = account.supported_models?.length || 0
-  if (count === 0) return '未提交模型'
-  return `${count} 个模型`
+  const models = account.supported_models || []
+  if (!models.length) return '默认模型'
+  if (models.length <= 3) return models.join(', ')
+  return `${models.slice(0, 3).join(', ')} 等 ${models.length} 个模型`
 }
 
+function accountGroupNames(account: Account): string[] {
+  const ids = account.group_ids || []
+  return ids.map(id => groupNameById.value.get(id) || `分组 #${id}`)
+}
 
 function platformGroups(platform: string) {
   return allGroups.value
@@ -516,27 +759,249 @@ function defaultUnifiedGroupIds(platform: string): number[] {
   return candidate ? [candidate.id] : []
 }
 
+function formatDateTime(value?: string | null) {
+  if (!value) return '-'
+  return new Date(value).toLocaleString()
+}
+
+function apiErrorMessage(err: any, fallback: string) {
+  return err?.response?.data?.message || err?.response?.data?.detail || err?.message || fallback
+}
+
+async function loadPoolPolicy() {
+  try {
+    const res = await adminAPI.suppliers.getPoolPolicy()
+    autoDispatch.value = Boolean(res.auto_dispatch)
+  } catch {
+    // Keep default
+  }
+}
+
+async function toggleAutoDispatch() {
+  policySaving.value = true
+  try {
+    const next = !autoDispatch.value
+    const res = await adminAPI.suppliers.setPoolPolicy(next)
+    autoDispatch.value = Boolean(res.auto_dispatch)
+    appStore.showSuccess(autoDispatch.value ? '已开启：新提交账号将直通调度池' : '已切换：新提交账号将先进入候选池')
+  } catch (err) {
+    appStore.showError(apiErrorMessage(err, '更新入池策略失败'))
+  } finally {
+    policySaving.value = false
+  }
+}
+
 async function loadGroups() {
   try {
     allGroups.value = await adminAPI.groups.getAll()
-    for (const account of accounts.value) {
-      if (account.approval_status === 'pending' && accountDrafts[account.id] && accountDrafts[account.id].group_ids.length === 0) {
-        accountDrafts[account.id].group_ids = defaultUnifiedGroupIds(account.platform)
-      }
-    }
   } catch {
     allGroups.value = []
   }
 }
 
-onMounted(() => {
-  void loadGroups()
-})
+async function loadAccounts() {
+  if (tab.value !== 'candidate' && tab.value !== 'dispatch') return
+  const seq = ++accountSeq
+  accountsLoading.value = true
+  try {
+    const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, '', selectedSupplier.value, {
+      pool: tab.value,
+      platform: accountPlatform.value || undefined,
+      search: accountSearch.value || undefined
+    })
+    if (seq !== accountSeq) return
+    accountTotal.value = data.total
+    if (accountPage.value > 1 && !data.items.length) {
+      accountPage.value--
+      return
+    }
+    accounts.value = data.items
+    selectedAccountIds.value = selectedAccountIds.value.filter(id => data.items.some(item => item.id === id))
+  } catch (err) {
+    if (seq === accountSeq) appStore.showError(apiErrorMessage(err, '供号池列表加载失败'))
+  } finally {
+    if (seq === accountSeq) accountsLoading.value = false
+  }
+}
 
+async function dispatchSelected(ids: number[], custom?: { group_ids?: number[]; priority?: number; rate_multiplier?: number }) {
+  if (!ids.length || batchActing.value) return
+  batchActing.value = true
+  try {
+    const groupIds = custom?.group_ids?.length
+      ? custom.group_ids
+      : batchTargetGroupId.value > 0
+        ? [batchTargetGroupId.value]
+        : undefined
+    const res = await adminAPI.suppliers.dispatchAccounts({
+      account_ids: ids,
+      group_ids: groupIds,
+      priority: custom?.priority,
+      rate_multiplier: custom?.rate_multiplier
+    })
+    selectedAccountIds.value = []
+    lastBatchNotice.value = `已成功拿号 ${res.updated} 个进入统一调度池，现在可用全号池 Key 统一调用。`
+    appStore.showSuccess(`已将 ${res.updated} 个账号拿号加入调度池`)
+    await loadAccounts()
+  } catch (err) {
+    appStore.showError(apiErrorMessage(err, '拿号入调度池失败'))
+  } finally {
+    batchActing.value = false
+  }
+}
+
+async function parkSelected(ids: number[], closeDetail = false) {
+  if (!ids.length || batchActing.value) return
+  batchActing.value = true
+  try {
+    const res = await adminAPI.suppliers.parkAccounts(ids)
+    selectedAccountIds.value = []
+    if (closeDetail) selectedAccount.value = null
+    lastBatchNotice.value = `已将 ${res.updated} 个账号移回候选池，已暂停调度分配。`
+    appStore.showSuccess(`已移回候选池（${res.updated} 个）`)
+    await loadAccounts()
+  } catch (err) {
+    appStore.showError(apiErrorMessage(err, '移回候选池失败'))
+  } finally {
+    batchActing.value = false
+  }
+}
+
+function openAccountDetail(account: Account) {
+  const existingGroups = account.group_ids ?? []
+  detailDraft.group_ids = existingGroups.length ? [...existingGroups] : defaultUnifiedGroupIds(account.platform)
+  detailDraft.priority = account.priority ?? 50
+  detailDraft.rate_multiplier = account.rate_multiplier ?? 1
+  selectedAccount.value = account
+}
+
+async function dispatchFromDetail() {
+  if (!selectedAccount.value) return
+  await dispatchSelected([selectedAccount.value.id], {
+    group_ids: detailDraft.group_ids,
+    priority: detailDraft.priority,
+    rate_multiplier: detailDraft.rate_multiplier
+  })
+  selectedAccount.value = null
+}
+
+function goCreateKey(account: Account) {
+  const group = account.group_ids?.[0]
+  if (!group) {
+    void router.push({ path: '/keys', query: { pool: 'all' } })
+    return
+  }
+  void router.push({ path: '/keys', query: { group } })
+}
+
+// Unified Pricing
+async function loadUnifiedPricing() {
+  pricingLoading.value = true
+  pricingError.value = ''
+  try {
+    const res = await adminAPI.suppliers.getDefaultPricing()
+    pricingRows.value = (Array.isArray(res) ? res : []).map(item => ({
+      platform: item.platform || '',
+      modelsText: (item.models || []).join(', '),
+      input_mtok: perTokenToMTok(item.input_price),
+      output_mtok: perTokenToMTok(item.output_price),
+      cache_write_mtok: perTokenToMTok(item.cache_write_price),
+      cache_read_mtok: perTokenToMTok(item.cache_read_price)
+    }))
+  } catch (err) {
+    pricingError.value = apiErrorMessage(err, '加载统一结算单价失败')
+  } finally {
+    pricingLoading.value = false
+  }
+}
+
+function addPricingRow() {
+  pricingRows.value.push({
+    platform: 'openai',
+    modelsText: '',
+    input_mtok: null,
+    output_mtok: null,
+    cache_write_mtok: null,
+    cache_read_mtok: null
+  })
+}
+
+function applyStarterPricing() {
+  const presets: UnifiedPricingRow[] = [
+    { platform: 'openai', modelsText: 'gpt-5*, codex*', input_mtok: 1.25, output_mtok: 10, cache_write_mtok: null, cache_read_mtok: 0.125 },
+    { platform: 'openai', modelsText: 'gpt-4.1*, o3*, o4*', input_mtok: 2, output_mtok: 8, cache_write_mtok: null, cache_read_mtok: 0.5 },
+    { platform: 'anthropic', modelsText: 'claude-sonnet-*', input_mtok: 3, output_mtok: 15, cache_write_mtok: 3.75, cache_read_mtok: 0.3 },
+    { platform: 'anthropic', modelsText: 'claude-opus-*', input_mtok: 15, output_mtok: 75, cache_write_mtok: 18.75, cache_read_mtok: 1.5 },
+    { platform: 'anthropic', modelsText: 'claude-haiku-*', input_mtok: 0.8, output_mtok: 4, cache_write_mtok: 1, cache_read_mtok: 0.08 },
+    { platform: 'gemini', modelsText: 'gemini-2.5-pro*, gemini-3*', input_mtok: 1.25, output_mtok: 10, cache_write_mtok: null, cache_read_mtok: 0.31 },
+    { platform: 'gemini', modelsText: 'gemini-2.5-flash*', input_mtok: 0.3, output_mtok: 2.5, cache_write_mtok: null, cache_read_mtok: 0.075 }
+  ]
+  const existingKeys = new Set(pricingRows.value.map(r => `${r.platform}:${r.modelsText.trim()}`))
+  for (const preset of presets) {
+    if (!existingKeys.has(`${preset.platform}:${preset.modelsText}`)) {
+      pricingRows.value.push({ ...preset })
+    }
+  }
+}
+
+function toPerToken(val: number | null): number | null {
+  if (val == null || !Number.isFinite(val) || val <= 0) return null
+  return val / 1_000_000
+}
+
+async function saveUnifiedPricing() {
+  pricingError.value = ''
+  const payload: ChannelModelPricing[] = []
+  for (let i = 0; i < pricingRows.value.length; i++) {
+    const row = pricingRows.value[i]
+    const models = row.modelsText
+      .split(/[,，\s]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    if (!models.length) {
+      pricingError.value = `第 ${i + 1} 行请填写至少一个模型名称或通配符（如 *）`
+      return
+    }
+    const vals = [row.input_mtok, row.output_mtok, row.cache_write_mtok, row.cache_read_mtok]
+    if (vals.some(v => v != null && (!Number.isFinite(v) || v < 0))) {
+      pricingError.value = `第 ${i + 1} 行单价不能为负数`
+      return
+    }
+    if (!vals.some(v => v != null && v > 0)) {
+      pricingError.value = `第 ${i + 1} 行至少需要填写一项大于 0 的单价`
+      return
+    }
+    payload.push({
+      platform: row.platform,
+      models,
+      billing_mode: 'token',
+      input_price: toPerToken(row.input_mtok),
+      output_price: toPerToken(row.output_mtok),
+      cache_write_price: toPerToken(row.cache_write_mtok),
+      cache_read_price: toPerToken(row.cache_read_mtok),
+      image_output_price: null,
+      per_request_price: null,
+      intervals: []
+    })
+  }
+  pricingSaving.value = true
+  try {
+    await adminAPI.suppliers.setDefaultPricing(payload)
+    appStore.showSuccess('平台统一结算单价已保存并立即生效')
+  } catch (err) {
+    const msg = apiErrorMessage(err, '保存统一单价失败')
+    pricingError.value = msg
+    appStore.showError(msg)
+  } finally {
+    pricingSaving.value = false
+  }
+}
+
+// Profiles
 async function loadProfiles() {
   const seq = ++profileSeq
   try {
-    const data = await adminAPI.suppliers.listProfiles(profilePage.value, pageSize, status.value)
+    const data = await adminAPI.suppliers.listProfiles(profilePage.value, pageSize, profileStatus.value)
     if (seq !== profileSeq) return
     profileTotal.value = data.total
     if (profilePage.value > 1 && !data.items.length) {
@@ -545,50 +1010,17 @@ async function loadProfiles() {
     }
     profiles.value = data.items
   } catch (err) {
-    if (seq === profileSeq) appStore.showError(apiErrorMessage(err, '用户资料加载失败'))
+    if (seq === profileSeq) appStore.showError(apiErrorMessage(err, '供号用户加载失败'))
   }
 }
 
-async function loadAccounts() {
-  const seq = ++accountSeq
-  try {
-    const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, accountStatus.value, selectedSupplier.value)
-    if (seq !== accountSeq) return
-    accountTotal.value = data.total
-    if (accountPage.value > 1 && !data.items.length) {
-      accountPage.value--
-      return
-    }
-    if (lastApproved.value && !data.items.some(item => item.id === lastApproved.value?.id) && accountStatus.value === 'approved') {
-      lastApproved.value = null
-    }
-    for (const account of data.items) {
-      revisionsByAccount[account.id] = account.pricing_revisions ?? []
-      const existingGroups = account.group_ids ?? []
-      accountDrafts[account.id] = {
-        priority: account.priority,
-        rate_multiplier: account.rate_multiplier,
-        group_ids: existingGroups.length
-          ? [...existingGroups]
-          : account.approval_status === 'pending'
-            ? defaultUnifiedGroupIds(account.platform)
-            : []
-      }
-    }
-    accounts.value = data.items
-  } catch (err) {
-    if (seq === accountSeq) appStore.showError(apiErrorMessage(err, '接入资源加载失败'))
-  }
-}
-
-
-async function review(id: number, nextStatus: SupplierStatus, reviewNote = '') {
+async function reviewProfile(id: number, nextStatus: SupplierStatus, reviewNote = '') {
   try {
     await adminAPI.suppliers.reviewProfile(id, nextStatus, reviewNote)
-    appStore.showSuccess('用户资料已更新')
+    appStore.showSuccess('供号用户状态已更新')
     await loadProfiles()
-  } catch (err: any) {
-    appStore.showError(err?.response?.data?.message || err?.message || '操作失败')
+  } catch (err) {
+    appStore.showError(apiErrorMessage(err, '操作失败'))
   }
 }
 
@@ -609,233 +1041,22 @@ async function submitRejectProfile() {
   const targetId = rejectProfileId.value
   const reason = rejectProfileReason.value.trim()
   closeRejectProfileDialog()
-  await review(targetId, 'rejected', reason)
+  await reviewProfile(targetId, 'rejected', reason)
 }
 
-async function approveAccount(account: Account) {
-  const draft = accountDrafts[account.id] || { group_ids: [] }
-  accountDetailError.value = ''
-  if (!(account.supplier?.account_submission_enabled === true || account.supplier?.status === 'approved')) {
-    accountDetailError.value = '该用户的录入权限已暂停，请先核查用户资料。'
-    return
-  }
-  accountApproving.value = true
-  try {
-    lastApproved.value = await adminAPI.suppliers.approveAccount(account.id, {
-      group_ids: draft.group_ids?.length ? draft.group_ids : undefined,
-      priority: draft.priority,
-      rate_multiplier: draft.rate_multiplier,
-      schedulable: true
-    })
-    appStore.showSuccess('账号已批准并进入统一调度池')
-    await loadAccounts()
-    await loadGroups()
-    if (selectedAccount.value?.id === account.id) {
-      selectedAccount.value = null
-    }
-  } catch (err: any) {
-    const message = apiErrorMessage(err, '账号批准失败')
-    accountDetailError.value = message
-    appStore.showError(message)
-  } finally {
-    accountApproving.value = false
-  }
-}
-
-function openAccountDetail(account: Account) {
-  accountDetailError.value = ''
-  if (!accountDrafts[account.id]) {
-    const existingGroups = account.group_ids ?? []
-    accountDrafts[account.id] = {
-      priority: account.priority,
-      rate_multiplier: account.rate_multiplier,
-      group_ids: existingGroups.length
-        ? [...existingGroups]
-        : account.approval_status === 'pending'
-          ? defaultUnifiedGroupIds(account.platform)
-          : []
-    }
-  }
-  selectedAccount.value = account
-}
-
-function closeAccountDetail() {
-  selectedAccount.value = null
-}
-
-function rejectAccount(account: Account) {
-  openAccountActionDialog('reject-account', account)
-}
-
-function returnAccount(account: Account) {
-  openAccountActionDialog('return-account', account)
-}
-
-function rejectEditRequest(account: Account) {
-  openAccountActionDialog('reject-edit-request', account)
-}
-
-function pendingPricing(accountId: number) {
-  return revisionsByAccount[accountId]?.find(revision => revision.status === 'pending')
-}
-
-function effectivePricing(accountId: number) {
-  return revisionsByAccount[accountId]?.find(revision => isRevisionActive(revision))
-}
-
-function scheduledPricing(accountId: number) {
-  return revisionsByAccount[accountId]?.find(revision => isRevisionScheduled(revision))
-}
-
-function pricingLabel(accountId: number) {
-  if (pendingPricing(accountId)) return '待审核'
-  if (effectivePricing(accountId)) return '已生效'
-  if (scheduledPricing(accountId)) return '待生效'
-  if (revisionsByAccount[accountId]?.some(revision => revision.status === 'rejected')) return '已拒绝'
-  return '未提交'
-}
-
-function pricingClass(status?: string) {
-  if (status === 'approved') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-  if (status === 'rejected') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (status === 'pending') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300'
-}
-
-function perTokenToMTok(value?: number | null) {
-  if (value == null || value <= 0) return 0
-  return Number((value * 1_000_000).toFixed(6))
-}
-
-function pricingSummary(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.pricing?.length) return '-'
-  return revision.pricing.map(item => {
-    const models = Array.isArray(item.models) ? item.models : []
-    const model = models.length ? models.join('/') : '-'
-    return `${model}: 输入 $${perTokenToMTok(item.input_price)}, 输出 $${perTokenToMTok(item.output_price)} / MTok`
-  }).join('\n')
-}
-
-function isRevisionActive(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.effective_at || revision.status !== 'approved') return false
-  return new Date(revision.effective_at).getTime() <= Date.now()
-}
-
-function isRevisionScheduled(revision?: SupplierAccountPricingRevision) {
-  if (!revision?.effective_at || revision.status !== 'approved') return false
-  return new Date(revision.effective_at).getTime() > Date.now()
-}
-
-function formatDateTime(value?: string | null) {
-  if (!value) return '-'
-  return new Date(value).toLocaleString()
-}
-
-async function approvePricing(account: Account) {
-  const revision = pendingPricing(account.id)
-  accountDetailError.value = ''
-  if (!revision) {
-    accountDetailError.value = '未找到待审核报价'
-    appStore.showError('未找到待审核报价')
-    return
-  }
-  pricingApproving.value = true
-  try {
-    await adminAPI.suppliers.approvePricingRevision(revision.id, '')
-    appStore.showSuccess('资源报价已批准，将按生效时间启用')
-    await loadAccounts()
-    if (selectedAccount.value?.id === account.id) {
-      selectedAccount.value = null
-    }
-  } catch (err: any) {
-    const message = apiErrorMessage(err, '报价批准失败')
-    accountDetailError.value = message
-    appStore.showError(message)
-  } finally {
-    pricingApproving.value = false
-  }
-}
-
-function rejectPricing(account: Account) {
-  openAccountActionDialog('reject-pricing', account)
-}
-
-function openAccountActionDialog(kind: AccountActionKind, account: Account) {
-  accountActionDialog.kind = kind
-  accountActionDialog.account = account
-  accountActionDialog.note = ''
-  accountActionDialog.show = true
-}
-
-function closeAccountActionDialog() {
-  if (accountActionDialog.submitting) return
-  accountActionDialog.show = false
-  accountActionDialog.kind = null
-  accountActionDialog.account = null
-  accountActionDialog.note = ''
-}
-
-async function submitAccountAction() {
-  const account = accountActionDialog.account
-  const kind = accountActionDialog.kind
-  if (!account || !kind || accountActionNoteInvalid.value) return
-
-  const note = accountActionDialog.note.trim()
-  accountActionDialog.submitting = true
-  try {
-    if (kind === 'reject-account') {
-      await adminAPI.suppliers.rejectAccount(account.id, note)
-      appStore.showSuccess('账号已驳回')
-    } else if (kind === 'return-account') {
-      await adminAPI.suppliers.returnAccountForEdit(account.id, note)
-      appStore.showSuccess('账号已退回用户修改')
-    } else if (kind === 'reject-edit-request') {
-      await adminAPI.suppliers.rejectAccountEditRequest(account.id, note)
-      appStore.showSuccess('退回修改申请已驳回')
-    } else if (kind === 'approve-pricing') {
-      const revision = pendingPricing(account.id)
-      if (!revision) {
-        appStore.showError('未找到待审核报价')
-        return
-      }
-      await adminAPI.suppliers.approvePricingRevision(revision.id, note)
-      appStore.showSuccess('资源报价已批准，将按生效时间启用')
-    } else if (kind === 'reject-pricing') {
-      const revision = pendingPricing(account.id)
-      if (!revision) {
-        appStore.showError('未找到待审核报价')
-        return
-      }
-      await adminAPI.suppliers.rejectPricingRevision(revision.id, note)
-      appStore.showSuccess('资源报价已拒绝')
-    }
-    accountActionDialog.show = false
-    accountActionDialog.kind = null
-    accountActionDialog.account = null
-    accountActionDialog.note = ''
-    await loadAccounts()
-    if (selectedAccount.value?.id === account.id) {
-      selectedAccount.value = null
-    }
-  } catch (err: any) {
-    appStore.showError(apiErrorMessage(err, '操作失败'))
-  } finally {
-    accountActionDialog.submitting = false
-  }
-}
-
-function apiErrorMessage(err: any, fallback: string) {
-  return err?.response?.data?.message || err?.response?.data?.detail || err?.message || fallback
-}
-
-watch(status, () => { profilePage.value = 1 }, { flush: 'sync' })
-watch(accountStatus, () => { accountPage.value = 1 }, { flush: 'sync' })
-watch([status, profilePage], loadProfiles, { immediate: true })
-watch(selectedSupplier, (id) => {
-  accountPage.value = 1
-  accountStatus.value = id ? '' : 'pending'
-  tab.value = 'accounts'
+onMounted(() => {
+  void loadGroups()
+  void loadPoolPolicy()
+  void loadUnifiedPricing()
 })
-watch([accountStatus, accountPage, selectedSupplier], loadAccounts, { immediate: true })
 
+watch(selectedSupplier, (id) => {
+  if (id && tab.value !== 'candidate' && tab.value !== 'dispatch') {
+    tab.value = 'candidate'
+  }
+})
+watch(profileStatus, () => { profilePage.value = 1 }, { flush: 'sync' })
+watch([tab, accountPlatform, selectedSupplier], () => { accountPage.value = 1 }, { flush: 'sync' })
+watch([profileStatus, profilePage], loadProfiles, { immediate: true })
+watch([tab, accountPlatform, accountPage, selectedSupplier], loadAccounts, { immediate: true })
 </script>

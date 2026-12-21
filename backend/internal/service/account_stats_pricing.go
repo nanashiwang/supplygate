@@ -223,6 +223,7 @@ func applyAccountStatsCost(
 	usageLog *UsageLog,
 	cs *ChannelService, bs *BillingService,
 	supplierRepo SupplierRepository,
+	settingService *SettingService,
 	account *Account,
 	accountID int64, groupID int64,
 	upstreamModel, requestedModel string,
@@ -238,7 +239,7 @@ func applyAccountStatsCost(
 		requestCount = usageLog.ImageCount
 	}
 	if account != nil && account.OwnerType == AccountOwnerTypeSupplier {
-		if cost := resolveSupplierSettlementCost(ctx, supplierRepo, accountID, account.Platform, model, usageLog.CreatedAt, tokens, requestCount); cost != nil {
+		if cost := resolveSupplierSettlementCost(ctx, supplierRepo, settingService, bs, accountID, account.Platform, model, usageLog.CreatedAt, tokens, requestCount); cost != nil {
 			usageLog.AccountStatsCost = cost
 			return
 		}
@@ -251,20 +252,48 @@ func applyAccountStatsCost(
 	)
 }
 
-func resolveSupplierSettlementCost(ctx context.Context, supplierRepo SupplierRepository, accountID int64, platform, model string, occurredAt time.Time, tokens UsageTokens, requestCount int) *float64 {
-	if supplierRepo == nil || accountID <= 0 || strings.TrimSpace(model) == "" {
+func resolveSupplierSettlementCost(
+	ctx context.Context,
+	supplierRepo SupplierRepository,
+	settingService *SettingService,
+	billingService *BillingService,
+	accountID int64,
+	platform, model string,
+	occurredAt time.Time,
+	tokens UsageTokens,
+	requestCount int,
+) *float64 {
+	normalizedModel := strings.ToLower(strings.TrimSpace(model))
+	if normalizedModel == "" {
 		return nil
 	}
-	if occurredAt.IsZero() {
-		occurredAt = time.Now()
+	// 1) 管理员平台统一结算单价（优先生效，统一管理所有用户号池结算标准）
+	if settingService != nil {
+		if unifiedPricing, err := settingService.GetSupplierDefaultPricing(ctx); err == nil && len(unifiedPricing) > 0 {
+			if pricing := findPricingForModel(unifiedPricing, platform, normalizedModel); pricing != nil {
+				if cost := calculateStatsCost(pricing, tokens, requestCount); cost != nil {
+					return cost
+				}
+			}
+		}
 	}
-	revision, err := supplierRepo.GetEffectivePricingRevisionAt(ctx, accountID, occurredAt)
-	if err != nil || revision == nil {
-		return nil
+	// 2) 兼容历史账号级自定义结算报价
+	if supplierRepo != nil && accountID > 0 {
+		at := occurredAt
+		if at.IsZero() {
+			at = time.Now()
+		}
+		if revision, err := supplierRepo.GetEffectivePricingRevisionAt(ctx, accountID, at); err == nil && revision != nil {
+			if pricing := findPricingForModel(revision.Pricing, platform, normalizedModel); pricing != nil {
+				if cost := calculateStatsCost(pricing, tokens, requestCount); cost != nil {
+					return cost
+				}
+			}
+		}
 	}
-	pricing := findPricingForModel(revision.Pricing, platform, strings.ToLower(strings.TrimSpace(model)))
-	if pricing == nil {
-		return nil
+	// 3) 兜底使用系统内置模型定价，确保冷门模型也不会漏算结算额
+	if billingService != nil {
+		return tryModelFilePricing(billingService, strings.TrimSpace(model), tokens)
 	}
-	return calculateStatsCost(pricing, tokens, requestCount)
+	return nil
 }

@@ -229,6 +229,34 @@
               </span>
             </div>
           </template>
+          <template #cell-owner="{ row }">
+            <div v-if="row.owner_type === 'supplier'" class="flex flex-col gap-0.5 text-xs">
+              <div class="flex items-center gap-1.5">
+                <span class="inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                  用户供号
+                </span>
+                <span
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                  :class="row.schedulable ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'"
+                >
+                  {{ row.schedulable ? '调度池' : '候选池' }}
+                </span>
+              </div>
+              <RouterLink
+                v-if="row.supplier?.user_id"
+                :to="{ path: '/admin/provider-usage', query: { user_id: row.supplier.user_id } }"
+                class="max-w-[180px] truncate text-gray-600 hover:text-primary-600 hover:underline dark:text-gray-300"
+                :title="row.supplier?.user?.email || row.supplier?.company_name || `#${row.supplier_id}`"
+              >
+                {{ row.supplier?.user?.username || row.supplier?.company_name || `#${row.supplier_id}` }}
+                <span v-if="row.supplier?.user?.email" class="text-gray-400">({{ row.supplier.user.email }})</span>
+              </RouterLink>
+              <span v-else class="text-gray-500">供号方 #{{ row.supplier_id || '-' }}</span>
+            </div>
+            <span v-else class="inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+              平台自建
+            </span>
+          </template>
           <template #cell-notes="{ value }">
             <span v-if="value" :title="value" class="block max-w-xs truncate text-sm text-gray-600 dark:text-gray-300">{{ value }}</span>
             <span v-else class="text-sm text-gray-400 dark:text-dark-500">-</span>
@@ -733,6 +761,7 @@ const {
     type: '',
     status: '',
     privacy_mode: '',
+    owner_type: '',
     group: '',
     search: '',
     sort_by: sortState.sort_by,
@@ -1119,6 +1148,7 @@ const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
+    { key: 'owner', label: '供号来源', sortable: false },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },

@@ -95,29 +95,40 @@
                   <div v-if="account.expires_at" class="workspace-caption mt-1">{{ t('supply.validUntil') }} {{ formatDateTime(new Date(account.expires_at * 1000).toISOString()) }}</div>
                 </td>
                 <td>
-                  <span class="workspace-chip border-transparent" :class="approvalClass(account.approval_status)">{{ approvalLabel(account.approval_status) }}</span>
+                  <span class="workspace-chip border-transparent" :class="poolStatusClass(account)">{{ poolStatusLabel(account) }}</span>
                 </td>
                 <td>
-                  <span class="workspace-chip border-transparent" :class="pricingClass(pricingState(account.id))">
-                    {{ t('pool.' + pricingState(account.id)) }}
-                  </span>
-                  <div v-if="effectiveRevision(account.id)" class="workspace-caption mt-1">
-                    {{ formatPricingSummary(effectiveRevision(account.id)) }}
-                  </div>
-                  <div v-if="scheduledRevision(account.id)" class="mt-1 text-xs text-amber-600">
-                    {{ t('pool.scheduled') }} · {{ formatDateTime(scheduledRevision(account.id)?.effective_at) }}
-                  </div>
-                  <div v-if="latestRevision(account.id)?.revision_kind" class="workspace-caption mt-1">
-                    {{ t(latestRevision(account.id)?.revision_kind === 'change' ? 'pool.updatedPrice' : 'pool.initialPrice') }}
-                  </div>
+                  <template v-if="effectiveRevision(account.id)">
+                    <span class="workspace-chip border-transparent bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300">
+                      {{ t('pool.effective') }}
+                    </span>
+                    <div class="workspace-caption mt-1">
+                      {{ formatPricingSummary(effectiveRevision(account.id)) }}
+                    </div>
+                  </template>
+                  <template v-else>
+                    <span class="workspace-chip border-transparent bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300">
+                      {{ t('pool.platformUnifiedPrice') }}
+                    </span>
+                    <div v-if="scheduledRevision(account.id)" class="mt-1 text-xs text-amber-600">
+                      {{ t('pool.scheduled') }} · {{ formatDateTime(scheduledRevision(account.id)?.effective_at) }}
+                    </div>
+                  </template>
                 </td>
                 <td class="account-runtime"><SupplierAccountRuntimeStatus :account="account" /></td>
                 <td class="account-actions">
-                  <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
-                  <button v-else-if="account.approval_status === 'approved'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="openPricingChange(account)">{{ t('pool.changePrice') }}</button>
-                  <button v-else-if="account.supplier_edit_request_status !== 'pending'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="requestEdit(account)">{{ t('pool.requestEdit') }}</button>
-                  <span v-else class="workspace-caption">{{ t('pool.editPending') }}</span>
-                  <button class="ml-2 text-xs text-rose-600 hover:underline dark:text-rose-400" @click="withdrawTarget = account">{{ t('supply.withdraw') }}</button>
+                  <div class="inline-flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      v-if="canReauthorize(account)"
+                      class="btn btn-secondary btn-sm"
+                      :disabled="submissionPaused"
+                      @click="reauthTarget = account"
+                    >
+                      {{ t('pool.reauthorize') }}
+                    </button>
+                    <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
+                    <button class="text-xs text-rose-600 hover:underline dark:text-rose-400" @click="withdrawTarget = account">{{ t('supply.withdraw') }}</button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -131,10 +142,15 @@
         :account="editingAccount"
         :initial-platform="load.platform"
         :requested-provider="requestedProvider"
-        :pricing="editingAccount ? latestRevision(editingAccount.id)?.pricing : undefined"
         @close="closeModal"
         @submitted="onSubmitted"
         @linked="onLinked"
+      />
+      <SupplierReauthorizeDialog
+        v-if="reauthTarget"
+        :account="reauthTarget"
+        @close="reauthTarget = null"
+        @updated="refresh"
       />
       <BaseDialog v-if="withdrawTarget" :show="true" :title="t('supply.withdraw')" width="narrow" @close="!withdrawing && (withdrawTarget = null)">
         <p class="break-words font-medium">{{ withdrawTarget.name }}</p>
@@ -144,42 +160,6 @@
           <div class="flex justify-end gap-2">
             <button class="btn btn-secondary" :disabled="withdrawing" @click="withdrawTarget = null">{{ t('common.cancel') }}</button>
             <button class="btn btn-danger" :disabled="withdrawing" @click="withdraw">{{ t('supply.confirmWithdraw') }}</button>
-          </div>
-        </template>
-      </BaseDialog>
-
-      <BaseDialog :show="showPricingDialog" :title="t('supplierQuote.change')" width="extra-wide" @close="closePricingDialog">
-        <div class="space-y-4">
-          <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('supplierQuote.changeHint') }}</p>
-          <SupplierPricingEditor v-model="pricingRows" />
-          <textarea v-model="pricingSubmitNote" class="input min-h-[80px]" :aria-label="t('supplierQuote.changeReason')" :placeholder="t('supplierQuote.changeReason')" />
-          <div class="flex justify-end gap-2">
-            <button class="btn btn-secondary" @click="closePricingDialog">{{ t('common.cancel') }}</button>
-            <button class="btn btn-primary" :disabled="pricingSubmitting" @click="submitPricingChange">
-              {{ pricingSubmitting ? t('common.submitting') : t('supplierQuote.review') }}
-            </button>
-          </div>
-        </div>
-      </BaseDialog>
-
-      <BaseDialog :show="showEditRequestDialog" :title="t('supplierQuote.request')" @close="closeEditRequestDialog">
-        <div class="space-y-4">
-          <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('supplierQuote.requestHint') }}</p>
-          <div v-if="editRequestAccount" class="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-dark-900/40 dark:text-dark-300">
-            #{{ editRequestAccount.id }} {{ editRequestAccount.name }}
-          </div>
-          <textarea
-            v-model="editRequestReason"
-            class="input min-h-[120px]"
-            :aria-label="t('supplierQuote.requestReason')" :placeholder="t('supplierQuote.requestReason')"
-          />
-        </div>
-        <template #footer>
-          <div class="flex justify-end gap-2">
-            <button class="btn btn-secondary" :disabled="editRequestSubmitting" @click="closeEditRequestDialog">{{ t('common.cancel') }}</button>
-            <button class="btn btn-primary" :disabled="editRequestSubmitting || !editRequestReason.trim()" @click="submitEditRequest">
-              {{ editRequestSubmitting ? t('common.submitting') : t('supplierQuote.sendRequest') }}
-            </button>
           </div>
         </template>
       </BaseDialog>
@@ -203,37 +183,49 @@ import { formatAmount, formatCount } from '@/utils/supplierReport'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import SupplierReauthorizeDialog from './components/SupplierReauthorizeDialog.vue'
 import PersonalOAuthLinks from './components/PersonalOAuthLinks.vue'
 import { useRouter, useRoute } from 'vue-router'
-import SupplierPricingEditor from '@/components/account/SupplierPricingEditor.vue'
-import { settlementPricing, perTokenToMTok, type SupplierPricingRow } from '@/utils/supplierPricing'
+import { perTokenToMTok } from '@/utils/supplierPricing'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SupplierAccountRuntimeStatus from './components/SupplierAccountRuntimeStatus.vue'
 import { supplierAPI } from '@/api'
 import { useAppStore, useAuthStore } from '@/stores'
-import type { Account, ChannelModelPricing } from '@/types'
+import type { Account } from '@/types'
 import type { SupplierAccountPricingRevision, SupplyOAuthPlatform } from '@/api/supplier'
 import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/utils/supplierAccountRuntime'
 
 const accounts = ref<Account[]>([])
 const showCreate = ref(false)
 const editingAccount = ref<Account | null>(null)
+const reauthTarget = ref<Account | null>(null)
 const withdrawTarget = ref<Account | null>(null)
 const withdrawing = ref(false)
 const router = useRouter()
 const route = useRoute()
 const requestedProvider = ref<SupplyOAuthPlatform>()
 const revisionsByAccount = ref<Record<number, SupplierAccountPricingRevision[]>>({})
-const showPricingDialog = ref(false)
-const pricingAccount = ref<Account | null>(null)
-const pricingRows = ref<SupplierPricingRow[]>([])
-const pricingSubmitNote = ref('')
-const pricingSubmitting = ref(false)
-const showEditRequestDialog = ref(false)
-const editRequestAccount = ref<Account | null>(null)
-const editRequestReason = ref('')
-const editRequestSubmitting = ref(false)
 const appStore = useAppStore()
+
+function canReauthorize(account: Account): boolean {
+  return account.type === 'oauth' || account.type === 'setup-token'
+}
+
+function poolStatusLabel(account: Account): string {
+  if (account.approval_status === 'approved') {
+    return account.schedulable ? t('pool.dispatchPool') : t('pool.candidatePool')
+  }
+  return approvalLabel(account.approval_status)
+}
+
+function poolStatusClass(account: Account): string {
+  if (account.approval_status === 'approved') {
+    return account.schedulable
+      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+      : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+  }
+  return approvalClass(account.approval_status)
+}
 
 function approvalLabel(status?: string): string {
   return status && ['approved', 'pending', 'returned', 'rejected'].includes(status) ? t('pool.' + status) : '—'
@@ -270,6 +262,8 @@ const tabs = computed(() => props.tasks ? [
   { id: 'edit', label: t('pool.edits') }
 ] : [
   { id: 'pool', label: t('pool.inPool') },
+  { id: 'dispatch', label: t('pool.dispatchPool') },
+  { id: 'candidate', label: t('pool.candidatePool') },
   { id: '', label: t('pool.all') }
 ])
 const accountTypes = computed(() => [
@@ -280,7 +274,7 @@ const accountTypes = computed(() => [
 const statuses = computed(() => {
   const pool = ['available', 'limited', 'invalid', 'paused']
   const review = ['pending', 'returned', 'rejected']
-  if (scope.value === 'pool') return pool
+  if (scope.value === 'pool' || scope.value === 'dispatch' || scope.value === 'candidate') return pool
   if (scope.value === 'review') return review
   return ['approved', ...review, ...pool]
 })
@@ -363,61 +357,12 @@ function startEdit(account: Account) {
   showCreate.value = true
 }
 
-function requestEdit(account: Account) {
-  editRequestAccount.value = account
-  editRequestReason.value = ''
-  showEditRequestDialog.value = true
-}
-
-function closeEditRequestDialog() {
-  if (editRequestSubmitting.value) return
-  showEditRequestDialog.value = false
-  editRequestAccount.value = null
-  editRequestReason.value = ''
-}
-
-async function submitEditRequest() {
-  if (!editRequestAccount.value || !editRequestReason.value.trim()) return
-  editRequestSubmitting.value = true
-  try {
-    await supplierAPI.requestAccountEdit(editRequestAccount.value.id, editRequestReason.value.trim())
-    appStore.showSuccess(t('supplierQuote.requested'))
-    editRequestSubmitting.value = false
-    closeEditRequestDialog()
-    await loadAccounts()
-  } catch (error: any) {
-    appStore.showError(error.response?.data?.message || error.response?.data?.detail || error.message || t('supplierQuote.requestFailed'))
-  } finally {
-    editRequestSubmitting.value = false
-  }
-}
-
-function latestRevision(accountId: number) {
-  return revisionsByAccount.value[accountId]?.[0]
-}
-
 function effectiveRevision(accountId: number) {
   return revisionsByAccount.value[accountId]?.find(revision => isRevisionActive(revision))
 }
 
 function scheduledRevision(accountId: number) {
   return revisionsByAccount.value[accountId]?.find(revision => isRevisionScheduled(revision))
-}
-
-function pricingState(accountId: number) {
-  const revisions = revisionsByAccount.value[accountId] || []
-  if (revisions.some(revision => revision.status === 'pending')) return 'pending'
-  if (revisions.some(revision => isRevisionActive(revision))) return 'effective'
-  if (revisions.some(revision => isRevisionScheduled(revision))) return 'scheduled'
-  if (revisions.some(revision => revision.status === 'rejected')) return 'rejected'
-  return 'none'
-}
-
-function pricingClass(status?: string): string {
-  if (status === 'effective' || status === 'scheduled') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-  if (status === 'rejected') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (status === 'pending') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300'
 }
 
 function formatPricingSummary(revision?: SupplierAccountPricingRevision) {
@@ -444,54 +389,6 @@ function isRevisionScheduled(revision?: SupplierAccountPricingRevision) {
   return new Date(revision.effective_at).getTime() > Date.now()
 }
 
-function openPricingChange(account: Account) {
-  pricingAccount.value = account
-  const effective = effectiveRevision(account.id)
-  const byModel = new Map<string, ChannelModelPricing>()
-  effective?.pricing?.forEach(item => {
-    const models = Array.isArray(item.models) ? item.models : []
-    models.forEach(model => byModel.set(model, item))
-  })
-  pricingRows.value = (account.supported_models || []).map(model => {
-    const pricing = byModel.get(model)
-    return {
-      model,
-      input_mtok: perTokenToMTok(pricing?.input_price),
-      output_mtok: perTokenToMTok(pricing?.output_price),
-      cache_write_mtok: perTokenToMTok(pricing?.cache_write_price),
-      cache_read_mtok: perTokenToMTok(pricing?.cache_read_price),
-      image_output_mtok: perTokenToMTok(pricing?.image_output_price)
-    }
-  })
-  pricingSubmitNote.value = ''
-  showPricingDialog.value = true
-}
-
-function closePricingDialog() {
-  showPricingDialog.value = false
-  pricingAccount.value = null
-  pricingRows.value = []
-}
-
-async function submitPricingChange() {
-  if (!pricingAccount.value) return
-  pricingSubmitting.value = true
-  try {
-    await supplierAPI.submitPricingChange(pricingAccount.value.id, {
-      settlement_pricing: settlementPricing(pricingRows.value, pricingAccount.value.platform, t),
-      submit_note: pricingSubmitNote.value.trim()
-    })
-    appStore.showSuccess(t('supplierQuote.changed'))
-    pricingSubmitting.value = false
-    closePricingDialog()
-    await loadAccounts()
-  } catch (error: any) {
-    appStore.showError(error.message || error.response?.data?.message || error.response?.data?.detail || t('supplierQuote.changeFailed'))
-  } finally {
-    pricingSubmitting.value = false
-  }
-}
-
 function onLinked() {
   closeModal()
   void connections.value?.refresh()
@@ -500,10 +397,10 @@ function onLinked() {
 function onSubmitted(platform: Account['platform']) {
   closeModal()
   load.platform = platform
-  scope.value = 'review'
+  scope.value = 'pool'
   search.value = type.value = status.value = sort.value = ''
   page.value = 1
-  if (!props.tasks) void router.push('/supplier/tasks')
+  if (props.tasks) void router.push('/supplier/accounts')
   refresh()
 }
 

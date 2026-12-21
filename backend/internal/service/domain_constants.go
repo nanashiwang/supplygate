@@ -400,6 +400,10 @@ const (
 
 	// Web Search Emulation
 	SettingKeyWebSearchEmulationConfig = "web_search_emulation_config" // JSON 配置
+
+	// Supplier Unified Pool Settings
+	SettingKeySupplierDefaultPricing = "supplier_default_pricing" // 管理员统一供号结算单价（JSON 数组）
+	SettingKeySupplierAutoDispatch   = "supplier_auto_dispatch"   // 供号账号通过检测后是否直接进入调度池（默认 false = 进入候选池）
 )
 
 // AdminAPIKeyPrefix is the prefix for admin API keys (distinct from user "sk-" keys).

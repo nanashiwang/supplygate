@@ -18,6 +18,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkgerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -968,10 +969,63 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	// Fallback to default models
-	if platform == "openai" {
+	if platform == service.PlatformOpenAI {
 		c.JSON(http.StatusOK, gin.H{
 			"object": "list",
 			"data":   openai.DefaultModels,
+		})
+		return
+	}
+	if platform == service.PlatformGemini {
+		models := make([]claude.Model, 0, len(geminicli.DefaultModels))
+		for _, m := range geminicli.DefaultModels {
+			models = append(models, claude.Model{
+				ID:          m.ID,
+				Type:        "model",
+				DisplayName: m.ID,
+				CreatedAt:   "2024-01-01T00:00:00Z",
+			})
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"object": "list",
+			"data":   models,
+		})
+		return
+	}
+	// 全号池 Key（未绑定单一平台分组）合并返回 OpenAI + Claude + Gemini 默认模型列表
+	if platform == "" && apiKey != nil && apiKey.GroupID == nil {
+		seen := make(map[string]struct{})
+		combined := make([]claude.Model, 0, len(openai.DefaultModels)+len(claude.DefaultModels)+len(geminicli.DefaultModels))
+		addModel := func(id, displayName string) {
+			if id == "" {
+				return
+			}
+			if _, ok := seen[id]; ok {
+				return
+			}
+			seen[id] = struct{}{}
+			if displayName == "" {
+				displayName = id
+			}
+			combined = append(combined, claude.Model{
+				ID:          id,
+				Type:        "model",
+				DisplayName: displayName,
+				CreatedAt:   "2024-01-01T00:00:00Z",
+			})
+		}
+		for _, m := range openai.DefaultModels {
+			addModel(m.ID, m.ID)
+		}
+		for _, m := range claude.DefaultModels {
+			addModel(m.ID, m.DisplayName)
+		}
+		for _, m := range geminicli.DefaultModels {
+			addModel(m.ID, m.ID)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"object": "list",
+			"data":   combined,
 		})
 		return
 	}
@@ -1230,10 +1284,33 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		return
 	}
 
-	// 余额模式
+	// 余额模式（管理员统一号池 Key 不依赖管理员个人余额，避免 /v1/usage 和 CC-Switch 误报余额 0）
 	latestUser, err := h.userService.GetByID(ctx, subject.UserID)
 	if err != nil {
 		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to get user info")
+		return
+	}
+
+	if latestUser != nil && latestUser.IsAdmin() {
+		planName := "统一号池（不限额）"
+		if apiKey.Group != nil && strings.TrimSpace(apiKey.Group.Name) != "" {
+			planName = apiKey.Group.Name + "（不限额）"
+		}
+		resp := gin.H{
+			"mode":      "unrestricted",
+			"isValid":   true,
+			"unlimited": true,
+			"planName":  planName,
+			"remaining": nil,
+			"unit":      "USD",
+		}
+		if usageData != nil {
+			resp["usage"] = usageData
+		}
+		if modelStats != nil {
+			resp["model_stats"] = modelStats
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 

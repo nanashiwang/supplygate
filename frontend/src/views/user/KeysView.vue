@@ -1886,6 +1886,9 @@ const executeCcsImport = (row: ApiKey, clientType: 'claude' | 'codex' | 'gemini'
       headers: { "Authorization": "Bearer {{apiKey}}" }
     },
     extractor: function(response) {
+      if (response?.unlimited) {
+        return { isValid: response?.isValid ?? true }
+      }
       const remaining = response?.remaining ?? response?.quota?.remaining ?? response?.balance;
       const unit = response?.unit ?? response?.quota?.unit ?? "USD";
       return {

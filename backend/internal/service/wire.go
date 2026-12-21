@@ -446,6 +446,7 @@ func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRep
 	}
 	svc.testTokenSecret = key
 	svc.vault = vault
+	svc.settingService = settings
 	svc.SetOAuthServices(claudeOAuth, openaiOAuth, gemini)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

@@ -176,13 +176,66 @@ export const suppliersAPI = {
     return data
   },
 
-  async listAccounts(page = 1, pageSize = 20, approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned', supplierID?: number): Promise<PaginatedResponse<SupplierPoolAccount>> {
+  async listAccounts(
+    page = 1,
+    pageSize = 20,
+    approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned',
+    supplierID?: number,
+    extra?: { pool?: '' | 'candidate' | 'dispatch' | 'pending'; platform?: string; search?: string }
+  ): Promise<PaginatedResponse<SupplierPoolAccount>> {
     const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/admin/supplier-accounts', {
-      params: { page, page_size: pageSize, approval_status: approvalStatus || undefined, supplier_id: supplierID || undefined }
+      params: {
+        page,
+        page_size: pageSize,
+        approval_status: approvalStatus || undefined,
+        supplier_id: supplierID || undefined,
+        pool: extra?.pool || undefined,
+        platform: extra?.platform || undefined,
+        search: extra?.search || undefined
+      }
     })
     for (const item of data.items) {
       item.pricing_revisions = normalizeSupplierPricingRevisions(item.pricing_revisions ?? [])
     }
+    return data
+  },
+
+  async dispatchAccounts(input: {
+    account_ids: number[]
+    group_ids?: number[]
+    priority?: number
+    rate_multiplier?: number
+  }): Promise<{ updated: number }> {
+    const { data } = await apiClient.post<{ updated: number }>('/admin/supplier-accounts/dispatch', input)
+    return data
+  },
+
+  async parkAccounts(accountIDs: number[]): Promise<{ updated: number }> {
+    const { data } = await apiClient.post<{ updated: number }>('/admin/supplier-accounts/park', {
+      account_ids: accountIDs
+    })
+    return data
+  },
+
+  async getDefaultPricing(): Promise<ChannelModelPricing[]> {
+    const { data } = await apiClient.get<ChannelModelPricing[]>('/admin/suppliers/default-pricing')
+    return Array.isArray(data) ? data : []
+  },
+
+  async setDefaultPricing(pricing: ChannelModelPricing[]): Promise<ChannelModelPricing[]> {
+    const { data } = await apiClient.put<ChannelModelPricing[]>('/admin/suppliers/default-pricing', { pricing })
+    return Array.isArray(data) ? data : []
+  },
+
+  async getPoolPolicy(): Promise<{ auto_dispatch: boolean }> {
+    const { data } = await apiClient.get<{ auto_dispatch: boolean }>('/admin/suppliers/pool-policy')
+    return data
+  },
+
+  async setPoolPolicy(autoDispatch: boolean): Promise<{ auto_dispatch: boolean }> {
+    const { data } = await apiClient.put<{ auto_dispatch: boolean }>('/admin/suppliers/pool-policy', {
+      auto_dispatch: autoDispatch
+    })
     return data
   },
 

@@ -57,6 +57,9 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	accounts, page, err := h.supplierService.ListSupplierAccounts(c.Request.Context(), params, service.SupplierAccountListFilters{
 		SupplierID:     supplierID,
 		ApprovalStatus: c.Query("approval_status"),
+		Pool:           c.Query("pool"),
+		Platform:       c.Query("platform"),
+		Search:         c.Query("search"),
 	})
 	if response.ErrorFrom(c, err) {
 		return
@@ -454,4 +457,115 @@ func (h *SupplierHandler) ReviewOAuthLink(c *gin.Context) {
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, gin.H{"reviewed": true, "remote_revoked": revoked})
 	}
+}
+
+func (h *SupplierHandler) DispatchAccounts(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	var req service.SupplierPoolDispatchInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	updated, err := h.supplierService.DispatchAccounts(c.Request.Context(), subject.UserID, req)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, gin.H{"updated": updated})
+}
+
+func (h *SupplierHandler) ParkAccounts(c *gin.Context) {
+	var req service.SupplierPoolParkInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	updated, err := h.supplierService.ParkAccounts(c.Request.Context(), req)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, gin.H{"updated": updated})
+}
+
+func (h *SupplierHandler) GetDefaultPricing(c *gin.Context) {
+	pricing, err := h.supplierService.GetDefaultPricing(c.Request.Context())
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	items := make([]dto.ChannelModelPricing, 0, len(pricing))
+	for i := range pricing {
+		items = append(items, dto.ChannelModelPricingFromService(&pricing[i]))
+	}
+	response.Success(c, items)
+}
+
+func (h *SupplierHandler) SetDefaultPricing(c *gin.Context) {
+	var req struct {
+		Pricing []struct {
+			Platform         string   `json:"platform"`
+			Models           []string `json:"models"`
+			BillingMode      string   `json:"billing_mode"`
+			InputPrice       *float64 `json:"input_price"`
+			OutputPrice      *float64 `json:"output_price"`
+			CacheWritePrice  *float64 `json:"cache_write_price"`
+			CacheReadPrice   *float64 `json:"cache_read_price"`
+			ImageOutputPrice *float64 `json:"image_output_price"`
+			PerRequestPrice  *float64 `json:"per_request_price"`
+		} `json:"pricing"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	in := make([]service.ChannelModelPricing, 0, len(req.Pricing))
+	for _, r := range req.Pricing {
+		mode := service.BillingMode(r.BillingMode)
+		if mode == "" {
+			mode = service.BillingModeToken
+		}
+		in = append(in, service.ChannelModelPricing{
+			Platform:         r.Platform,
+			Models:           r.Models,
+			BillingMode:      mode,
+			InputPrice:       r.InputPrice,
+			OutputPrice:      r.OutputPrice,
+			CacheWritePrice:  r.CacheWritePrice,
+			CacheReadPrice:   r.CacheReadPrice,
+			ImageOutputPrice: r.ImageOutputPrice,
+			PerRequestPrice:  r.PerRequestPrice,
+		})
+	}
+	saved, err := h.supplierService.SetDefaultPricing(c.Request.Context(), in)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	items := make([]dto.ChannelModelPricing, 0, len(saved))
+	for i := range saved {
+		items = append(items, dto.ChannelModelPricingFromService(&saved[i]))
+	}
+	response.Success(c, items)
+}
+
+func (h *SupplierHandler) GetPoolPolicy(c *gin.Context) {
+	policy, err := h.supplierService.GetPoolPolicy(c.Request.Context())
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, policy)
+}
+
+func (h *SupplierHandler) SetPoolPolicy(c *gin.Context) {
+	var req service.SupplierPoolPolicy
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	policy, err := h.supplierService.SetPoolPolicy(c.Request.Context(), req)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, policy)
 }

@@ -7,6 +7,7 @@ import SupplyConnectionDialog from '../components/SupplyConnectionDialog.vue'
 vi.mock('@/api/supplier', () => ({
   supplierAPI: {
     endpoints: vi.fn(),
+    defaultPricing: vi.fn(),
     geminiOAuthCapabilities: vi.fn(),
     generateOpenAIAuthUrl: vi.fn(),
     exchangeOpenAICode: vi.fn(),
@@ -46,11 +47,7 @@ async function fillAPIQuote() {
   await wrapper.get('input[maxlength="80"]').setValue('示例资源')
   await wrapper.get('input[type=password]').setValue(mockKey)
   await wrapper.get('form').trigger('submit')
-  await wrapper.get('#supply-model').setValue('gpt-4.1-mini')
-  await wrapper.get('#supply-model').trigger('keydown.enter')
-  const prices = wrapper.findAll('.quote-grid input')
-  await prices[0].setValue('0.7')
-  await prices[1].setValue('2.3')
+  await flushPromises()
   return wrapper
 }
 
@@ -68,6 +65,7 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
       { platform: 'openai', base_url: official, official: true },
       { platform: 'openai', base_url: custom, official: false }
     ])
+    vi.mocked(supplierAPI.defaultPricing).mockResolvedValue([])
     vi.mocked(supplierAPI.listModels).mockResolvedValue(['gpt-5.2', 'gpt-4.1-mini'])
   })
 
@@ -132,12 +130,10 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
     expect(supplierAPI.exchangeOpenAICode).toHaveBeenCalledWith('sess-openai-1', 'code-abc', 'state-123')
     expect(wrapper.find('#supply-model').exists()).toBe(true)
     expect(wrapper.text()).toContain('alice@example.com')
+    // 管理员统一配置单价，普通用户不再看到单价输入框，且自动预选推荐模型
+    expect(wrapper.find('.quote-grid').exists()).toBe(false)
+    expect(wrapper.text()).toContain('平台统一结算单价')
 
-    // 使用快捷模型芯片添加模型并填报价
-    await wrapper.get('.suggest-chip').trigger('click')
-    const prices = wrapper.findAll('.quote-grid input')
-    await prices[0].setValue('1.5')
-    await prices[1].setValue('6')
     await wrapper.get('input[type=checkbox]').setValue(true)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -157,8 +153,10 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
         email: 'alice@example.com',
         privacy_mode: 'training_off'
       }),
-      supported_models: ['gpt-5.2']
+      supported_models: ['gpt-5.2', 'gpt-4.1-mini']
     }))
+    const submittedPayload = vi.mocked(supplierAPI.createAccount).mock.calls[0]?.[0]
+    expect(submittedPayload?.settlement_pricing).toBeUndefined()
     expect(supplierAPI.createAccount).toHaveBeenCalledWith(expect.objectContaining({
       connection_kind: 'oauth',
       type: 'oauth',
@@ -201,10 +199,6 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
     await flushPromises()
     expect(supplierAPI.exchangeClaudeCode).toHaveBeenCalledWith('sess-claude-1', 'authcode123#state456', true)
 
-    await wrapper.get('.suggest-chip').trigger('click')
-    const prices = wrapper.findAll('.quote-grid input')
-    await prices[0].setValue('3')
-    await prices[1].setValue('15')
     await wrapper.get('input[type=checkbox]').setValue(true)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -276,13 +270,13 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
     wrapper.unmount()
   })
 
-  it('API 接入确认授权后才测试并提交指定模型与报价', async () => {
+  it('API 接入确认授权后才测试并直通入池（无须手填报价）', async () => {
     const wrapper = await fillAPIQuote()
     await wrapper.get('form').trigger('submit')
     expect(supplierAPI.testAccount).not.toHaveBeenCalled()
     await wrapper.get('input[type=checkbox]').setValue(true)
     vi.mocked(supplierAPI.testAccount).mockResolvedValue({
-      test_token: 'tested', expires_at: '', tested_at: '', models: ['gpt-4.1-mini']
+      test_token: 'tested', expires_at: '', tested_at: '', models: ['gpt-5.2']
     })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -290,9 +284,9 @@ describe('供给授权（Sub2API 内置 OAuth + API 接入）', () => {
     expect(supplierAPI.createAccount).toHaveBeenCalledWith(expect.objectContaining({
       connection_kind: 'api', authorized: true, test_token: 'tested',
       credentials: { api_key: mockKey, base_url: official },
-      supported_models: ['gpt-4.1-mini'],
-      settlement_pricing: [expect.objectContaining({ input_price: 0.7 / 1e6, output_price: 2.3 / 1e6 })]
+      supported_models: ['gpt-5.2', 'gpt-4.1-mini']
     }))
+    expect(vi.mocked(supplierAPI.createAccount).mock.calls[0]?.[0]?.settlement_pricing).toBeUndefined()
     expect(wrapper.emitted('submitted')).toEqual([['openai']])
     wrapper.unmount()
   })

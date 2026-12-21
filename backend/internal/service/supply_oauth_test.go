@@ -262,14 +262,11 @@ func TestSupplyOAuthPreflightSubmissionAndWithdrawal(t *testing.T) {
 	invalid.OAuthGrantID = fixtureSupplyInput(t, svc).OAuthGrantID
 	_, err := svc.CreateSupplierAccount(ctx, 12, invalid)
 	require.ErrorContains(t, err, "SUPPLIER_TEST_TOKEN_MISMATCH")
-	invalid = input
-	invalid.SettlementPricing = nil
-	_, err = svc.CreateSupplierAccount(ctx, 12, invalid)
-	require.Error(t, err)
-	require.Nil(t, accounts.persisted)
+	// 用户无需填写单价：省略 SettlementPricing 时也允许直通进入候选池（由管理员统一单价结算）
+	input.SettlementPricing = nil
 	a, err := svc.CreateSupplierAccount(ctx, 12, input)
 	require.NoError(t, err)
-	require.Equal(t, AccountApprovalStatusPending, a.ApprovalStatus)
+	require.Equal(t, AccountApprovalStatusApproved, a.ApprovalStatus)
 	require.False(t, a.Schedulable)
 	require.Equal(t, "oauth", a.Extra["supply_kind"])
 	require.NotEmpty(t, a.GetCredential(sealedSupplyKey))
@@ -322,7 +319,8 @@ func TestSupplyOAuthResubmitRequiresUpdateReceipt(t *testing.T) {
 	a, err := svc.UpdateSupplierAccount(ctx, 12, 15, input)
 	require.NoError(t, err)
 	require.Equal(t, int64(15), a.ID)
-	require.Equal(t, AccountApprovalStatusPending, a.ApprovalStatus)
+	require.Equal(t, AccountApprovalStatusApproved, a.ApprovalStatus)
+	require.False(t, a.Schedulable)
 	require.NotContains(t, a.Credentials, "access_token")
 }
 

@@ -23,6 +23,7 @@ func RegisterSupplierRoutes(
 	workspace.DELETE("/oauth/links/:id", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.DisconnectPersonalLink)
 	workspace.POST("/oauth/cancel", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.CancelSupplyOAuth)
 	workspace.GET("/model-pricing", h.Supplier.ModelPricing)
+	workspace.GET("/default-pricing", h.Supplier.GetDefaultPricing)
 	workspace.GET("/profile", h.Supplier.GetProfile)
 	workspace.PUT("/profile", h.Supplier.ApplyProfile)
 	workspace.GET("/usage/summary", h.Supplier.UsageSummary)
@@ -63,6 +64,7 @@ func RegisterSupplierRoutes(
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)
 		secure.PUT("/accounts/:id", h.Supplier.UpdateAccount)
+		secure.POST("/accounts/:id/reauthorize", h.Supplier.ReauthorizeAccount)
 		supplier.POST("/accounts/:id/edit-request", h.Supplier.RequestAccountEdit)
 		supplier.POST("/accounts/:id/pricing-change", h.Supplier.SubmitPricingChange)
 	}

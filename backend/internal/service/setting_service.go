@@ -3923,3 +3923,61 @@ func (s *SettingService) SetStreamTimeoutSettings(ctx context.Context, settings 
 
 	return s.settingRepo.Set(ctx, SettingKeyStreamTimeoutSettings, string(data))
 }
+
+// GetSupplierDefaultPricing 读取管理员统一配置的供号结算单价表。
+func (s *SettingService) GetSupplierDefaultPricing(ctx context.Context) ([]ChannelModelPricing, error) {
+	if s == nil || s.settingRepo == nil {
+		return nil, nil
+	}
+	raw, err := s.settingRepo.GetValue(ctx, SettingKeySupplierDefaultPricing)
+	if err != nil {
+		if errors.Is(err, ErrSettingNotFound) {
+			return []ChannelModelPricing{}, nil
+		}
+		return nil, err
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []ChannelModelPricing{}, nil
+	}
+	var pricing []ChannelModelPricing
+	if err := json.Unmarshal([]byte(raw), &pricing); err != nil {
+		return []ChannelModelPricing{}, nil
+	}
+	return pricing, nil
+}
+
+// SetSupplierDefaultPricing 保存管理员统一配置的供号结算单价表。
+func (s *SettingService) SetSupplierDefaultPricing(ctx context.Context, pricing []ChannelModelPricing) error {
+	if s == nil || s.settingRepo == nil {
+		return fmt.Errorf("setting repository unavailable")
+	}
+	if pricing == nil {
+		pricing = []ChannelModelPricing{}
+	}
+	data, err := json.Marshal(pricing)
+	if err != nil {
+		return fmt.Errorf("marshal supplier default pricing: %w", err)
+	}
+	return s.settingRepo.Set(ctx, SettingKeySupplierDefaultPricing, string(data))
+}
+
+// IsSupplierAutoDispatchEnabled 判断新提交的供号账号是否跳过候选池直接进入调度池。
+func (s *SettingService) IsSupplierAutoDispatchEnabled(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return false
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeySupplierAutoDispatch)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(value), "true")
+}
+
+// SetSupplierAutoDispatchEnabled 更新新供号账号直通调度池开关。
+func (s *SettingService) SetSupplierAutoDispatchEnabled(ctx context.Context, enabled bool) error {
+	if s == nil || s.settingRepo == nil {
+		return fmt.Errorf("setting repository unavailable")
+	}
+	return s.settingRepo.Set(ctx, SettingKeySupplierAutoDispatch, strconv.FormatBool(enabled))
+}

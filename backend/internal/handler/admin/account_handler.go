@@ -258,7 +258,17 @@ func (h *AccountHandler) List(c *gin.Context) {
 		}
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
+	listCtx := c.Request.Context()
+	ownerType := strings.TrimSpace(c.Query("owner_type"))
+	supplierID, _ := strconv.ParseInt(strings.TrimSpace(c.Query("supplier_id")), 10, 64)
+	if ownerType != "" || supplierID > 0 {
+		listCtx = service.WithAccountListOwnerFilter(listCtx, service.AccountListOwnerFilter{
+			OwnerType:  ownerType,
+			SupplierID: supplierID,
+		})
+	}
+
+	accounts, total, err := h.adminService.ListAccounts(listCtx, page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

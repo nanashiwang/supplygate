@@ -61,4 +61,7 @@ const (
 
 	// DefaultPlatform 为未绑定分组的全号池 Key 提供默认协议平台提示（如 /v1beta 路由默认指向 gemini，且保留混合调度）。
 	DefaultPlatform Key = "ctx_default_platform"
+
+	// AccountListOwnerFilter 管理员账号列表按来源（platform/supplier）与供号主体筛选。
+	AccountListOwnerFilter Key = "ctx_account_list_owner_filter"
 )

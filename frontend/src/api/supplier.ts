@@ -501,6 +501,21 @@ export const supplierAPI = {
     return normalizeChannelPricing(data)
   },
 
+  async defaultPricing(): Promise<ChannelModelPricing[]> {
+    const { data } = await apiClient.get<ChannelModelPricing[]>('/supplier/default-pricing')
+    return (Array.isArray(data) ? data : []).map(normalizeChannelPricing)
+  },
+
+  async reauthorizeAccount(
+    id: number,
+    input: { credentials: Record<string, unknown>; extra?: Record<string, unknown>; expires_at?: number | null }
+  ): Promise<Account> {
+    const { data } = await apiClient.post<Account>(`/supplier/accounts/${id}/reauthorize`, input, {
+      timeout: 120000
+    })
+    return data
+  },
+
   async testAccount(input: SupplierAccountInput | CreateAccountRequest): Promise<SupplierAccountPretestResult> {
     const { data } = await apiClient.post<SupplierAccountPretestResult>('/supplier/accounts/test', input, {
       timeout: 120000

@@ -52,6 +52,34 @@ func DefaultPlatformFromContext(ctx context.Context) string {
 	return strings.TrimSpace(v)
 }
 
+// AccountListOwnerFilter 定义管理员账号列表按来源（platform/supplier）与供号主体筛选的条件。
+type AccountListOwnerFilter struct {
+	OwnerType  string
+	SupplierID int64
+}
+
+func WithAccountListOwnerFilter(ctx context.Context, filter AccountListOwnerFilter) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	filter.OwnerType = strings.TrimSpace(filter.OwnerType)
+	if filter.OwnerType == "" && filter.SupplierID <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxkey.AccountListOwnerFilter, filter)
+}
+
+func AccountListOwnerFilterFromContext(ctx context.Context) (AccountListOwnerFilter, bool) {
+	if ctx == nil {
+		return AccountListOwnerFilter{}, false
+	}
+	v, ok := ctx.Value(ctxkey.AccountListOwnerFilter).(AccountListOwnerFilter)
+	if !ok || (v.OwnerType == "" && v.SupplierID <= 0) {
+		return AccountListOwnerFilter{}, false
+	}
+	return v, true
+}
+
 type SchedulerBucket struct {
 	GroupID  int64
 	Platform string
