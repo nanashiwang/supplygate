@@ -1548,7 +1548,9 @@ func (s *OpenAIGatewayService) isBetterAccount(candidate, current *Account) bool
 
 // SelectAccountWithLoadAwareness selects an account with load-awareness and wait plan.
 func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*AccountSelectionResult, error) {
-	return s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, excludedIDs, false)
+	return selectWithSupplyPrices(ctx, s.settingService, requestedModel, excludedIDs, func(excluded map[int64]struct{}) (*AccountSelectionResult, error) {
+		return s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, excluded, false)
+	})
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool) (*AccountSelectionResult, error) {
@@ -2305,9 +2307,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if maxOutputTokens, hasMaxOutputTokens := reqBody["max_output_tokens"]; hasMaxOutputTokens {
 			switch account.Platform {
 			case PlatformOpenAI:
-				// For OpenAI API Key, remove max_output_tokens (not supported)
-				// For OpenAI OAuth (Responses API), keep it (supported)
-				if account.Type == AccountTypeAPIKey {
+				// Preserve the caller's spending cap for a supplier's Responses endpoint.
+				if account.Type == AccountTypeAPIKey && account.OwnerType != AccountOwnerTypeSupplier {
 					delete(reqBody, "max_output_tokens")
 					bodyModified = true
 					markPatchDelete("max_output_tokens")
@@ -5222,7 +5223,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// 跳过所有 token 均为零的用量记录——上游未返回 usage 时不应写入数据库
 	if result.Usage.InputTokens == 0 && result.Usage.OutputTokens == 0 &&
 		result.Usage.CacheCreationInputTokens == 0 && result.Usage.CacheReadInputTokens == 0 &&
-		result.Usage.ImageOutputTokens == 0 && result.ImageCount == 0 {
+		result.Usage.ImageOutputTokens == 0 && result.ImageCount == 0 && !input.Account.usesSupplyCatalog() {
 		return nil
 	}
 
@@ -5285,9 +5286,19 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if result.ServiceTier != nil {
 		serviceTier = strings.TrimSpace(*result.ServiceTier)
 	}
-	cost, err = s.calculateOpenAIRecordUsageCost(ctx, result, apiKey, billingModels, multiplier, imageMultiplier, tokens, serviceTier)
-	if err != nil {
-		return err
+	var supplyPrice *SupplierPriceSnapshot
+	if account.usesSupplyCatalog() {
+		cost, supplyPrice = catalogUsage(account, s.billingService, forwardResultBillingModel(result.UpstreamModel, result.Model), tokens, result.ImageCount, serviceTier)
+	} else {
+		cost, err = s.calculateOpenAIRecordUsageCost(ctx, result, apiKey, billingModels, multiplier, imageMultiplier, tokens, serviceTier)
+		if err != nil {
+			if account.OwnerType != AccountOwnerTypeSupplier {
+				return err
+			}
+			// Legacy custom supplier tariffs can exist without a retail price.
+			// Keep the usage row for settlement or operator review in that case.
+			cost = &CostBreakdown{}
+		}
 	}
 
 	// Determine billing type
@@ -5383,7 +5394,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则；全号池 Key 调用供给账号时仍按供应商报价结算）
-	if apiKey.GroupID != nil || (account != nil && account.OwnerType == AccountOwnerTypeSupplier) {
+	if supplyPrice != nil {
+		applyCatalogUsage(usageLog, supplyPrice)
+		accountRateMultiplier = 1
+	} else if apiKey.GroupID != nil || (account != nil && account.OwnerType == AccountOwnerTypeSupplier) {
 		var statsGroupID int64
 		if apiKey.GroupID != nil {
 			statsGroupID = *apiKey.GroupID
@@ -5395,33 +5409,30 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
-		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
+		if err := writeUsageLog(ctx, s.usageLogRepo, usageLog, "service.openai_gateway"); err != nil {
+			return err
+		}
 		logger.LegacyPrintf("service.openai_gateway", "[SIMPLE MODE] Usage recorded (not billed): user=%d, tokens=%d", usageLog.UserID, usageLog.TotalTokens())
 		s.deferredService.ScheduleLastUsedUpdate(account.ID)
 		return nil
 	}
 
-	billingErr := func() error {
-		_, err := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
-			Cost:                  cost,
-			User:                  user,
-			APIKey:                apiKey,
-			Account:               account,
-			Subscription:          subscription,
-			RequestPayloadHash:    resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
-			IsSubscriptionBill:    isSubscriptionBilling,
-			AccountRateMultiplier: accountRateMultiplier,
-			APIKeyService:         input.APIKeyService,
-		}, s.billingDeps(), s.usageBillingRepo)
-		return err
-	}()
+	recorded, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
+		Cost:                  cost,
+		User:                  user,
+		APIKey:                apiKey,
+		Account:               account,
+		Subscription:          subscription,
+		RequestPayloadHash:    resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
+		IsSubscriptionBill:    isSubscriptionBilling,
+		AccountRateMultiplier: accountRateMultiplier,
+		APIKeyService:         input.APIKeyService,
+	}, s.billingDeps(), s.usageBillingRepo)
 
-	if billingErr != nil {
+	if billingErr != nil || recorded {
 		return billingErr
 	}
-	writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
-
-	return nil
+	return writeUsageLog(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
 }
 
 func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(

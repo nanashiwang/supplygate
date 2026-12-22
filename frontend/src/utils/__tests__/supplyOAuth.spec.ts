@@ -122,3 +122,46 @@ describe('个人 OAuth 回调', () => {
       .toEqual({ code: 'gemini-raw-code', state: '' })
   })
 })
+
+describe('可调用的项目授权与个人身份隔离', () => {
+  const draft = { platform: 'gemini', state, purpose: 'project', model: 'demo-1', channel: 'Sample', account: 7, revision: 3 }
+  beforeEach(() => {
+    vi.resetModules()
+    vi.stubGlobal('isSecureContext', true)
+    sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, until: Date.now() + 300_000 }))
+    history.replaceState(null, '', '/supplier/oauth/callback?state=' + state + '&code=temporary')
+  })
+  afterEach(() => {
+    history.replaceState(null, '', '/')
+    sessionStorage.removeItem(draftKey)
+    vi.unstubAllGlobals()
+  })
+
+  it('授权码在跳转前从 URL 清除，项目返回只可用于单次指定渠道的提交', async () => {
+    const auth = await import('../supplyOAuth')
+    expect(auth.hasSupplyOAuthReturn()).toBe(false)
+    expect(auth.takeSupplyOAuthReturn()).toBeUndefined()
+    expect(location.search).toBe('?connect=1')
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+    expect(auth.takeProjectReturn()).toEqual({ code: 'temporary', state, channel: 'Sample', model: 'demo-1', account: 7, revision: 3 })
+    expect(auth.takeProjectReturn()).toBeUndefined()
+  })
+  it.each(['&state=unexpected', '&error=access_denied', '&iss=https%3A%2F%2Fexample.org'])('拒绝混合返回参数 %s', async extra => {
+    history.replaceState(null, '', location.pathname + location.search + extra)
+    const auth = await import('../supplyOAuth')
+    expect(auth.takeProjectReturn()).toBeUndefined()
+    expect(auth.takeSupplyOAuthReturn()).toEqual({ status: 'invalid' })
+    expect(location.search).toBe('?connect=1')
+  })
+  it('拒绝将身份登录授权用作项目授权', async () => {
+    const auth = await import('../supplyOAuth')
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+    url.search = new URLSearchParams({
+      client_id: 'example', state, redirect_uri: auth.supplyCallbackURL('gemini'), scope: 'openid email',
+      access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false', response_type: 'code',
+      code_challenge: 'c'.repeat(43), code_challenge_method: 'S256'
+    }).toString()
+    expect(() => auth.beginProjectOAuth({ authorization_url: url.href, state }, 'Sample', 'demo-1', 3)).toThrow()
+    expect(sessionStorage.getItem(draftKey)).toBeNull()
+  })
+})

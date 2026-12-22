@@ -1,0 +1,166 @@
+<template>
+  <BaseDialog :show="true" :title="t('market.' + quote.mode) + ' · ' + quote.channel" @close="close">
+    <form id="quoted-supply" class="space-y-4 text-sm" autocomplete="off" @submit.prevent="submit">
+      <p v-if="!secure" role="alert" class="text-rose-600">{{ t('supply.https') }}</p>
+      <fieldset :disabled="busy || !secure" class="min-w-0 space-y-4">
+        <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-dark-800">
+          <p class="workspace-caption">{{ t('market.destination') }}</p>
+          <p class="mt-1 break-all font-mono text-xs">{{ quote.base_url }}</p>
+        </div>
+        <template v-if="needsGrant">
+          <label class="block">{{ t('market.projectID') }}
+            <input v-model.trim="project" required class="input mt-1" pattern="[a-z][a-z0-9\-]{4,28}[a-z0-9]" placeholder="example-project">
+          </label>
+          <label class="flex items-start gap-2 text-xs leading-5">
+            <input v-model="consent" class="mt-1 rounded" type="checkbox" required>{{ t('market.consent') }}
+          </label>
+        </template>
+        <template v-else>
+          <p v-if="grant" class="text-emerald-700 dark:text-emerald-400">{{ t('market.project') }} · {{ grant.project_id }}</p>
+          <label class="block">{{ t('market.name') }}
+            <input v-model.trim="name" class="input mt-1" :disabled="renewing" maxlength="80" required>
+          </label>
+          <label v-if="quote.auth === 'key'" class="block">{{ t(quote.mode === 'api' ? 'market.api' : 'market.key') }}
+            <input v-model="secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
+              class="input mt-1" minlength="8" maxlength="1024" required>
+            <span class="workspace-caption mt-1 block leading-5">{{ t('market.keyHint') }}</span>
+          </label>
+          <div>
+            <div class="mb-2 flex items-center justify-between">
+              <h3 class="font-medium">{{ t('market.models') }} · {{ selected.length }} / {{ choices.length }}</h3>
+              <span class="workspace-caption">{{ t('market.discount') }}</span>
+            </div>
+            <div class="max-h-48 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 dark:divide-dark-700 dark:border-dark-700">
+              <label v-for="q in choices" :key="q.model" class="flex cursor-pointer items-center gap-2 px-3 py-2.5">
+                <input v-model="selected" type="checkbox" class="rounded" :value="q.model" :disabled="selected.length >= 50 && !selected.includes(q.model)">
+                <span class="min-w-0 flex-1 break-all text-xs">
+                  <span class="font-mono">{{ q.model }}</span>
+                  <small v-if="q.condition" class="workspace-caption mt-1 block">{{ q.condition }}</small>
+                </span>
+                <span class="font-medium tabular-nums">{{ formatPercent(q.discount) }}</span>
+              </label>
+            </div>
+            <p class="workspace-caption mt-1">{{ t('market.limit') }}</p>
+            <p v-if="needsReview" class="workspace-caption mt-1 text-amber-700 dark:text-amber-300">{{ t(renewing && account?.schedulable ? 'market.reviewRenewal' : 'market.review') }}</p>
+          </div>
+          <details :open="!!account?.expires_at">
+            <summary class="cursor-pointer text-xs text-gray-500">{{ t('market.options') }}</summary>
+            <div class="mt-3 flex flex-wrap gap-3 text-xs">
+              <label>{{ t('market.until') }}
+                <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
+              </label>
+              <label v-if="!renewing" class="max-w-32">{{ t('market.concurrency') }}
+                <input v-model.number="concurrency" class="input mt-1" type="number" min="1" max="100" required>
+              </label>
+            </div>
+          </details>
+          <label class="flex items-start gap-2 text-xs leading-5">
+            <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t('market.accept') }}
+          </label>
+        </template>
+      </fieldset>
+      <p v-if="error" class="text-sm text-rose-600" role="alert">{{ error }}</p>
+    </form>
+    <template #footer>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button class="btn btn-secondary" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" form="quoted-supply" type="submit" :disabled="!ready">
+          {{ t(busy ? 'market.testing' : needsGrant ? 'market.authorize' : 'market.join') }}
+        </button>
+      </div>
+    </template>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import { formatPercent, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyOffer } from '@/api/supplyCatalog'
+import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
+import { useAppStore } from '@/stores'
+import { beginProjectOAuth } from '@/utils/supplyOAuth'
+import type { Account } from '@/types'
+
+const props = defineProps<{ quote: SupplyOffer; market: SupplyMarket; account?: Account; grant?: ProjectGrant }>()
+const emit = defineEmits<{ close: []; submitted: [platform: Account['platform']] }>()
+const { t } = useI18n()
+const app = useAppStore()
+const secure = window.isSecureContext
+const name = ref(props.account?.name || props.quote.channel)
+const secret = ref('')
+const project = ref('')
+const consent = ref(false)
+const accepted = ref(false)
+const busy = ref(false)
+const error = ref('')
+const expiry = ref('')
+const concurrency = ref(props.account?.concurrency || 1)
+const renewing = props.account?.approval_status === 'approved'
+const needsGrant = props.quote.auth === 'project' && !props.grant
+const choices = computed(() => props.market.offers.filter(q => q.mode === props.quote.mode && q.channel === props.quote.channel))
+const selected = ref(props.account ? choices.value.filter(q => props.account?.supported_models?.includes(q.model)).map(q => q.model) : [props.quote.model])
+const needsReview = computed(() => choices.value.some(q => selected.value.includes(q.model) && (q.condition || props.market.offers.some(
+  other => other.auth === q.auth && other.base_url === q.base_url && other.model.toLowerCase() === q.model.toLowerCase() &&
+    (other.discount !== q.discount || JSON.stringify(other.base) !== JSON.stringify(q.base))))))
+const ready = computed(() => !busy.value && secure && (needsGrant
+  ? consent.value && !!project.value
+  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || secret.value.length >= 8)))
+let disposed = false
+let submitted = false
+watch(selected, () => { accepted.value = false }, { deep: true })
+
+function close() {
+  if (!busy.value) emit('close')
+}
+onBeforeUnmount(() => {
+  disposed = true
+  secret.value = ''
+  if (!submitted && props.grant && !busy.value) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})
+})
+
+async function submit() {
+  if (!ready.value) return
+  error.value = ''
+  const id = props.account?.id
+  const q = props.quote
+  busy.value = true
+  try {
+    if (needsGrant) {
+      const start = await supplyCatalogAPI.startProject(q.channel, project.value)
+      if (!disposed) beginProjectOAuth(start, q.channel, q.model, props.market.revision, id)
+      return
+    }
+    const until = expiry.value ? Math.floor(Date.parse(expiry.value) / 1000) : null
+    if ((renewing && props.account?.expires_at && !until) || (until !== null && (!Number.isFinite(until) || until <= Date.now() / 1000))) {
+      error.value = t('supply.invalidExpiry')
+      return
+    }
+    const payload: SupplierAccountInput = {
+      supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
+      name: name.value, authorized: true, platform: q.platform, concurrency: concurrency.value,
+      expires_at: until, supported_models: [...selected.value],
+      ...(props.grant
+        ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: props.grant.grant_id }
+        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: q.base_url, api_key: secret.value } })
+    }
+    const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
+    if (disposed) return
+    if (!receipt.test_token) throw new Error()
+    payload.test_token = receipt.test_token
+    if (id) await supplierAPI.updateAccount(id, payload)
+    else await supplierAPI.createAccount(payload)
+    submitted = true
+    if (disposed) return
+    secret.value = ''
+    app.showSuccess(t(renewing ? 'supply.renewed' : 'market.submitted'))
+    emit('submitted', q.platform)
+  } catch (cause) {
+    const reason = (cause as { reason?: string })?.reason
+    error.value = t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
+  } finally {
+    busy.value = false
+    if (disposed && props.grant && !submitted) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})
+  }
+}
+</script>

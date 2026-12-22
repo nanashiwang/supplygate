@@ -5,7 +5,7 @@
         <p>{{ app.siteName }} · {{ t('bills.summary') }} · {{ auth.user?.email }}</p>
         <div class="watermark" aria-hidden="true">{{ auth.user?.email }} · {{ t('bills.printLabel') }}</div>
       </div>
-      <WorkspaceHeading :title="t('workspace.bills')" :description="t('bills.description')" />
+      <WorkspaceHeading :title="t('workspace.bills')" :description="t('payout.subtitle')" />
       <div class="no-print">
         <div class="workspace-tools">
           <div class="segment-group" role="group" :aria-label="t('bills.status')">
@@ -66,23 +66,64 @@
                 <p v-if="statement.payment.payment_reference">{{ t('bills.reference') }} · {{ statement.payment.payment_reference }}</p>
                 <p v-if="statement.payment.payment_note">{{ statement.payment.payment_note }}</p>
               </template>
-              <p v-else>{{ t('bills.waiting') }}</p>
+              <p v-else>{{ t(statement.payout_requested_at ? 'payout.requested' : 'bills.waiting') }}</p>
+              <p v-if="statement.received_at">{{ t('payout.received') }} · {{ formatDateTime(statement.received_at) }}</p>
+            </div>
+            <div class="no-print mt-3 flex justify-end">
+              <button v-if="statement.status === 'confirmed' && !statement.payout_requested_at && statement.payable_amount > 0"
+                class="btn btn-primary btn-sm" @click="open(statement)">{{ t('payout.request') }}</button>
+              <button v-else-if="statement.status === 'paid' && statement.payment && !statement.received_at"
+                class="btn btn-secondary btn-sm" @click="open(statement)">{{ t('payout.acknowledge') }}</button>
             </div>
           </article>
         </div>
       </template>
+      <BaseDialog v-if="target" :show="true" :title="t(requesting ? 'payout.request' : 'payout.acknowledge')" width="narrow" @close="close">
+        <form id="payout-form" class="space-y-4 text-sm" autocomplete="off" @submit.prevent="submit">
+          <div class="flex items-center justify-between rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+            <span>{{ target.period_start.slice(0, 7) }} · #{{ target.id }}</span>
+            <strong>{{ priceUSD(target.payment?.paid_amount ?? target.payable_amount) }}</strong>
+          </div>
+          <fieldset v-if="requesting" class="space-y-3" :disabled="saving">
+            <label class="block">{{ t('payout.method') }}
+              <select v-model="payout.method" class="input mt-1">
+                <option value="contact">{{ t('payout.contact') }}</option>
+                <option value="paypal">PayPal</option><option value="wise">Wise</option>
+              </select>
+            </label>
+            <label class="block">{{ t('payout.recipient') }}
+              <input v-model.trim="payout.recipient" class="input mt-1" maxlength="80" required>
+            </label>
+            <label class="block">{{ t('payout.email') }}
+              <input v-model.trim="payout.email" type="email" class="input mt-1" maxlength="254" required>
+            </label>
+            <p class="workspace-caption leading-5">{{ t('payout.note') }}</p>
+            <label class="flex items-center gap-2"><input v-model="reviewed" type="checkbox" class="rounded" required>{{ t('payout.review') }}</label>
+          </fieldset>
+          <p v-else>{{ t('payout.paid') }}</p>
+          <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
+        </form>
+        <template #footer>
+          <button class="btn btn-secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" form="payout-form" type="submit" :disabled="saving || (requesting && !reviewed)">
+            {{ t(requesting ? 'payout.request' : 'payout.acknowledge') }}
+          </button>
+        </template>
+      </BaseDialog>
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileDown, ReceiptText, Search } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
 import { formatAmount, formatCount } from '@/utils/supplierReport'
 import { formatDateTime } from '@/utils/format'
 import { supplierAPI, type SupplierSettlementStatement } from '@/api/supplier'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import { priceUSD, supplyCatalogAPI, type SupplyPayout } from '@/api/supplyCatalog'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -118,6 +159,39 @@ const summary = computed(() => filtered.value.reduce((sum, item) => {
   if (item.status === 'paid') sum.paid += item.payment?.paid_amount ?? 0
   return sum
 }, { confirmed: 0, paid: 0 }))
+const target = ref<SupplierSettlementStatement>()
+const requesting = computed(() => target.value?.status === 'confirmed')
+const saving = ref(false)
+const error = ref('')
+const reviewed = ref(false)
+const payout = ref<SupplyPayout>({ method: 'contact', recipient: '', email: '' })
+watch(payout, () => { reviewed.value = false }, { deep: true })
+function close() {
+  if (saving.value) return
+  target.value = undefined
+  payout.value = { method: 'contact', recipient: '', email: '' }
+  reviewed.value = false
+  error.value = ''
+}
+function open(statement: SupplierSettlementStatement) {
+  close()
+  target.value = statement
+}
+async function submit() {
+  if (saving.value || !target.value || (requesting.value && !reviewed.value)) return
+  saving.value = true
+  error.value = ''
+  try {
+    if (requesting.value) await supplyCatalogAPI.requestPayout(target.value.id, payout.value)
+    else await supplyCatalogAPI.acknowledge(target.value.id)
+    app.showSuccess(t(requesting.value ? 'payout.saved' : 'payout.received'))
+    saving.value = false
+    close()
+    await loadStatements()
+  } catch {
+    error.value = t('payout.failed')
+  } finally { saving.value = false }
+}
 function print() {
   if (filtered.value.length && !loading.value && !failed.value) window.print()
 }

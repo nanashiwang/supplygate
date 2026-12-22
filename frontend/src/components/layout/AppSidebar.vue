@@ -57,31 +57,9 @@
           </RouterLink>
         </template>
       </div>
-      <div v-if="!isAdmin && !sidebarCollapsed" class="sidebar-section">
-        <div class="sidebar-section-title">{{ t('workspace.platforms') }}</div>
-        <button
-          v-for="source in platforms" :key="source.id"
-          class="sidebar-link" :class="{ 'sidebar-link-active': load.platform === source.id }"
-          @click="openPlatform(source.id)"
-        >
-          <span class="workspace-dot" :class="load.byPlatform.get(source.id)?.available ? 'bg-emerald-500' : 'bg-gray-400'" />
-          {{ source.name }}
-          <span class="ml-auto text-xs font-medium tabular-nums">
-            {{ load.data ? (load.byPlatform.get(source.id)?.rpm ?? 0).toLocaleString() + ' RPM' : '—' }}
-          </span>
-        </button>
-      </div>
     </nav>
 
     <div class="sidebar-bottom">
-      <RouterLink v-if="!isAdmin && !sidebarCollapsed" class="account-summary" to="/tickets" @click="closeMobile">
-        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gray-100 dark:bg-dark-700"><MessageSquareText :size="16" /></span>
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-xs font-semibold">{{ t('workspace.help') }}</span>
-          <span class="workspace-caption block truncate">{{ t('workspace.helpHint') }}</span>
-        </span>
-        <ArrowUpRight :size="14" />
-      </RouterLink>
       <AccountMenu :compact="sidebarCollapsed" />
       <div v-if="!sidebarCollapsed" class="sidebar-footer">
         <Layers :size="16" />
@@ -101,16 +79,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { useRouter, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, ArrowUpRight, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder,
+  Activity, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder,
   KeyRound, Layers, ListChecks, MessageSquareText, Network, Radio, ReceiptText, Server,
   Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
-import { platforms, useWorkloadStore } from '@/stores/workload'
-import type { AccountPlatform } from '@/types'
 import VersionBadge from '@/components/common/VersionBadge.vue'
 import BrandMark from '@/components/workspace/BrandMark.vue'
 import AccountMenu from './AccountMenu.vue'
@@ -145,13 +121,11 @@ function applyFeatureFlags(items: NavItem[]): NavItem[] {
 const { t } = useI18n()
 
 const route = useRoute()
-const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
 
-const load = useWorkloadStore()
 const isMobile = useMediaQuery('(max-width: 1023px)')
 const sidebarCollapsed = computed(() => !isMobile.value && appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
@@ -310,12 +284,6 @@ const sections = computed(() => {
     { name: t('workspace.systemGroup'), items: [...remaining.values()] }
   ].filter(section => section.items.length)
 })
-
-function openPlatform(id: AccountPlatform) {
-  load.platform = id
-  closeMobile()
-  void router.push('/supplier/dashboard')
-}
 
 function handleGroupClick(item: NavItem) {
   if (sidebarCollapsed.value) appStore.toggleSidebar()

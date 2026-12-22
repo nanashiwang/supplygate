@@ -410,7 +410,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       title: 'Supplier Dashboard',
-      titleKey: 'supplier.dashboard.title',
+      titleKey: 'monitor.title',
       descriptionKey: 'supplier.dashboard.description'
     }
   },
@@ -427,9 +427,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/supplier/tasks',
     name: 'SupplierTasks',
-    component: () => import('@/views/supplier/AccountsView.vue'),
-    props: to => ({ tasks: true, connect: to.query.connect === '1' }),
-    meta: { requiresAuth: true, title: 'Submissions', titleKey: 'workspace.tasks' }
+    component: () => import('@/views/supplier/MarketView.vue'),
+    meta: { requiresAuth: true, title: 'Connect & pricing', titleKey: 'workspace.tasks' }
   },
   {
     path: '/supplier/available-channels',

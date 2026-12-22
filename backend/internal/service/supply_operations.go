@@ -142,6 +142,10 @@ type SupplyBreakdown struct {
 }
 
 type SupplyCall struct {
+	SupplyMode  string    `json:"supply_mode,omitempty"`
+	Channel     string    `json:"channel,omitempty"`
+	Discount    float64   `json:"discount,omitempty"`
+	Pending     bool      `json:"pending,omitempty"`
 	ID          int64     `json:"id"`
 	CreatedAt   time.Time `json:"created_at"`
 	RequestID   string    `json:"request_id"`

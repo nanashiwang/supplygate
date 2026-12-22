@@ -35,8 +35,8 @@
         v-if="docUrl" :href="docUrl" target="_blank" rel="noopener noreferrer"
         class="workspace-tool" :aria-label="t('nav.docs')"
       ><BookOpen /><span class="hidden xl:inline">{{ t('nav.docs') }}</span></a>
-      <RouterLink v-else :to="supplier ? '/supplier/tasks' : '/keys'" class="workspace-tool" :aria-label="t(supplier ? 'workspace.tasks' : 'workspace.gatewayKeys')">
-        <BookOpen /><span class="hidden xl:inline">{{ t(supplier ? 'workspace.tasks' : 'workspace.gatewayKeys') }}</span>
+      <RouterLink v-else-if="!supplier" to="/keys" class="workspace-tool" :aria-label="t('workspace.gatewayKeys')">
+        <BookOpen /><span class="hidden xl:inline">{{ t('workspace.gatewayKeys') }}</span>
       </RouterLink>
     </div>
     <PlatformTabs v-if="filterable && narrow" class="basis-full" />
@@ -97,7 +97,7 @@ const guideItems = computed(() => [
   { to: '/tickets', icon: MessageSquareText, label: 'workspace.tickets', note: 'guideHelp' }
 ])
 const filterable = computed(() => supplier.value && [
-  'SupplierDashboard', 'SupplierAccounts', 'SupplierTasks', 'SupplierUsage'
+  'SupplierDashboard', 'SupplierAccounts', 'SupplierUsage'
 ].includes(String(route.name)))
 const shortcuts = computed(() => auth.isAdmin ? [
   { to: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },

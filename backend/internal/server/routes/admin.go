@@ -116,6 +116,9 @@ func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers, tr
 		suppliers.GET("", h.Admin.Supplier.ListProfiles)
 		suppliers.GET("/operations", h.Admin.Supplier.SupplyReport)
 		suppliers.GET("/operations/:id", h.Admin.Supplier.SupplyDetail)
+		suppliers.GET("/catalog", h.Admin.Supplier.GetSupplyCatalog)
+		suppliers.PUT("/catalog/draft", h.Admin.Supplier.SaveSupplyDraft)
+		suppliers.POST("/catalog/publish", h.Admin.Supplier.PublishSupplyCatalog)
 		suppliers.GET("/default-pricing", h.Admin.Supplier.GetDefaultPricing)
 		suppliers.PUT("/default-pricing", h.Admin.Supplier.SetDefaultPricing)
 		suppliers.GET("/pool-policy", h.Admin.Supplier.GetPoolPolicy)
@@ -150,6 +153,7 @@ func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers, tr
 		supplierSettlementStatements.GET("", h.Admin.Supplier.ListSettlementStatements)
 		supplierSettlementStatements.POST("/generate", h.Admin.Supplier.GenerateSettlementStatement)
 		supplierSettlementStatements.POST("/:id/confirm", h.Admin.Supplier.ConfirmSettlementStatement)
+		supplierSettlementStatements.GET("/:id/payout", middleware.SecureSupplyTransport(trustedProxies), h.Admin.Supplier.GetPayout)
 		supplierSettlementStatements.POST("/:id/mark-paid", h.Admin.Supplier.MarkSettlementStatementPaid)
 		supplierSettlementStatements.POST("/:id/void", h.Admin.Supplier.VoidSettlementStatement)
 	}

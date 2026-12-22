@@ -10,7 +10,7 @@
       <template v-if="action === 'generate'">
         <label v-if="hasPending" class="warning mt-2 flex items-start gap-2">
           <input v-model="reprice" type="checkbox" class="mt-1" />
-          <span>已核对当前单价。仅对该用户本月待核算的请求，按当前统一单价补算。未匹配的模型使用标准参考价，已计价的记录保持原金额。</span>
+          <span>我已核对当前报价。仅补算该用户本月待核价的请求。新接入的请求必须匹配模式、渠道和模型，旧账号沿用原计价规则。已计价的记录保持原金额。</span>
         </label>
         <p class="workspace-description">按当月实际调用和当时的结算价计算。若已有草稿，会按最新数据重新计算。已确认或已付款的账单不会被覆盖。</p>
       </template>
@@ -27,8 +27,16 @@
         <p class="workspace-description">确认后将锁定账单并向用户展示。请先核对本月跑量，必要时重新生成草稿。</p>
       </template>
       <template v-if="action === 'pay' && statement">
+        <div v-if="statement.payout_requested_at" class="summary space-y-2">
+          <template v-if="payout">
+            <strong>{{ payout.method === 'contact' ? '通过邮箱协商' : payout.method === 'paypal' ? 'PayPal' : 'Wise' }}</strong>
+            <p>{{ payout.recipient }} · {{ payout.email }}</p>
+            <p class="workspace-caption">请核对收款人和金额，完成线下付款后再登记。登记后将清除收款信息。</p>
+          </template>
+          <button v-else type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="showPayout">核对用户收款信息</button>
+        </div>
         <label class="block">实付金额（USD）
-          <input v-model.number="amount" class="input mt-1" type="number" required min="0" step="any">
+          <input v-model.number="amount" :readonly="!!statement.payout_requested_at" class="input mt-1" type="number" required min="0" step="any">
         </label>
         <label class="block">付款时间（本地时间）
           <input v-model="paidTime" class="input mt-1" type="datetime-local" required>
@@ -49,7 +57,7 @@
     <template #footer>
       <div class="flex justify-end gap-2">
         <button class="btn btn-secondary" :disabled="busy" @click="cancel">取消</button>
-        <button class="btn btn-primary" :disabled="busy" form="statement-form" type="submit">{{ busy ? '处理中…' : title }}</button>
+        <button class="btn btn-primary" :disabled="busy || needsPayout" form="statement-form" type="submit">{{ busy ? '处理中…' : title }}</button>
       </div>
     </template>
   </BaseDialog>
@@ -59,6 +67,7 @@
 import { computed, ref } from 'vue'
 import { suppliersAPI, type SupplyProvider } from '@/api/admin/suppliers'
 import type { SupplierSettlementStatement } from '@/api/supplier'
+import { supplyCatalogAPI, type SupplyPayout } from '@/api/supplyCatalog'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { formatCount } from '@/utils/supplierReport'
 import { exactUSD, providerName } from '@/utils/supplyOperations'
@@ -87,11 +96,23 @@ const hasPending = ref(false)
 const reprice = ref(false)
 const failure = ref('')
 
+const payout = ref<SupplyPayout>()
+const needsPayout = computed(() => props.action === 'pay' && !!props.statement?.payout_requested_at && !payout.value)
+async function showPayout() {
+  if (!props.statement || busy.value) return
+  busy.value = true
+  failure.value = ''
+  try {
+    payout.value = await supplyCatalogAPI.payoutDetails(props.statement.id)
+  } catch {
+    failure.value = '未能读取收款信息，请刷新后核对账单状态。'
+  } finally { busy.value = false }
+}
 function cancel() {
   if (!busy.value) emit('close')
 }
 async function submit() {
-  if (busy.value) return
+  if (busy.value || needsPayout.value) return
   failure.value = ''
   busy.value = true
   const { statement, action, month, provider } = props
@@ -128,7 +149,7 @@ async function submit() {
     if (action === 'generate' && code === 'SUPPLIER_PRICING_PENDING') {
       hasPending.value = true
       reprice.value = false
-      failure.value = '本期存在待核算用量。请先核对统一单价，再确认补算。'
+      failure.value = '本期存在待核算用量。请先核对渠道、模型和已发布报价，再确认补算。'
       return
     }
     failure.value = '未能确认操作结果，请刷新页面核对账单状态后再操作。'

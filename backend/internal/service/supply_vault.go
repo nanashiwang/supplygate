@@ -18,6 +18,8 @@ type SupplyVault struct {
 const sealedSupplyKey = "supply_authorization_v1"
 
 type supplyAuthorization struct {
+	Mode       string `json:",omitempty"`
+	Channel    string `json:",omitempty"`
 	SupplierID int64
 	Platform   string
 	BaseURL    string
@@ -28,7 +30,7 @@ type supplyAuthorization struct {
 }
 
 func (a *Account) supplyScope() supplyAuthorization {
-	scope := supplyAuthorization{Platform: a.Platform, Models: a.SupportedModels}
+	scope := supplyAuthorization{Mode: a.SupplyMode(), Channel: a.SupplyChannel(), Platform: a.Platform, Models: a.SupportedModels}
 	scope.BaseURL, _ = a.Credentials["base_url"].(string)
 	if a.SupplierID != nil {
 		scope.SupplierID = *a.SupplierID
@@ -130,7 +132,7 @@ func (a *Account) openSupply(sealed string) *supplyAuthorization {
 		return nil
 	}
 	scope := a.supplyScope()
-	if bound.SupplierID != scope.SupplierID || bound.BaseURL != scope.BaseURL || bound.Platform != scope.Platform ||
+	if bound.Mode != scope.Mode || bound.Channel != scope.Channel || bound.SupplierID != scope.SupplierID || bound.BaseURL != scope.BaseURL || bound.Platform != scope.Platform ||
 		bound.ExpiresAt != scope.ExpiresAt || !slices.Equal(bound.Models, scope.Models) {
 		return nil
 	}

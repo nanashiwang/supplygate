@@ -40,16 +40,26 @@ func (s *SupplierService) GenerateSettlementStatement(ctx context.Context, input
 		CreatedBy:   operatorID,
 	}
 	if input.RepricePending {
-		rules, err := s.settingService.GetSupplierDefaultPricing(ctx)
-		if err != nil {
-			return nil, ErrSupplierPricingPending
-		}
+		// Use one published revision throughout the transaction, even if the
+		// administrator updates the catalog while several batches are priced.
+		idx, catalogErr := s.settingService.supplyPrices(ctx)
+		rules, rulesErr := s.settingService.GetSupplierDefaultPricing(ctx)
 		return s.supplierRepo.RepricePendingAndDraft(ctx, statement, func(u *UsageLog) error {
 			pending := u.SupplierPricing
 			if pending == nil || pending.Source != "pending" {
 				return ErrSupplierPricingPending
 			}
 			tokens := UsageTokens{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheCreationTokens: u.CacheCreationTokens, CacheReadTokens: u.CacheReadTokens, ImageOutputTokens: u.ImageOutputTokens}
+			if pending.SupplyMode != "" || pending.Channel != "" {
+				tokens.CacheCreation5mTokens, tokens.CacheCreation1hTokens = u.CacheCreation5mTokens, u.CacheCreation1hTokens
+				if catalogErr != nil {
+					return ErrSupplierPricingPending
+				}
+				return s.reviewPendingQuote(idx, u, tokens, operatorID)
+			}
+			if rulesErr != nil {
+				return ErrSupplierPricingPending
+			}
 			cost, price := resolveSupplierSettlementCost(rules, nil, s.billingService, pending.Platform, pending.Model, tokens, max(1, u.ImageCount), u.TotalCost)
 			if price.Source == "pending" {
 				return ErrSupplierPricingPending

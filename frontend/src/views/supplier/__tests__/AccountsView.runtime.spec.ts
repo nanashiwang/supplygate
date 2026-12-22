@@ -10,6 +10,11 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
 }))
+vi.mock('@/api/supplyCatalog', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/supplyCatalog')>(),
+  supplyCatalogAPI: { market: vi.fn().mockResolvedValue({ revision: 1, offers: [] }) }
+}))
+
 vi.mock('@/api', () => ({
   supplierAPI: {
     listAccounts: vi.fn(),

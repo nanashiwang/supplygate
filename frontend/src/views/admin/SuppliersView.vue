@@ -4,7 +4,7 @@
       <div class="workspace-heading">
         <div>
           <h1>供号池管理</h1>
-          <p>专用 API 通过检测后按入池策略分配，管理员一键拿号加入调度池、随时移回候选池，并统一配置平台结算单价。</p>
+          <p>管理订阅账号、官方 API Key 和渠道报价。</p>
         </div>
         <div class="workspace-tools">
           <RouterLink v-if="selectedSupplier" to="/admin/suppliers" class="workspace-chip">供号用户 #{{ selectedSupplier }} · 清除筛选 ×</RouterLink>
@@ -18,7 +18,7 @@
         <div class="tabs">
           <button class="tab" :class="{ 'tab-active': tab === 'candidate' }" @click="switchTab('candidate')">候选池 · 待拿号</button>
           <button class="tab" :class="{ 'tab-active': tab === 'dispatch' }" @click="switchTab('dispatch')">调度池 · 运行中</button>
-          <button class="tab" :class="{ 'tab-active': tab === 'pricing' }" @click="switchTab('pricing')">统一结算单价</button>
+          <button class="tab" :class="{ 'tab-active': tab === 'pricing' }" @click="switchTab('pricing')">渠道报价</button>
           <button class="tab" :class="{ 'tab-active': tab === 'oauth' }" @click="switchTab('oauth')">OAuth 连接</button>
           <button class="tab" :class="{ 'tab-active': tab === 'profiles' }" @click="switchTab('profiles')">供号用户</button>
         </div>
@@ -39,7 +39,7 @@
       >
         <div class="min-w-0">
           <div class="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
-            <span>入池策略：</span>
+            <span>入池策略</span>
             <span
               class="rounded-full px-2.5 py-0.5 text-xs font-medium"
               :class="autoDispatch ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'"
@@ -50,8 +50,8 @@
           <p class="workspace-caption mt-1">
             {{
               autoDispatch
-                ? '用户提交的新账号通过检测后将自动绑定平台统一分组并立即进入调度池参与调度。'
-                : '用户提交的新账号通过检测后免审核直接进入候选池，等待管理员在此按需一键拿号入调度池。'
+                ? '检测通过后自动调度。有附加条件或同接口多档报价的账号需人工核对。'
+                : '通过检测的新账号先进入候选池，由管理员选择开始调度。'
             }}
           </p>
         </div>
@@ -100,8 +100,8 @@
             <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
               {{
                 tab === 'candidate'
-                  ? '以下账号均已通过用户授权与连通性验证，暂不参与调度。选中后可一键拿号加入平台统一调度池。'
-                  : '以下供号账号正在统一调度池中运行，管理员的全号池 Key 或对应分组 Key 可直接调度。'
+                  ? '请核对渠道资格和适用条件，再将账号加入调度池。'
+                  : '已加入调度池的账号，仅接收已发布型号和渠道的调用。'
               }}
             </p>
           </div>
@@ -113,6 +113,9 @@
               placeholder="搜索账号名 / 邮箱"
               @keyup.enter="loadAccounts"
             />
+            <select v-model="accountMode" class="input w-36" aria-label="接入模式">
+              <option value="">全部模式</option><option value="subscription">订阅账号</option><option value="api">官方 API Key</option>
+            </select>
             <select v-model="accountPlatform" class="input w-36">
               <option value="">全部平台</option>
               <option value="openai">OpenAI</option>
@@ -138,16 +141,6 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <template v-if="tab === 'candidate'">
-              <select
-                v-if="batchGroupOptions.length"
-                v-model="batchTargetGroupId"
-                class="input h-8 w-52 text-xs"
-              >
-                <option :value="0">自动绑定各平台统一调度池</option>
-                <option v-for="group in batchGroupOptions" :key="group.id" :value="group.id">
-                  指定分组：{{ group.name }}
-                </option>
-              </select>
               <button
                 type="button"
                 class="btn btn-primary btn-sm"
@@ -187,7 +180,7 @@
                 </th>
                 <th class="px-4 py-3">账号 / 模型</th>
                 <th class="px-4 py-3">供号用户</th>
-                <th class="px-4 py-3">{{ tab === 'dispatch' ? '分组 / 运行状态' : '来源 / 状态' }}</th>
+                <th class="px-4 py-3">{{ tab === 'dispatch' ? '渠道 / 运行状态' : '来源 / 状态' }}</th>
                 <th class="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
@@ -250,15 +243,7 @@
                       {{ runtimeStatusLabel(account.status) }}
                     </span>
                   </div>
-                  <div v-if="accountGroupNames(account).length" class="mt-1.5 flex flex-wrap gap-1">
-                    <span
-                      v-for="name in accountGroupNames(account)"
-                      :key="name"
-                      class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-dark-700 dark:text-dark-300"
-                    >
-                      {{ name }}
-                    </span>
-                  </div>
+                  <p v-if="account.supply_channel" class="mt-1.5 text-xs text-gray-500">{{ account.supply_channel }}</p>
                   <div v-if="account.error_message" class="mt-1 max-w-xs truncate text-xs text-rose-600 dark:text-rose-400" :title="account.error_message">
                     {{ account.error_message }}
                   </div>
@@ -307,11 +292,13 @@
         />
       </div>
 
-      <!-- Unified Settlement Pricing Tab -->
-      <div v-else-if="tab === 'pricing'" class="workspace-panel space-y-5">
+      <div v-else-if="tab === 'pricing'" class="space-y-5">
+        <SupplyCatalogEditor @dirty="catalogDirty = $event" />
+        <details class="workspace-panel space-y-4" @toggle="openLegacy">
+          <summary class="cursor-pointer text-sm text-gray-500">旧版账号定价 · 只用于未绑定渠道的存量账号</summary>
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 class="text-lg font-medium text-gray-900 dark:text-white">平台统一结算单价</h2>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">旧版账号单价</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
               单位为美元 / 百万 Token（USD / 1M Tokens）。支持通用规则和平台规则。精确模型优先，其次匹配最长前缀，同等条件下优先使用指定平台单价。零价和留空项按零计算。未匹配的模型使用标准参考价。
             </p>
@@ -388,6 +375,7 @@
             </tbody>
           </table>
         </div>
+        </details>
       </div>
 
       <OAuthReview v-else-if="tab === 'oauth'" />
@@ -531,31 +519,8 @@
         </div>
 
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
-          <h3 class="text-sm font-medium text-gray-900 dark:text-white">调度分组与参数</h3>
-          <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-            拿号入调度池时默认绑定 {{ platformLabel(selectedAccount.platform) }} 统一池分组，也可按需勾选其他分组并调整调度优先级或统计倍率。
-          </p>
-          <div v-if="platformGroups(selectedAccount.platform).length" class="mt-3 flex flex-wrap gap-2">
-            <label
-              v-for="group in platformGroups(selectedAccount.platform)"
-              :key="group.id"
-              class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs dark:border-dark-600 dark:bg-dark-800"
-            >
-              <input v-model="detailDraft.group_ids" type="checkbox" :value="group.id" class="rounded border-gray-300" />
-              <span>{{ group.name }}</span>
-              <span class="text-[10px] text-gray-400">{{ group.supplier_profile_id ? '专属' : '统一池' }}</span>
-            </label>
-          </div>
-          <div class="mt-3 grid gap-3 md:grid-cols-2">
-            <label class="block">
-              <span class="text-xs font-medium text-gray-600 dark:text-dark-300">调度优先级</span>
-              <input v-model.number="detailDraft.priority" class="input mt-1" type="number" placeholder="50" />
-            </label>
-            <label class="block">
-              <span class="text-xs font-medium text-gray-600 dark:text-dark-300">成本统计倍率</span>
-              <input v-model.number="detailDraft.rate_multiplier" class="input mt-1" type="number" step="0.01" placeholder="1" />
-            </label>
-          </div>
+          <h3 class="text-sm font-medium">{{ sourceLabel(selectedAccount) }} · {{ selectedAccount.supply_channel || '旧版账号' }}</h3>
+          <p class="workspace-caption mt-1">{{ selectedAccount.supply_channel ? '按所选渠道和模型的已发布价格结算，可在渠道报价中核对。' : '保留原有账号的结算规则。' }}</p>
         </div>
       </div>
 
@@ -585,16 +550,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound, Plus, RefreshCw } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
+import SupplyCatalogEditor from '@/components/admin/supply/SupplyCatalogEditor.vue'
 import OAuthReview from './components/OAuthReview.vue'
 import { useAppStore } from '@/stores'
-import type { Account, AdminGroup, ChannelModelPricing } from '@/types'
+import type { Account, ChannelModelPricing } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
 import { perTokenToMTok } from '@/utils/supplierPricing'
 
@@ -640,27 +606,14 @@ const accountsLoading = ref(false)
 const accountPlatform = ref('')
 const accountSearch = ref('')
 const selectedAccountIds = ref<number[]>([])
-const batchTargetGroupId = ref<number>(0)
+const accountMode = ref('')
+const catalogDirty = ref(false)
 const batchActing = ref(false)
 const lastBatch = ref<{ ok: boolean; message: string; ids: number[]; state: string } | null>(null)
 let accountSeq = 0
 
-// Groups
-const allGroups = ref<AdminGroup[]>([])
-const groupNameById = computed(() => {
-  const map = new Map<number, string>()
-  for (const g of allGroups.value) map.set(g.id, g.name)
-  return map
-})
-
 // Account detail dialog
 const selectedAccount = ref<Account | null>(null)
-const detailDraft = reactive<{ group_ids: number[]; priority?: number; rate_multiplier?: number }>({
-  group_ids: [],
-  priority: 50,
-  rate_multiplier: 1
-})
-
 // Unified pricing tab
 const pricingRows = ref<UnifiedPricingRow[]>([])
 const pricingLoading = ref(false)
@@ -685,30 +638,18 @@ const somePageSelected = computed(() =>
   accounts.value.some(acc => selectedAccountIds.value.includes(acc.id))
 )
 
-const selectedAccounts = computed(() =>
-  accounts.value.filter(acc => selectedAccountIds.value.includes(acc.id))
-)
-
-const batchGroupOptions = computed(() => {
-  const platforms = new Set(selectedAccounts.value.map(acc => acc.platform))
-  if (platforms.size !== 1) return []
-  const onlyPlatform = [...platforms][0]
-  return platformGroups(onlyPlatform)
-})
-
-watch(batchGroupOptions, options => {
-  if (!options.some(g => g.id === batchTargetGroupId.value)) {
-    batchTargetGroupId.value = 0
-  }
-})
-
 function switchTab(next: AdminSupplierTab) {
+  if (tab.value === next) return
+  if (catalogDirty.value && !window.confirm('报价草稿还未保存，确认放弃本次修改？')) return
+  catalogDirty.value = false
   tab.value = next
+  void router.replace({ query: { ...route.query, tab: next } })
   selectedAccountIds.value = []
   lastBatch.value = null
-  if (next === 'pricing' && !pricingLoaded.value) {
-    void loadUnifiedPricing()
-  }
+}
+
+function openLegacy(event: Event) {
+  if ((event.target as HTMLDetailsElement).open && !pricingLoaded.value) void loadUnifiedPricing()
 }
 
 function toggleSelectAllPage() {
@@ -724,6 +665,8 @@ function platformLabel(value: string) {
 }
 
 function sourceLabel(account: Account) {
+  if (account.supply_mode === 'subscription') return account.type === 'oauth' ? '订阅 · 项目授权' : '订阅 · 专用凭证'
+  if (account.supply_mode === 'api') return '官方 API Key'
   if (account.type === 'setup-token') return 'Setup Token'
   if (account.connection_kind === 'oauth' || account.type === 'oauth') return 'OAuth'
   if (account.connection_kind === 'api' || account.type === 'apikey') return 'API Key'
@@ -749,29 +692,6 @@ function modelSummary(account: Account) {
   if (!models.length) return '默认模型'
   if (models.length <= 3) return models.join(', ')
   return `${models.slice(0, 3).join(', ')} 等 ${models.length} 个模型`
-}
-
-function accountGroupNames(account: Account): string[] {
-  const ids = account.group_ids || []
-  return ids.map(id => groupNameById.value.get(id) || `分组 #${id}`)
-}
-
-function platformGroups(platform: string) {
-  return allGroups.value
-    .filter(g => g.status === 'active' && g.platform === platform)
-    .sort((a, b) => {
-      const aUnified = a.supplier_profile_id ? 1 : 0
-      const bUnified = b.supplier_profile_id ? 1 : 0
-      if (aUnified !== bUnified) return aUnified - bUnified
-      return (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id
-    })
-}
-
-function defaultUnifiedGroupIds(platform: string): number[] {
-  const candidate = platformGroups(platform).find(
-    g => !g.supplier_profile_id && g.subscription_type === 'standard' && !g.is_exclusive
-  )
-  return candidate ? [candidate.id] : []
 }
 
 function formatDateTime(value?: string | null) {
@@ -806,14 +726,6 @@ async function toggleAutoDispatch() {
   }
 }
 
-async function loadGroups() {
-  try {
-    allGroups.value = await adminAPI.groups.getAll()
-  } catch {
-    allGroups.value = []
-  }
-}
-
 async function loadAccounts() {
   if (tab.value !== 'candidate' && tab.value !== 'dispatch') return
   const seq = ++accountSeq
@@ -821,6 +733,7 @@ async function loadAccounts() {
   try {
     const data = await adminAPI.suppliers.listAccounts(accountPage.value, pageSize, '', selectedSupplier.value, {
       pool: tab.value,
+      supply_mode: accountMode.value || undefined,
       platform: accountPlatform.value || undefined,
       search: accountSearch.value || undefined
     })
@@ -847,22 +760,12 @@ function showBatchError(ids: number[], err: unknown) {
   appStore.showError(message)
 }
 
-async function dispatchSelected(ids: number[], custom?: { group_ids?: number[]; priority?: number; rate_multiplier?: number }) {
+async function dispatchSelected(ids: number[]) {
   if (!ids.length || batchActing.value) return
   ids = [...new Set(ids)]
   batchActing.value = true
   try {
-    const groupIds = custom?.group_ids?.length
-      ? custom.group_ids
-      : batchTargetGroupId.value > 0
-        ? [batchTargetGroupId.value]
-        : undefined
-    const res = await adminAPI.suppliers.dispatchAccounts({
-      account_ids: ids,
-      group_ids: groupIds,
-      priority: custom?.priority,
-      rate_multiplier: custom?.rate_multiplier
-    })
+    const res = await adminAPI.suppliers.dispatchAccounts({ account_ids: ids })
     selectedAccountIds.value = []
     lastBatch.value = { ok: true, ids, message: '已将 ' + res.updated + ' 个账号加入调度池。', state: '已加入调度池' }
     appStore.showSuccess(`已将 ${res.updated} 个账号拿号加入调度池`)
@@ -896,20 +799,12 @@ async function parkSelected(ids: number[], closeDetail = false) {
 }
 
 function openAccountDetail(account: Account) {
-  const existingGroups = account.group_ids ?? []
-  detailDraft.group_ids = existingGroups.length ? [...existingGroups] : defaultUnifiedGroupIds(account.platform)
-  detailDraft.priority = account.priority ?? 50
-  detailDraft.rate_multiplier = account.rate_multiplier ?? 1
   selectedAccount.value = account
 }
 
 async function dispatchFromDetail() {
   if (!selectedAccount.value) return
-  const saved = await dispatchSelected([selectedAccount.value.id], {
-    group_ids: detailDraft.group_ids,
-    priority: detailDraft.priority,
-    rate_multiplier: detailDraft.rate_multiplier
-  })
+  const saved = await dispatchSelected([selectedAccount.value.id])
   if (saved) selectedAccount.value = null
 }
 
@@ -1079,9 +974,7 @@ async function submitRejectProfile() {
 }
 
 onMounted(() => {
-  void loadGroups()
   void loadPoolPolicy()
-  void loadUnifiedPricing()
 })
 
 watch(selectedSupplier, (id) => {
@@ -1090,7 +983,7 @@ watch(selectedSupplier, (id) => {
   }
 })
 watch(profileStatus, () => { profilePage.value = 1 }, { flush: 'sync' })
-watch([tab, accountPlatform, selectedSupplier], () => { accountPage.value = 1 }, { flush: 'sync' })
+watch([tab, accountMode, accountPlatform, selectedSupplier], () => { accountPage.value = 1 }, { flush: 'sync' })
 watch([profileStatus, profilePage], loadProfiles, { immediate: true })
-watch([tab, accountPlatform, accountPage, selectedSupplier], loadAccounts, { immediate: true })
+watch([tab, accountMode, accountPlatform, accountPage, selectedSupplier], loadAccounts, { immediate: true })
 </script>

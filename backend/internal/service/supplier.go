@@ -82,6 +82,11 @@ type SupplierProfileInput struct {
 }
 
 type SupplierAccountInput struct {
+	SupplyMode         string `json:"supply_mode,omitempty"`
+	SupplyChannel      string `json:"supply_channel,omitempty"`
+	CatalogRevision    int64  `json:"catalog_revision,omitempty"`
+	legacyRenewal      bool
+	requireReview      bool
 	OAuthGrantID       string `json:"oauth_grant_id,omitempty"`
 	oauthGrant         *supplyOAuthTokens
 	Authorized         bool                  `json:"authorized"`
@@ -134,6 +139,9 @@ const (
 )
 
 type supplierTestTokenPayload struct {
+	SupplyMode      string   `json:"supply_mode,omitempty"`
+	SupplyChannel   string   `json:"supply_channel,omitempty"`
+	CatalogRevision int64    `json:"catalog_revision,omitempty"`
 	SupplierID      int64    `json:"supplier_id"`
 	Operation       string   `json:"operation"`
 	AccountID       int64    `json:"account_id,omitempty"`
@@ -146,6 +154,7 @@ type supplierTestTokenPayload struct {
 }
 
 type SupplierAccountListFilters struct {
+	SupplyMode     string
 	SupplierID     int64
 	ApprovalStatus string
 	OwnerType      string
@@ -242,30 +251,32 @@ const (
 )
 
 type SupplierSettlementStatement struct {
-	ID               int64                      `json:"id"`
-	SupplierID       int64                      `json:"supplier_id"`
-	PeriodStart      time.Time                  `json:"period_start"`
-	PeriodEnd        time.Time                  `json:"period_end"`
-	Status           string                     `json:"status"`
-	UsageAmount      float64                    `json:"usage_amount"`
-	AdjustmentAmount float64                    `json:"adjustment_amount"`
-	AdjustmentReason string                     `json:"adjustment_reason"`
-	PayableAmount    float64                    `json:"payable_amount"`
-	RequestCount     int64                      `json:"request_count"`
-	InputTokens      int64                      `json:"input_tokens"`
-	OutputTokens     int64                      `json:"output_tokens"`
-	TotalTokens      int64                      `json:"total_tokens"`
-	CreatedBy        int64                      `json:"created_by"`
-	ConfirmedBy      *int64                     `json:"confirmed_by"`
-	ConfirmedAt      *time.Time                 `json:"confirmed_at"`
-	PaidBy           *int64                     `json:"paid_by"`
-	PaidAt           *time.Time                 `json:"paid_at"`
-	VoidedBy         *int64                     `json:"voided_by"`
-	VoidedAt         *time.Time                 `json:"voided_at"`
-	CreatedAt        time.Time                  `json:"created_at"`
-	UpdatedAt        time.Time                  `json:"updated_at"`
-	Supplier         *SupplierProfile           `json:"supplier,omitempty"`
-	Payment          *SupplierSettlementPayment `json:"payment,omitempty"`
+	PayoutRequestedAt *time.Time                 `json:"payout_requested_at,omitempty"`
+	ReceivedAt        *time.Time                 `json:"received_at,omitempty"`
+	ID                int64                      `json:"id"`
+	SupplierID        int64                      `json:"supplier_id"`
+	PeriodStart       time.Time                  `json:"period_start"`
+	PeriodEnd         time.Time                  `json:"period_end"`
+	Status            string                     `json:"status"`
+	UsageAmount       float64                    `json:"usage_amount"`
+	AdjustmentAmount  float64                    `json:"adjustment_amount"`
+	AdjustmentReason  string                     `json:"adjustment_reason"`
+	PayableAmount     float64                    `json:"payable_amount"`
+	RequestCount      int64                      `json:"request_count"`
+	InputTokens       int64                      `json:"input_tokens"`
+	OutputTokens      int64                      `json:"output_tokens"`
+	TotalTokens       int64                      `json:"total_tokens"`
+	CreatedBy         int64                      `json:"created_by"`
+	ConfirmedBy       *int64                     `json:"confirmed_by"`
+	ConfirmedAt       *time.Time                 `json:"confirmed_at"`
+	PaidBy            *int64                     `json:"paid_by"`
+	PaidAt            *time.Time                 `json:"paid_at"`
+	VoidedBy          *int64                     `json:"voided_by"`
+	VoidedAt          *time.Time                 `json:"voided_at"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	UpdatedAt         time.Time                  `json:"updated_at"`
+	Supplier          *SupplierProfile           `json:"supplier,omitempty"`
+	Payment           *SupplierSettlementPayment `json:"payment,omitempty"`
 }
 
 type SupplierSettlementPayment struct {
@@ -320,7 +331,7 @@ type SupplierRepository interface {
 	GetDashboardStats(ctx context.Context, supplierID int64) (*SupplierDashboardStats, error)
 	GetDashboardTrend(ctx context.Context, supplierID int64, startTime, endTime time.Time, granularity string) ([]usagestats.TrendDataPoint, error)
 	GetDashboardModels(ctx context.Context, supplierID int64, startTime, endTime time.Time) ([]usagestats.ModelStat, error)
-	ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, startTime, endTime time.Time) ([]UsageLog, *pagination.PaginationResult, error)
+	ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter SupplierReportFilter) ([]UsageLog, *pagination.PaginationResult, error)
 	CreatePricingRevision(ctx context.Context, revision *SupplierAccountPricingRevision) error
 	AdminPoolPricing(ctx context.Context, accountIDs []int64) (map[int64][]SupplierAccountPricingRevision, error)
 	PoolPricing(ctx context.Context, supplierID int64, accountIDs []int64) (map[int64][]SupplierAccountPricingRevision, error)
@@ -332,6 +343,9 @@ type SupplierRepository interface {
 	GetLatestPricingRevisionBySupplierAndKind(ctx context.Context, supplierID int64, kind string, since time.Time) (*SupplierAccountPricingRevision, error)
 	CountPricingRevisionsBySupplierAndKindSince(ctx context.Context, supplierID int64, kind string, since time.Time) (int, error)
 	ReviewPricingRevision(ctx context.Context, revisionID int64, status string, reviewerID int64, reviewNote string, effectiveAt *time.Time) (*SupplierAccountPricingRevision, error)
+	RequestSupplierPayout(ctx context.Context, id, supplierID int64, sealed string) error
+	GetSupplierPayout(ctx context.Context, id int64) (int64, string, error)
+	AcknowledgeSupplierPayout(ctx context.Context, id, supplierID int64) error
 	GetSettlementStatementByID(ctx context.Context, id int64) (*SupplierSettlementStatement, error)
 	GetOpenSettlementStatementByPeriod(ctx context.Context, supplierID int64, periodStart time.Time) (*SupplierSettlementStatement, error)
 	RepricePendingAndDraft(ctx context.Context, statement *SupplierSettlementStatement, price func(*UsageLog) error) (*SupplierSettlementStatement, error)
@@ -626,11 +640,12 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	now := time.Now()
 	expiresAt := now.Add(supplierTestTokenTTL)
 	token, err := s.signSupplierTestToken(supplierTestTokenPayload{
-		SupplierID:      profile.ID,
-		Operation:       operation,
-		AccountID:       accountID,
-		Platform:        strings.TrimSpace(input.Platform),
-		Type:            strings.TrimSpace(input.Type),
+		SupplierID: profile.ID,
+		Operation:  operation,
+		AccountID:  accountID,
+		Platform:   strings.TrimSpace(input.Platform),
+		Type:       strings.TrimSpace(input.Type),
+		SupplyMode: input.SupplyMode, SupplyChannel: input.SupplyChannel, CatalogRevision: input.CatalogRevision,
 		CredentialsHash: supplierCredentialsHash(input.Credentials),
 		SupportedModels: models,
 		IssuedAtUnix:    now.Unix(),
@@ -656,8 +671,13 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 }
 
 func canRenewSupplyAPI(account *Account, input SupplierAccountInput) bool {
-	return account.OwnerType == AccountOwnerTypeSupplier && account.ApprovalStatus == AccountApprovalStatusApproved &&
-		account.Type == AccountTypeAPIKey && input.Type == AccountTypeAPIKey && account.Platform == input.Platform
+	if account.OwnerType != AccountOwnerTypeSupplier || account.ApprovalStatus != AccountApprovalStatusApproved ||
+		account.Type != input.Type || account.Platform != input.Platform || account.SupplyMode() != input.SupplyMode ||
+		account.SupplyChannel() != input.SupplyChannel {
+		return false
+	}
+	return account.Type == AccountTypeAPIKey || (account.IsSupplyProject() && input.SupplyMode == SupplyModeSubscription &&
+		input.ConnectionKind == "oauth" && input.OAuthGrantID != "")
 }
 
 func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64, accountID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {
@@ -668,6 +688,7 @@ func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64
 	if account.ApprovalStatus != AccountApprovalStatusReturned && !canRenewSupplyAPI(account, input.SupplierAccountInput) {
 		return nil, ErrSupplierAccountDenied
 	}
+	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
 	return s.testSupply(c, userID, "update", accountID, input)
 }
 
@@ -708,7 +729,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	// 若管理员开启自动直通调度池，则直接加入该平台统一调度池（schedulable=true）。
 	schedulable := false
 	var groupIDs []int64
-	if input.Type == AccountTypeAPIKey && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
+	if (input.Type == AccountTypeAPIKey || input.oauthGrant != nil && input.SupplyMode == SupplyModeSubscription) && !input.requireReview && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
 		unifiedGroups, groupErr := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, strings.TrimSpace(input.Platform))
 		if groupErr == nil && len(unifiedGroups) > 0 {
 			schedulable = true
@@ -759,6 +780,14 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if !supplierAccountSubmissionEnabled(profile) {
 		return nil, infraerrors.Forbidden("SUPPLIER_NOT_APPROVED", "supplier account submission is not approved")
 	}
+	account, err := s.accountRepo.GetByID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if account.SupplierID == nil || *account.SupplierID != profile.ID {
+		return nil, ErrSupplierAccountDenied
+	}
+	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
 	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
 	}
@@ -770,13 +799,6 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.SupplierID == nil || *account.SupplierID != profile.ID {
-		return nil, ErrSupplierAccountDenied
-	}
 	renew := canRenewSupplyAPI(account, input)
 	if account.ApprovalStatus != AccountApprovalStatusReturned && !renew {
 		return nil, infraerrors.Forbidden("SUPPLIER_ACCOUNT_EDIT_LOCKED", "supplier account must be returned before it can be edited")
@@ -786,6 +808,14 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		return nil, err
 	}
 	if renew {
+		if input.requireReview {
+			// Renewing a conditional grant can change eligibility. Park it in the
+			// same transaction, before any new requests use the replacement.
+			account.Schedulable = false
+		}
+		if input.SupplyMode != "" && account.GetCredential("base_url") != input.Credentials["base_url"] {
+			return nil, supplierAccountInvalid("更换渠道请重新接入")
+		}
 		if account.ExpiresAt != nil && input.ExpiresAt == nil {
 			return nil, supplierAccountInvalid("请明确选择新的授权截止时间")
 		}
@@ -825,7 +855,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.ApprovalStatus = AccountApprovalStatusApproved
 	account.ApprovedAt = &now
 	account.Schedulable = false
-	if input.Type == AccountTypeAPIKey && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
+	if (input.Type == AccountTypeAPIKey || input.oauthGrant != nil && input.SupplyMode == SupplyModeSubscription) && !input.requireReview && s.settingService != nil && s.settingService.IsSupplierAutoDispatchEnabled(ctx) {
 		if unifiedGroups, groupErr := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, account.Platform); groupErr == nil && len(unifiedGroups) > 0 {
 			account.Schedulable = true
 			account.GroupIDs = unifiedGroups
@@ -896,8 +926,8 @@ func (s *SupplierService) DispatchAccounts(ctx context.Context, reviewerID int64
 		return 0, infraerrors.BadRequest("SUPPLIER_RATE_INVALID", "倍率不能为负数")
 	}
 	return s.changeSupplyPool(ctx, input.AccountIDs, func(a *Account) error {
-		if a.Type != AccountTypeAPIKey {
-			return infraerrors.BadRequest("SUPPLIER_API_REQUIRED", "个人 OAuth 连接仅用于本人身份验证，请使用专用 API 授权")
+		if err := s.checkSupplyDispatch(ctx, a); err != nil {
+			return err
 		}
 		if a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now()) {
 			return infraerrors.BadRequest("SUPPLY_EXPIRED", fmt.Sprintf("账号 #%d 授权已过期，请通知用户重新授权", a.ID))
@@ -905,7 +935,16 @@ func (s *SupplierService) DispatchAccounts(ctx context.Context, reviewerID int64
 		if a.Status != StatusActive {
 			return infraerrors.BadRequest("SUPPLIER_INACTIVE", fmt.Sprintf("账号 #%d 当前已停用或异常", a.ID))
 		}
-		if len(input.GroupIDs) > 0 {
+		if a.SupplyMode() != "" {
+			// Quoted supplies always use the platform's routing pool. Neither
+			// the selected pool nor a negotiated multiplier sets their price.
+			groups, err := defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, a.Platform)
+			if err != nil {
+				return err
+			}
+			a.GroupIDs = groups
+			a.RateMultiplier = floatPtr(1)
+		} else if len(input.GroupIDs) > 0 {
 			a.GroupIDs = nil
 			for _, id := range input.GroupIDs {
 				group, err := s.groupRepo.GetByID(ctx, id)
@@ -944,7 +983,7 @@ func (s *SupplierService) DispatchAccounts(ctx context.Context, reviewerID int64
 		if input.Priority != nil {
 			a.Priority = *input.Priority
 		}
-		if input.RateMultiplier != nil {
+		if input.RateMultiplier != nil && a.SupplyMode() == "" {
 			a.RateMultiplier = input.RateMultiplier
 		}
 		return nil
@@ -1380,6 +1419,9 @@ func (s *SupplierService) validateSupplierTestToken(supplierID int64, operation 
 	if payload.Platform != strings.TrimSpace(input.Platform) || payload.Type != strings.TrimSpace(input.Type) {
 		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match account type")
 	}
+	if payload.SupplyMode != input.SupplyMode || payload.SupplyChannel != input.SupplyChannel || payload.CatalogRevision != input.CatalogRevision {
+		return time.Time{}, ErrCatalogChanged
+	}
 	if payload.CredentialsHash != supplierCredentialsHash(input.Credentials) {
 		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match credentials")
 	}
@@ -1675,12 +1717,12 @@ func (s *SupplierService) GetDashboardModels(ctx context.Context, userID int64, 
 	return s.supplierRepo.GetDashboardModels(ctx, profile.ID, startTime, endTime)
 }
 
-func (s *SupplierService) ListRecentUsage(ctx context.Context, userID int64, params pagination.PaginationParams, startTime, endTime time.Time) ([]UsageLog, *pagination.PaginationResult, error) {
+func (s *SupplierService) ListRecentUsage(ctx context.Context, userID int64, params pagination.PaginationParams, filter SupplierReportFilter) ([]UsageLog, *pagination.PaginationResult, error) {
 	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.supplierRepo.ListRecentUsage(ctx, profile.ID, params, startTime, endTime)
+	return s.supplierRepo.ListRecentUsage(ctx, profile.ID, params, filter)
 }
 
 func (s *SupplierService) ListMyPricingRevisions(ctx context.Context, userID int64, accountID int64) ([]SupplierAccountPricingRevision, error) {

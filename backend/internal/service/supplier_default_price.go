@@ -10,17 +10,24 @@ import (
 // SupplierPriceSnapshot is immutable once priced. A pending row must never be
 // charged at a different rate merely because a settings lookup failed.
 type SupplierPriceSnapshot struct {
-	Source      string      `json:"source"`
-	Platform    string      `json:"platform"`
-	Model       string      `json:"model"`
-	Mode        BillingMode `json:"mode,omitempty"`
-	Input       *float64    `json:"input,omitempty"`
-	Output      *float64    `json:"output,omitempty"`
-	CacheWrite  *float64    `json:"cache_write,omitempty"`
-	CacheRead   *float64    `json:"cache_read,omitempty"`
-	ImageOutput *float64    `json:"image_output,omitempty"`
-	PerRequest  *float64    `json:"per_request,omitempty"`
-	ReviewedBy  int64       `json:"reviewed_by,omitempty"`
+	SupplyMode  string           `json:"supply_mode,omitempty"`
+	Channel     string           `json:"channel,omitempty"`
+	Discount    float64          `json:"discount,omitempty"`
+	Revision    int64            `json:"revision,omitempty"`
+	OfficialUSD float64          `json:"official_usd,omitempty"`
+	Condition   string           `json:"condition,omitempty"`
+	Base        *SupplyBasePrice `json:"base,omitempty"`
+	Source      string           `json:"source"`
+	Platform    string           `json:"platform"`
+	Model       string           `json:"model"`
+	Mode        BillingMode      `json:"mode,omitempty"`
+	Input       *float64         `json:"input,omitempty"`
+	Output      *float64         `json:"output,omitempty"`
+	CacheWrite  *float64         `json:"cache_write,omitempty"`
+	CacheRead   *float64         `json:"cache_read,omitempty"`
+	ImageOutput *float64         `json:"image_output,omitempty"`
+	PerRequest  *float64         `json:"per_request,omitempty"`
+	ReviewedBy  int64            `json:"reviewed_by,omitempty"`
 }
 
 func normalizeSupplierDefaultPricing(pricing []ChannelModelPricing) ([]ChannelModelPricing, error) {

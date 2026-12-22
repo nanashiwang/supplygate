@@ -1,0 +1,127 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupplyOffer } from '@/api/supplyCatalog'
+import type { SupplierAccountInput } from '@/api/supplier'
+import QuotedSupplyDialog from '../components/QuotedSupplyDialog.vue'
+
+const api = vi.hoisted(() => ({
+  testAccount: vi.fn(), createAccount: vi.fn(), testAccountUpdate: vi.fn(), updateAccount: vi.fn(),
+  startProject: vi.fn(), beginProjectOAuth: vi.fn(), cancelProject: vi.fn(), showSuccess: vi.fn()
+}))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/stores', () => ({ useAppStore: () => api }))
+vi.mock('@/api/supplier', () => ({ supplierAPI: api }))
+vi.mock('@/api/supplyCatalog', () => ({ supplyCatalogAPI: api, formatPercent: (n: number) => (n * 100) + '%' }))
+vi.mock('@/utils/supplyOAuth', () => ({ beginProjectOAuth: api.beginProjectOAuth }))
+
+const q: SupplyOffer = {
+  platform: 'openai', auth: 'key', base_url: 'https://example.test/v1', model: 'test-model', mode: 'subscription',
+  channel: 'Demo', discount: 0.625, base: { input: 1, output: 2, cache_read: 0, cache_write: 0 }, enabled: true
+}
+const project: SupplyOffer = { ...q, auth: 'project', platform: 'gemini', channel: 'Cloud' }
+const grant = { grant_id: 'single-use', project_id: 'project-test', expires_at: '2099-01-01T00:00:00Z' }
+function render(quote = q, connected = false) {
+  return mount(QuotedSupplyDialog, {
+    props: {
+      quote, grant: connected ? grant : undefined,
+      market: { revision: 7, configured: true, offers: [quote, { ...quote, model: 'second' }, { ...quote, channel: 'Other', model: 'hidden' }] }
+    },
+    global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } }
+  })
+}
+
+describe('按渠道接入供给', () => {
+  beforeEach(() => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.resetAllMocks()
+    api.cancelProject.mockResolvedValue(undefined)
+    api.testAccount.mockResolvedValue({ test_token: 'receipt' })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each(['api', 'subscription'] as const)('仅在同意 %s 报价并且真实检测成功后提交', async mode => {
+    const wrapper = render({ ...q, mode })
+    expect(wrapper.text()).not.toContain('hidden')
+    expect(wrapper.text()).toContain('62.5%')
+    const checks = wrapper.findAll('input[type="checkbox"]')
+    await wrapper.get('input[type="password"]').setValue('dedicated-fixture')
+    await wrapper.get('form').trigger('submit')
+    expect(api.testAccount).not.toHaveBeenCalled()
+    await checks[2].setValue(true)
+    await checks[1].setValue(true)
+    expect((checks[2].element as HTMLInputElement).checked).toBe(false)
+    await checks[2].setValue(true)
+    let release!: (data: { test_token: string }) => void
+    api.testAccount.mockImplementationOnce((input: SupplierAccountInput) => {
+      expect(input.test_token).toBeUndefined()
+      return new Promise(resolve => { release = resolve })
+    })
+    await wrapper.get('form').trigger('submit')
+    expect(api.createAccount).not.toHaveBeenCalled()
+    await wrapper.get('form').trigger('submit')
+    expect(api.testAccount).toHaveBeenCalledTimes(1)
+    release({ test_token: 'checked' })
+    await flushPromises()
+    expect(api.createAccount).toHaveBeenCalledOnce()
+    expect(api.createAccount.mock.calls[0][0]).toMatchObject({
+      supply_mode: mode, supply_channel: 'Demo', catalog_revision: 7, supported_models: ['test-model', 'second'],
+      authorized: true, credentials: { api_key: 'dedicated-fixture', base_url: q.base_url }, test_token: 'checked'
+    })
+    expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.emitted('submitted')).toEqual([['openai']])
+    wrapper.unmount()
+  })
+
+  it('检测失败或报价过期时不会创建，错误提示不回显密钥', async () => {
+    const wrapper = render()
+    await wrapper.get('input[type="password"]').setValue('dedicated-fixture')
+    await wrapper.findAll('input[type="checkbox"]').at(-1)!.setValue(true)
+    for (const res of [{}, { reason: 'SUPPLY_CATALOG_CHANGED', message: 'dedicated-fixture' }]) {
+      if (res.reason) api.testAccount.mockRejectedValueOnce(res)
+      else api.testAccount.mockResolvedValueOnce(res)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('[role="alert"]').text()).toBe(res.reason ? 'market.expired' : 'market.failed')
+      expect(wrapper.text()).not.toContain('dedicated-fixture')
+    }
+    expect(api.createAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('项目授权需要明确同意，回跳后仅提交一次性凭据', async () => {
+    const start = render(project)
+    expect(start.find('input[type=password]').exists()).toBe(false)
+    await start.get('input[pattern]').setValue('project-test')
+    await start.get('form').trigger('submit')
+    expect(api.startProject).not.toHaveBeenCalled()
+    await start.get('input[type=checkbox]').setValue(true)
+    api.startProject.mockResolvedValueOnce({ state: 'project-state' })
+    await start.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.startProject).toHaveBeenCalledWith('Cloud', 'project-test')
+    expect(api.beginProjectOAuth).toHaveBeenCalledWith({ state: 'project-state' }, 'Cloud', project.model, 7, undefined)
+    start.unmount()
+    const returned = render(project, true)
+    expect(returned.find('input[type=password]').exists()).toBe(false)
+    await returned.findAll('input[type=checkbox]').at(-1)!.setValue(true)
+    await returned.get('form').trigger('submit')
+    await flushPromises()
+    const payload = api.createAccount.mock.calls[0][0]
+    expect(payload).toMatchObject({ connection_kind: 'oauth', type: 'oauth', oauth_grant_id: grant.grant_id })
+    expect(payload).not.toHaveProperty('credentials')
+    returned.unmount()
+    expect(api.cancelProject).not.toHaveBeenCalled()
+  })
+
+  it('未提交的项目凭据在关闭时撤销，不安全的页面不允许开始授权', async () => {
+    render(project, true).unmount()
+    expect(api.cancelProject).toHaveBeenCalledWith(grant.grant_id)
+    vi.stubGlobal('isSecureContext', false)
+    const wrapper = render(project)
+    await wrapper.get('input[pattern]').setValue('project-test')
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    expect(api.startProject).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})

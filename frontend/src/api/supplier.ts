@@ -1,3 +1,4 @@
+import type { SupplyMode } from './supplyCatalog'
 import { apiClient } from './client'
 import type { Account, PaginatedResponse, AccountPlatform, AccountType, Group, Proxy, CreateAccountRequest, UsageLog, ChannelModelPricing } from '@/types'
 import type { TrendParams, TrendResponse, ModelStatsResponse } from './usage'
@@ -83,6 +84,10 @@ export interface SupplyEndpoint {
 }
 
 export interface SupplierAccountInput {
+  supply_mode?: SupplyMode
+  supply_channel?: string
+  catalog_revision?: number
+  oauth_grant_id?: string
   authorized: boolean
   connection_kind: SupplyKind
   name: string
@@ -188,6 +193,7 @@ export interface SupplierReportPoint {
 }
 
 export interface SupplierReportParams {
+  supply_mode?: SupplyMode | ''
   start_date: string
   end_date: string
   platform?: AccountPlatform | ''
@@ -196,6 +202,7 @@ export interface SupplierReportParams {
 }
 
 export interface SupplierAccountFilters {
+  supply_mode?: SupplyMode | ''
   platform?: AccountPlatform | ''
   status?: string
   search?: string
@@ -235,6 +242,8 @@ export interface SupplierSettlementPayment {
 }
 
 export interface SupplierSettlementStatement {
+  payout_requested_at?: string
+  received_at?: string
   id: number
   supplier_id: number
   period_start: string
@@ -296,6 +305,16 @@ export function normalizeSupplierPricingRevisions(revisions: SupplierAccountPric
 }
 
 export type SupplierPoolAccount = Account & { pricing_revisions?: SupplierAccountPricingRevision[] }
+
+export interface SupplierUsage extends Pick<UsageLog,
+  'id' | 'account_id' | 'model' | 'created_at' | 'input_tokens' | 'output_tokens' |
+  'cache_creation_tokens' | 'cache_read_tokens' | 'total_cost' | 'actual_cost' | 'image_count'> {
+  supply_mode?: SupplyMode
+  channel?: string
+  discount?: number
+  revision?: number
+  pending?: boolean
+}
 
 export const supplierAPI = {
   async oauthProviders(): Promise<SupplyOAuthProvider[]> {
@@ -474,8 +493,8 @@ export const supplierAPI = {
     return data
   },
 
-  async dashboardRecent(params?: TrendParams & { page_size?: number }): Promise<PaginatedResponse<UsageLog>> {
-    const { data } = await apiClient.get<PaginatedResponse<UsageLog>>('/supplier/dashboard/recent', {
+  async dashboardRecent(params?: TrendParams & { page?: number; page_size?: number; supply_mode?: SupplyMode | ''; search?: string; platform?: AccountPlatform | '' }): Promise<PaginatedResponse<SupplierUsage>> {
+    const { data } = await apiClient.get<PaginatedResponse<SupplierUsage>>('/supplier/dashboard/recent', {
       params: {
         page: 1,
         page_size: 5,

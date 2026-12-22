@@ -587,12 +587,24 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 	return r.ListWithFilters(ctx, params, "", "", "", "", 0, "")
 }
 
+func supplyModePredicate(mode string) dbpredicate.Account {
+	return func(sel *entsql.Selector) {
+		// Existing key connections predate the distinction between the modes.
+		sel.Where(entsql.P(func(b *entsql.Builder) {
+			b.WriteString("COALESCE(").Ident(sel.C(dbaccount.FieldExtra)).WriteString("->>'supply_mode','api') = ").Arg(mode)
+		}))
+	}
+}
+
 func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter service.SupplierPoolFilter) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.client.Account.Query().Where(
 		dbaccount.SupplierIDEQ(supplierID),
 		dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
 		dbaccount.DeletedAtIsNil(),
 	)
+	if filter.SupplyMode != "" {
+		q.Where(supplyModePredicate(filter.SupplyMode))
+	}
 	switch filter.Scope {
 	case "pool":
 		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved))
@@ -670,6 +682,9 @@ func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pag
 			match = dbaccount.Or(match, dbaccount.IDEQ(id))
 		}
 		q = q.Where(match)
+	}
+	if filters.SupplyMode != "" {
+		q.Where(supplyModePredicate(filters.SupplyMode))
 	}
 	switch strings.TrimSpace(filters.Pool) {
 	case "candidate":

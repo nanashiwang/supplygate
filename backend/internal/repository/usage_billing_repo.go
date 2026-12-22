@@ -55,6 +55,24 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return nil, err
 	}
 
+	if row := cmd.SupplierUsage; row != nil {
+		if row.SupplierID == nil || row.SupplierPricing == nil || row.AccountStatsCost == nil ||
+			row.RequestID != cmd.RequestID || row.APIKeyID != cmd.APIKeyID || row.AccountID != cmd.AccountID ||
+			row.UserID != cmd.UserID || *row.AccountStatsCost != row.ActualCost {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
+		// As with the dedup key, roll back the charge if a conflicting usage
+		// record exists. Copy the row so a failed transaction cannot leak an ID.
+		usage := *row
+		inserted, err := (&usageLogRepository{}).createSingle(ctx, tx, &usage)
+		if err != nil {
+			return nil, err
+		}
+		if !inserted {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

@@ -58,6 +58,7 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 		SupplierID:     supplierID,
 		ApprovalStatus: c.Query("approval_status"),
 		Pool:           c.Query("pool"),
+		SupplyMode:     c.Query("supply_mode"),
 		Platform:       c.Query("platform"),
 		Search:         c.Query("search"),
 	})
@@ -572,4 +573,55 @@ func (h *SupplierHandler) SetPoolPolicy(c *gin.Context) {
 		return
 	}
 	response.Success(c, policy)
+}
+
+func (h *SupplierHandler) GetSupplyCatalog(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	book, err := h.supplierService.GetSupplyCatalog(c.Request.Context())
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, book)
+	}
+}
+
+func (h *SupplierHandler) SaveSupplyDraft(c *gin.Context) {
+	var req struct {
+		Revision *int64                `json:"revision"`
+		Draft    []service.SupplyQuote `json:"draft"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
+	if err := c.ShouldBindJSON(&req); err != nil || req.Revision == nil || req.Draft == nil {
+		response.BadRequest(c, "请检查报价草稿的格式和大小")
+		return
+	}
+	book, err := h.supplierService.SaveSupplyDraft(c.Request.Context(), *req.Revision, req.Draft)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, book)
+	}
+}
+
+func (h *SupplierHandler) PublishSupplyCatalog(c *gin.Context) {
+	var req struct {
+		Revision int64 `json:"revision"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Revision <= 0 {
+		response.BadRequest(c, "请先保存草稿")
+		return
+	}
+	book, err := h.supplierService.PublishSupplyCatalog(c.Request.Context(), req.Revision)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, book)
+	}
+}
+
+func (h *SupplierHandler) GetPayout(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "无效的结算单")
+		return
+	}
+	info, err := h.supplierService.GetPayout(c.Request.Context(), id)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, info)
+	}
 }

@@ -1354,7 +1354,18 @@ func (s *GatewayService) SelectAccount(ctx context.Context, groupID *int64, sess
 
 // SelectAccountForModel 选择支持指定模型的账号（粘性会话+优先级+模型映射）
 func (s *GatewayService) SelectAccountForModel(ctx context.Context, groupID *int64, sessionHash string, requestedModel string) (*Account, error) {
-	return s.SelectAccountForModelWithExclusions(ctx, groupID, sessionHash, requestedModel, nil)
+	// Non-billable token counting must also stop using a withdrawn offer.
+	selected, err := selectWithSupplyPrices(ctx, s.settingService, requestedModel, nil, func(excluded map[int64]struct{}) (*AccountSelectionResult, error) {
+		a, err := s.SelectAccountForModelWithExclusions(ctx, groupID, sessionHash, requestedModel, excluded)
+		if err != nil || a == nil {
+			return nil, err
+		}
+		return &AccountSelectionResult{Account: a}, nil
+	})
+	if err != nil || selected == nil {
+		return nil, err
+	}
+	return selected.Account, nil
 }
 
 // SelectAccountForModelWithExclusions selects an account supporting the requested model while excluding specified accounts.
@@ -1410,6 +1421,12 @@ func (s *GatewayService) SelectAccountForModelWithExclusions(ctx context.Context
 // metadataUserID: 用于客户端亲和调度，从中提取客户端 ID
 // sub2apiUserID: 系统用户 ID，用于二维亲和调度
 func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, metadataUserID string, sub2apiUserID int64) (*AccountSelectionResult, error) {
+	return selectWithSupplyPrices(ctx, s.settingService, requestedModel, excludedIDs, func(excluded map[int64]struct{}) (*AccountSelectionResult, error) {
+		return s.selectAccountCandidate(ctx, groupID, sessionHash, requestedModel, excluded, metadataUserID, sub2apiUserID)
+	})
+}
+
+func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, metadataUserID string, sub2apiUserID int64) (*AccountSelectionResult, error) {
 	// 调试日志：记录调度入口参数
 	excludedIDsList := make([]int64, 0, len(excludedIDs))
 	for id := range excludedIDs {
@@ -7345,7 +7362,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 		// Cache TTL Override: 重写 SSE 事件中的 cache_creation 分类。
 		// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
-		if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
+		if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok && !account.usesSupplyCatalog() {
 			if eventType == "message_start" {
 				if msg, ok := event["message"].(map[string]any); ok {
 					if u, ok := msg["usage"].(map[string]any); ok {
@@ -8021,6 +8038,9 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		RequestPayloadHash: strings.TrimSpace(p.RequestPayloadHash),
 	}
 	if usageLog != nil {
+		if usageLog.isQuotedSupply() {
+			cmd.SupplierUsage = usageLog
+		}
 		cmd.Model = usageLog.Model
 		cmd.BillingType = usageLog.BillingType
 		cmd.InputTokens = usageLog.InputTokens
@@ -8064,6 +8084,8 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 	return cmd
 }
 
+// The first return value reports whether the billing repository owns the
+// usage row, including retries where the transaction was already applied.
 func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog, p *postUsageBillingParams, deps *billingDeps, repo UsageBillingRepository) (bool, error) {
 	if p == nil || deps == nil {
 		return false, nil
@@ -8072,7 +8094,7 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	cmd := buildUsageBillingCommand(requestID, usageLog, p)
 	if cmd == nil || cmd.RequestID == "" || repo == nil {
 		postUsageBilling(ctx, p, deps)
-		return true, nil
+		return false, nil
 	}
 
 	billingCtx, cancel := detachedBillingContext(ctx)
@@ -8085,7 +8107,7 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 
 	if result == nil || !result.Applied {
 		deps.deferredService.ScheduleLastUsedUpdate(p.Account.ID)
-		return false, nil
+		return cmd.SupplierUsage != nil, nil
 	}
 
 	if result.APIKeyQuotaExhausted {
@@ -8095,7 +8117,7 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	}
 
 	finalizePostUsageBilling(p, deps, result)
-	return true, nil
+	return cmd.SupplierUsage != nil, nil
 }
 
 func finalizePostUsageBilling(p *postUsageBillingParams, deps *billingDeps, result *UsageBillingApplyResult) {
@@ -8241,29 +8263,38 @@ func (s *GatewayService) billingDeps() *billingDeps {
 	}
 }
 
-func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usageLog *UsageLog, logKey string) {
+func writeUsageLog(ctx context.Context, repo UsageLogRepository, usageLog *UsageLog, logKey string) error {
 	if repo == nil || usageLog == nil {
-		return
+		if usageLog.isQuotedSupply() {
+			return errors.New("supplier usage repository unavailable")
+		}
+		return nil
 	}
 	usageCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()
 
-	if writer, ok := repo.(usageLogBestEffortWriter); ok {
+	// Supplier earnings need an acknowledged insert even when the optional
+	// best-effort analytics queue is saturated.
+	if writer, ok := repo.(usageLogBestEffortWriter); ok && usageLog.SupplierID == nil {
 		if err := writer.CreateBestEffort(usageCtx, usageLog); err != nil {
 			logger.LegacyPrintf(logKey, "Create usage log failed: %v", err)
 			if IsUsageLogCreateDropped(err) {
-				return
+				return nil
 			}
 			if _, syncErr := repo.Create(usageCtx, usageLog); syncErr != nil {
 				logger.LegacyPrintf(logKey, "Create usage log sync fallback failed: %v", syncErr)
 			}
 		}
-		return
+		return nil
 	}
 
 	if _, err := repo.Create(usageCtx, usageLog); err != nil {
+		if usageLog.isQuotedSupply() {
+			return err
+		}
 		logger.LegacyPrintf(logKey, "Create usage log failed: %v", err)
 	}
+	return nil
 }
 
 // recordUsageOpts 内部选项，参数化 RecordUsage 与 RecordUsageWithLongContext 的差异点。
@@ -8373,7 +8404,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	// 强制缓存计费：将 input_tokens 转为 cache_read_input_tokens
 	// 用于粘性会话切换时的特殊计费处理
-	if input.ForceCacheBilling && result.Usage.InputTokens > 0 {
+	if !account.usesSupplyCatalog() && input.ForceCacheBilling && result.Usage.InputTokens > 0 {
 		logger.LegacyPrintf("service.gateway", "force_cache_billing: %d input_tokens → cache_read_input_tokens (account=%d)",
 			result.Usage.InputTokens, account.ID)
 		result.Usage.CacheReadInputTokens += result.Usage.InputTokens
@@ -8415,7 +8446,18 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	}
 
 	// 计算费用
-	cost := s.calculateRecordUsageCost(ctx, result, apiKey, billingModel, multiplier, imageMultiplier, opts)
+	var cost *CostBreakdown
+	var supplyPrice *SupplierPriceSnapshot
+	if account.usesSupplyCatalog() {
+		cost, supplyPrice = catalogUsage(account, s.billingService, forwardResultBillingModel(result.UpstreamModel, result.Model), UsageTokens{
+			InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens,
+			CacheCreationTokens: result.Usage.CacheCreationInputTokens, CacheReadTokens: result.Usage.CacheReadInputTokens,
+			CacheCreation5mTokens: result.Usage.CacheCreation5mTokens, CacheCreation1hTokens: result.Usage.CacheCreation1hTokens,
+			ImageOutputTokens: result.Usage.ImageOutputTokens,
+		}, result.ImageCount, "")
+	} else {
+		cost = s.calculateRecordUsageCost(ctx, result, apiKey, billingModel, multiplier, imageMultiplier, opts)
+	}
 
 	// 判断计费方式：订阅模式 vs 余额模式
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
@@ -8430,7 +8472,10 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost, opts)
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则；全号池 Key 调用供给账号时仍按供应商报价结算）
-	if apiKey.GroupID != nil || (account != nil && account.OwnerType == AccountOwnerTypeSupplier) {
+	if supplyPrice != nil {
+		applyCatalogUsage(usageLog, supplyPrice)
+		accountRateMultiplier = 1
+	} else if apiKey.GroupID != nil || (account != nil && account.OwnerType == AccountOwnerTypeSupplier) {
 		var statsGroupID int64
 		if apiKey.GroupID != nil {
 			statsGroupID = *apiKey.GroupID
@@ -8451,14 +8496,16 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	}
 
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
-		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.gateway")
+		if err := writeUsageLog(ctx, s.usageLogRepo, usageLog, "service.gateway"); err != nil {
+			return err
+		}
 		logger.LegacyPrintf("service.gateway", "[SIMPLE MODE] Usage recorded (not billed): user=%d, tokens=%d", usageLog.UserID, usageLog.TotalTokens())
 		s.deferredService.ScheduleLastUsedUpdate(account.ID)
 		return nil
 	}
 
 	requestID := usageLog.RequestID
-	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
+	recorded, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
 		Cost:                  cost,
 		User:                  user,
 		APIKey:                apiKey,
@@ -8470,12 +8517,10 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		APIKeyService:         input.APIKeyService,
 	}, s.billingDeps(), s.usageBillingRepo)
 
-	if billingErr != nil {
+	if billingErr != nil || recorded {
 		return billingErr
 	}
-	writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.gateway")
-
-	return nil
+	return writeUsageLog(ctx, s.usageLogRepo, usageLog, "service.gateway")
 }
 
 // calculateRecordUsageCost 根据请求类型和选项计算费用。

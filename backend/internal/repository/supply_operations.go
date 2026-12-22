@@ -127,6 +127,8 @@ func (r *supplierRepository) SupplyReport(ctx context.Context, f service.SupplyR
 const supplyDetailSQL = `
 WITH traffic AS (
  SELECT id,created_at,request_id,account_id,api_key_id key_id,model,
+   supplier_pricing->>'supply_mode' AS supply_mode, supplier_pricing->>'channel' AS channel,
+   (supplier_pricing->>'discount')::numeric AS discount, supplier_pricing->>'source'='pending' AS pending,
    ` + supplyTokensSQL + ` tokens, total_cost standard, actual_cost charged, ` + supplierSettlementCostExpr + ` supply
  FROM usage_logs WHERE supplier_id=$1 AND created_at >= $2 AND created_at < $3
 ), by_account AS (

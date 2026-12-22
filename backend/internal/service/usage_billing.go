@@ -14,6 +14,10 @@ var ErrUsageBillingRequestConflict = errors.New("usage billing request fingerpri
 
 // UsageBillingCommand describes one billable request that must be applied at most once.
 type UsageBillingCommand struct {
+	// Quoted supplier earnings and the corresponding debit must commit
+	// together. This in-process field is never sent to clients.
+	SupplierUsage *UsageLog `json:"-"`
+
 	RequestID          string
 	APIKeyID           int64
 	RequestFingerprint string

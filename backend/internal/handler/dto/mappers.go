@@ -254,6 +254,8 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	// untrusted upstream error bodies through user, admin or nested account DTOs.
 	if a.OwnerType == service.AccountOwnerTypeSupplier || a.SupplierID != nil {
 		if kind, _ := a.Extra["supply_kind"].(string); kind == "api" || kind == "service_account" || kind == "oauth" {
+			out.SupplyMode = a.SupplyMode()
+			out.SupplyChannel = a.SupplyChannel()
 			out.ConnectionKind = kind
 			if value, ok := a.Extra["supply_authorized_at"].(string); ok {
 				if _, err := time.Parse(time.RFC3339, value); err == nil {
@@ -651,6 +653,7 @@ func SupplierSettlementStatementFromService(statement *service.SupplierSettlemen
 		return nil
 	}
 	out := &SupplierSettlementStatement{
+		PayoutRequestedAt: statement.PayoutRequestedAt, ReceivedAt: statement.ReceivedAt,
 		ID:               statement.ID,
 		SupplierID:       statement.SupplierID,
 		PeriodStart:      statement.PeriodStart.In(timezone.Location()),

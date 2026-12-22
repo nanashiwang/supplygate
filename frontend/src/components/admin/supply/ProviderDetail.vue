@@ -59,7 +59,9 @@
                     <span :title="call.account_name">{{ call.account_name || '#' + call.account_id }}</span>
                     <small>Key #{{ call.key_id }}</small>
                   </td>
-                  <td>{{ call.model }}</td>
+                  <td>{{ call.model }}
+                    <small v-if="call.channel">{{ call.supply_mode === 'subscription' ? '订阅' : 'API' }} · {{ call.channel }} · {{ call.pending ? '待核价' : formatPercent(call.discount) }}</small>
+                  </td>
                   <td>{{ formatCount(call.tokens) }}</td>
                   <td v-for="key in amountKeys" :key="key" :title="exactUSD(call[key])">{{ usd(call[key]) }}</td>
                 </tr>
@@ -85,6 +87,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatPercent } from '@/api/supplyCatalog'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Download } from '@lucide/vue'

@@ -18,7 +18,7 @@ const supplierSettlementStatementColumns = `
 	s.usage_amount, s.adjustment_amount, s.adjustment_reason, s.payable_amount,
 	s.request_count, s.input_tokens, s.output_tokens, s.total_tokens,
 	s.created_by, s.confirmed_by, s.confirmed_at, s.paid_by, s.paid_at, s.voided_by, s.voided_at,
-	s.created_at, s.updated_at,
+	s.created_at, s.updated_at, s.payout_requested_at, s.received_at,
 	sp.user_id, sp.company_name, sp.contact_email, u.email,
 	p.id, p.statement_id, p.supplier_id, p.paid_amount, p.paid_at, p.payment_reference, p.payment_note, p.created_by, p.created_at
 `
@@ -257,7 +257,7 @@ func (r *supplierRepository) MarkSettlementStatementPaid(ctx context.Context, id
 		WITH statement AS (
 			SELECT id, supplier_id
 			FROM supplier_settlement_statements
-			WHERE id = $1 AND status = $2
+			WHERE id = $1 AND status = $2 AND (payout_requested_at IS NULL OR payable_amount = $3::numeric)
 			FOR UPDATE
 		),
 		payment AS (
@@ -272,6 +272,7 @@ func (r *supplierRepository) MarkSettlementStatementPaid(ctx context.Context, id
 		SET status = $8,
 			paid_by = $7,
 			paid_at = payment.paid_at,
+			payout_details = NULL,
 			updated_at = NOW()
 		FROM payment
 		WHERE s.id = payment.statement_id
@@ -302,6 +303,7 @@ func (r *supplierRepository) VoidSettlementStatement(ctx context.Context, id int
 		SET status = $2,
 			voided_by = $3,
 			voided_at = NOW(),
+			payout_details = NULL,
 			updated_at = NOW()
 		WHERE id = $1 AND status IN ($4, $5)
 		RETURNING id
@@ -401,6 +403,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 		&voidedAt,
 		&item.CreatedAt,
 		&item.UpdatedAt,
+		&item.PayoutRequestedAt, &item.ReceivedAt,
 		&supplierUserID,
 		&supplierCompany,
 		&supplierContactEmail,
@@ -472,4 +475,43 @@ func translateSupplierSettlementNotFound(row *service.SupplierSettlementStatemen
 		return nil, service.ErrSupplierSettlementNotFound
 	}
 	return nil, err
+}
+
+// Run the ownership check, state transition and duplicate guard in one query.
+func (r *supplierRepository) RequestSupplierPayout(ctx context.Context, id, supplierID int64, sealed string) error {
+	var updatedID int64
+	err := scanSingleRow(ctx, r.sql, `
+		UPDATE supplier_settlement_statements SET payout_requested_at=NOW(),
+			payout_details=$3, updated_at=NOW()
+		WHERE id=$1 AND supplier_id=$2 AND status='confirmed'
+			AND payable_amount>0 AND payout_requested_at IS NULL
+		RETURNING id`, []any{id, supplierID, sealed}, &updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrSupplierSettlementLocked
+	}
+	return err
+}
+
+func (r *supplierRepository) GetSupplierPayout(ctx context.Context, id int64) (int64, string, error) {
+	var supplierID int64
+	var sealed string
+	err := scanSingleRow(ctx, r.sql, `
+		SELECT supplier_id,payout_details FROM supplier_settlement_statements
+		WHERE id=$1 AND status='confirmed' AND payout_details IS NOT NULL`, []any{id}, &supplierID, &sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", service.ErrSupplierSettlementNotFound
+	}
+	return supplierID, sealed, err
+}
+
+func (r *supplierRepository) AcknowledgeSupplierPayout(ctx context.Context, id, supplierID int64) error {
+	var updatedID int64
+	err := scanSingleRow(ctx, r.sql, `
+		UPDATE supplier_settlement_statements SET received_at=NOW(),updated_at=NOW()
+		WHERE id=$1 AND supplier_id=$2 AND status='paid' AND received_at IS NULL
+		RETURNING id`, []any{id, supplierID}, &updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrSupplierSettlementLocked
+	}
+	return err
 }

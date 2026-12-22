@@ -35,8 +35,8 @@ type SupplierWorkload struct {
 }
 
 type SupplierReportFilter struct {
-	Start, End                    time.Time // half-open, in the same timezone as settlement statements
-	Platform, Search, Granularity string
+	Start, End                                time.Time // half-open, in the same timezone as settlement statements
+	SupplyMode, Platform, Search, Granularity string
 }
 
 type SupplierReportPoint struct {
@@ -51,6 +51,7 @@ type SupplierReportPoint struct {
 }
 
 type SupplierPoolFilter struct {
+	SupplyMode                                  string
 	IncludePricing                              bool
 	Scope, Status, Platform, Type, Search, Sort string
 }

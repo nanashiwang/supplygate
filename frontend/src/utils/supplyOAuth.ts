@@ -1,3 +1,4 @@
+import type { ProjectStart } from '@/api/supplyCatalog'
 import type { SupplyOAuthPlatform, SupplyOAuthStart } from '@/api/supplier'
 
 const callbackPath = '/supplier/oauth/callback'
@@ -54,6 +55,37 @@ export function beginSupplyOAuth(start: SupplyOAuthStart, platform: SupplyOAuthP
   window.location.assign(url.href)
 }
 
+type ProjectReturn = { state: string; code: string; channel: string; model: string; revision: number; account?: number }
+let projectCallback: ProjectReturn | undefined
+
+export function beginProjectOAuth(start: ProjectStart, channel: string, model: string, revision: number, account?: number) {
+  const url = new URL(start.authorization_url)
+  const q = url.searchParams
+  if (!window.isSecureContext || url.origin + url.pathname !== endpoints.gemini || url.username || url.password || url.hash ||
+      !randomID.test(start.state) || q.get('state') !== start.state || !q.get('client_id') || q.has('client_secret') ||
+      q.get('redirect_uri') !== supplyCallbackURL('gemini') || q.get('response_type') !== 'code' ||
+      q.get('scope') !== 'https://www.googleapis.com/auth/generative-language.retriever' ||
+      q.get('include_granted_scopes') !== 'false' || q.get('access_type') !== 'offline' || q.get('prompt') !== 'consent' ||
+      !randomID.test(q.get('code_challenge') || '') || q.get('code_challenge_method') !== 'S256' || new Set(q.keys()).size !== q.size) {
+    throw new Error('Invalid project authorization endpoint')
+  }
+  // No reusable credentials or user-entered form fields in browser storage.
+  sessionStorage.setItem(draftKey, JSON.stringify({
+    state: start.state, platform: 'gemini', purpose: 'project', channel, model, revision, account, until: Date.now() + 300_000
+  }))
+  window.location.assign(url.href)
+}
+
+export function takeProjectReturn() {
+  const result = projectCallback
+  projectCallback = undefined
+  return result
+}
+
+export function hasSupplyOAuthReturn() {
+  return !!pending
+}
+
 function captureReturn(): SupplyReturn | undefined {
   if (typeof window === 'undefined') return
   const path = window.location.pathname
@@ -68,11 +100,20 @@ function captureReturn(): SupplyReturn | undefined {
     if (!window.isSecureContext || !raw) return { status: 'invalid' }
     const draft = JSON.parse(raw)
     const { state, session, until } = draft
-    if (!randomID.test(state) || !randomID.test(session) || state !== query.get('state') ||
+    if (!randomID.test(state) || state !== query.get('state') ||
       draft.platform !== platform || !Number.isFinite(until) || until <= Date.now() ||
       new Set(query.keys()).size !== query.size) return { status: 'invalid' }
     const issuer = query.get('iss')
     if ((issuer !== null || platform === 'anthropic') && issuer !== issuers[platform]) return { status: 'invalid' }
+    if (draft.purpose === 'project') {
+      const code = query.get('code')
+      if (platform !== 'gemini' || !code || code.length > 4096 || query.has('error') ||
+          typeof draft.channel !== 'string' || typeof draft.model !== 'string' || !Number.isSafeInteger(draft.revision) ||
+          (draft.account !== undefined && !Number.isSafeInteger(draft.account))) return { status: 'invalid' }
+      projectCallback = { code, state, channel: draft.channel, model: draft.model, revision: draft.revision, account: draft.account }
+      return
+    }
+    if (!randomID.test(session)) return { status: 'invalid' }
     if (query.has('error')) {
       if (query.has('code')) return { status: 'invalid' }
       return { status: 'cancelled', platform, session, state }

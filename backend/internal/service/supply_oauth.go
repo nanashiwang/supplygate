@@ -114,6 +114,7 @@ type supplyOAuthTokens struct {
 }
 
 type supplyOAuthTicket struct {
+	Channel   string
 	Binding   string
 	ExpiresAt time.Time
 	Verifier  string
@@ -176,11 +177,18 @@ func (s *SupplierService) StartSupplyOAuth(ctx context.Context, userID int64, pl
 		}
 		return s.personal.start(ctx, userID, platform)
 	}
+	if platform != PlatformGemini {
+		return nil, errSupplyOAuthNotReady
+	}
+	return s.startProjectGrant(ctx, userID, project, consent, "")
+}
+
+func (s *SupplierService) startProjectGrant(ctx context.Context, userID int64, project string, consent bool, channel string) (*SupplyOAuthStart, error) {
 	o := s.oauth
 	if o == nil {
 		return nil, errSupplyOAuthNotReady
 	}
-	if platform != PlatformGemini || userID < 1 || !consent || !supplyProjectID.MatchString(project) {
+	if userID < 1 || !consent || !supplyProjectID.MatchString(project) {
 		return nil, supplierAccountInvalid("请填写有权授权的 Google Cloud 项目 ID 并确认授权范围")
 	}
 	state, err := geminicli.GenerateState()
@@ -205,7 +213,7 @@ func (s *SupplierService) StartSupplyOAuth(ctx context.Context, userID int64, pl
 	q := u.Query()
 	q.Set("include_granted_scopes", "false")
 	u.RawQuery = q.Encode()
-	t := supplyOAuthTicket{Verifier: verifier, Tokens: supplyOAuthTokens{ClientID: o.clientID(), Project: project}}
+	t := supplyOAuthTicket{Channel: channel, Verifier: verifier, Tokens: supplyOAuthTokens{ClientID: o.clientID(), Project: project}}
 	if _, err := o.save(ctx, userID, "state", state, t, supplyOAuthStateTTL); err != nil {
 		return nil, err
 	}
@@ -252,7 +260,7 @@ func (s *SupplierService) CompleteSupplyOAuth(ctx context.Context, userID int64,
 	if ttl <= 0 {
 		return nil, errSupplyOAuthExpired
 	}
-	until, err := o.save(ctx, userID, "grant", id, supplyOAuthTicket{Tokens: t.Tokens}, ttl)
+	until, err := o.save(ctx, userID, "grant", id, supplyOAuthTicket{Channel: t.Channel, Tokens: t.Tokens}, ttl)
 	if err != nil {
 		return nil, err
 	}

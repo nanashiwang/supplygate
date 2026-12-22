@@ -7,7 +7,7 @@
         <span :class="{ current: step === 2 }"><i>2</i>{{ t(isOAuth ? 'supply.privateStatus' : 'supply.models') }}</span>
       </div>
       <fieldset v-if="step === 1" class="min-w-0 space-y-4" :disabled="saving">
-        <div v-if="!accountId && !reverifyId" class="grid grid-cols-2 gap-2">
+        <div v-if="!accountId && !reverifyId && !identityOnly" class="grid grid-cols-2 gap-2">
           <button v-for="item in kinds" :key="item.id" type="button" class="choice" :aria-pressed="kind === item.id" @click="changeKind(item.id)">
             <span class="flex items-center gap-2 text-sm font-semibold">
               <component :is="item.icon" :size="16" />{{ t('supply.' + item.id) }}
@@ -204,6 +204,7 @@ const props = defineProps<{
   initialPlatform: AccountPlatform | ''
   requestedProvider?: SupplyOAuthPlatform
   reverifyId?: number
+  identityOnly?: boolean
 }>()
 const emit = defineEmits<{ close: []; submitted: [platform: AccountPlatform]; linked: [] }>()
 const { t } = useI18n()
@@ -216,7 +217,7 @@ const callback = takeSupplyOAuthReturn()
 const accountId = props.account?.id
 const renewing = props.account?.approval_status === 'approved'
 const pricing = ref<ChannelModelPricing[] | null>(null)
-const autoChoose = !callback && !props.account && !props.requestedProvider && !props.initialPlatform
+const autoChoose = !props.identityOnly && !callback && !props.account && !props.requestedProvider && !props.initialPlatform
 const kind = ref<SupplyKind>(accountId ? 'api' : 'oauth')
 let selectedManually = false
 const isOAuth = computed(() => kind.value === 'oauth')
@@ -287,7 +288,7 @@ watch(platform, () => {
 })
 
 function changeKind(next: SupplyKind) {
-  if (saving.value || accountId || props.reverifyId) return
+  if (saving.value || accountId || props.reverifyId || props.identityOnly) return
   selectedManually = true
   if (next === kind.value) return
   oauthConsent.value = false

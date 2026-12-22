@@ -43,7 +43,7 @@
       <template v-else-if="!invalidProvider">
         <div class="workspace-grid three">
           <MetricCard v-for="key in totals" :key="key" compact :label="labels[key]"
-            :value="usd(summary[key].amount)" :title="exactUSD(summary[key].amount)" :hint="summary[key].count + ' 张账单'" />
+            :value="exactUSD(summary[key].amount)" :hint="summary[key].count + ' 张账单'" />
         </div>
         <div class="statements">
           <div v-if="!items.length" class="empty">
@@ -56,6 +56,8 @@
             <header>
               <span class="status" :class="item.status">{{ labels[item.status] }}</span>
               <strong>{{ item.period_start.slice(0, 7) }}</strong>
+              <span v-if="item.received_at" class="workspace-caption">用户已确认到账</span>
+              <span v-else-if="item.status === 'confirmed' && item.payout_requested_at" class="workspace-caption">用户已申请收款</span>
               <span class="workspace-caption">#{{ item.id }}</span>
               <RouterLink class="workspace-tool ml-auto" :to="reportLink(item.supplier?.user_id, item.period_start.slice(0, 7))">核对跑量 <ArrowUpRight /></RouterLink>
             </header>
@@ -70,11 +72,11 @@
               </div>
               <div>
                 <span class="workspace-caption">跑量金额</span>
-                <div :title="exactUSD(item.usage_amount)">{{ usd(item.usage_amount) }}</div>
+                <div>{{ exactUSD(item.usage_amount) }}</div>
               </div>
               <div>
                 <span class="workspace-caption">应付金额</span>
-                <div class="font-semibold" :title="exactUSD(item.payable_amount)">{{ usd(item.payable_amount) }}</div>
+                <div class="font-semibold">{{ exactUSD(item.payable_amount) }}</div>
               </div>
               <div v-if="item.payment" class="actual">
                 <span class="workspace-caption">已付 {{ reportTime(item.payment.paid_at, timeZone) }}</span>
@@ -118,7 +120,7 @@ import { suppliersAPI, type SupplyProvider } from '@/api/admin/suppliers'
 import type { SupplierSettlementStatement, SupplierSettlementStatus } from '@/api/supplier'
 import { useAppStore } from '@/stores'
 import { compact, formatCount, offsetDay } from '@/utils/supplierReport'
-import { exactUSD, providerName, reportTime, usd } from '@/utils/supplyOperations'
+import { exactUSD, providerName, reportTime } from '@/utils/supplyOperations'
 
 type Action = 'generate' | 'confirm' | 'pay' | 'void'
 type Status = SupplierSettlementStatus | ''

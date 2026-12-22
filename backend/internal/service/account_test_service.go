@@ -586,6 +586,10 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 
 	// Create OpenAI Responses API payload
 	payload := createOpenAITestPayload(testModelID, isOAuth)
+	if account.OwnerType == AccountOwnerTypeSupplier && !isOAuth {
+		payload["instructions"] = "Reply with OK."
+		payload["max_output_tokens"] = 32
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	// Send test_start event
@@ -642,7 +646,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 
 	// Process SSE stream
-	return s.processOpenAIStream(c, resp.Body)
+	return s.processOpenAIStream(c, resp.Body, account.OwnerType == AccountOwnerTypeSupplier && !isOAuth)
 }
 
 // testOpenAICompactConnection probes /responses/compact and persists the
@@ -1258,18 +1262,13 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 }
 
 // processOpenAIStream processes the SSE stream from OpenAI Responses API
-func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
+func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader, cappedProbe bool) error {
 	reader := bufio.NewReader(body)
-	seenCompleted := false
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				if seenCompleted {
-					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-					return nil
-				}
 				return s.sendErrorAndEnd(c, "Stream ended before response.completed")
 			}
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Stream read error: %s", err.Error()))
@@ -1282,10 +1281,6 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
-			if seenCompleted {
-				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-				return nil
-			}
 			return s.sendErrorAndEnd(c, "Stream ended before response.completed")
 		}
 
@@ -1305,6 +1300,18 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 		case "response.completed", "response.done":
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
+		case "response.incomplete":
+			// A deliberate probe limit can end a successful inference. Require a
+			// metered output and this exact reason, never just a truncated stream.
+			response, _ := data["response"].(map[string]any)
+			details, _ := response["incomplete_details"].(map[string]any)
+			usage, _ := response["usage"].(map[string]any)
+			output, _ := usage["output_tokens"].(float64)
+			if cappedProbe && details["reason"] == "max_output_tokens" && output > 0 && response["error"] == nil {
+				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+				return nil
+			}
+			return s.sendErrorAndEnd(c, "Incomplete response")
 		case "response.failed":
 			errorMsg := "OpenAI response failed"
 			if responseData, ok := data["response"].(map[string]any); ok {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -123,8 +124,8 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	}
 	params := parsePaginationParams(c)
 	filter := service.SupplierPoolFilter{
-		IncludePricing: c.Query("include_pricing") == "true",
-		Scope:          c.Query("scope"), Platform: c.Query("platform"), Type: c.Query("type"),
+		SupplyMode: c.Query("supply_mode"), IncludePricing: c.Query("include_pricing") == "true",
+		Scope: c.Query("scope"), Platform: c.Query("platform"), Type: c.Query("type"),
 		Status: c.Query("status"), Sort: c.Query("sort"), Search: strings.TrimSpace(c.Query("search")),
 	}
 	accounts, page, err := h.supplierService.ListMyAccounts(c.Request.Context(), subject.UserID, params, filter)
@@ -416,8 +417,12 @@ func (h *SupplierHandler) UsageReport(c *gin.Context) {
 		return
 	}
 	filter := service.SupplierReportFilter{
-		Start: start, End: end.AddDate(0, 0, 1), Platform: c.Query("platform"),
+		Start: start, End: end.AddDate(0, 0, 1), Platform: c.Query("platform"), SupplyMode: c.Query("supply_mode"),
 		Search: strings.TrimSpace(c.Query("search")), Granularity: c.DefaultQuery("granularity", "day"),
+	}
+	if filter.SupplyMode != "" && filter.SupplyMode != service.SupplyModeSubscription && filter.SupplyMode != service.SupplyModeAPI {
+		response.BadRequest(c, "无效的接入模式")
+		return
 	}
 	if filter.Granularity != "day" && filter.Granularity != "hour" {
 		response.BadRequest(c, "Expected day or hour granularity")
@@ -490,15 +495,38 @@ func (h *SupplierHandler) DashboardRecent(c *gin.Context) {
 		return
 	}
 	params := parsePaginationParams(c)
-	startTime, endTime := parseUserTimeRange(c)
-
-	logs, page, err := h.supplierService.ListRecentUsage(c.Request.Context(), subject.UserID, params, startTime, endTime)
+	// Daily totals, itemized charges, and statements all use the same calendar.
+	today := timezone.StartOfDay(timezone.Now())
+	start, startErr := timezone.ParseInLocation(time.DateOnly, c.DefaultQuery("start_date", today.AddDate(0, 0, -6).Format(time.DateOnly)))
+	end, endErr := timezone.ParseInLocation(time.DateOnly, c.DefaultQuery("end_date", today.Format(time.DateOnly)))
+	if startErr != nil || endErr != nil || end.Before(start) || !end.Before(start.AddDate(0, 0, 31)) {
+		response.BadRequest(c, "Expected a date range of 1 to 31 days")
+		return
+	}
+	logs, page, err := h.supplierService.ListRecentUsage(c.Request.Context(), subject.UserID, params, service.SupplierReportFilter{
+		Start: start, End: end.AddDate(0, 0, 1), Platform: c.Query("platform"), SupplyMode: c.Query("supply_mode"), Search: strings.TrimSpace(c.Query("search")),
+	})
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	items := make([]*dto.UsageLog, 0, len(logs))
-	for i := range logs {
-		items = append(items, dto.UsageLogFromService(&logs[i]))
+	// Supplier statements need metering and rates, never the caller's identity,
+	// request payload, API key, network information or internal routing metadata.
+	items := make([]gin.H, 0, len(logs))
+	for _, log := range logs {
+		row := gin.H{
+			"id": log.ID, "account_id": log.AccountID, "model": log.Model, "created_at": log.CreatedAt,
+			"input_tokens": log.InputTokens, "output_tokens": log.OutputTokens,
+			"cache_creation_tokens": log.CacheCreationTokens, "cache_read_tokens": log.CacheReadTokens,
+			"image_count": log.ImageCount, "total_cost": log.TotalCost, "actual_cost": log.ActualCost,
+		}
+		if q := log.SupplierPricing; q != nil {
+			row["pending"] = q.Source == "pending"
+			if q.SupplyMode != "" {
+				row["supply_mode"], row["channel"], row["discount"], row["revision"] = q.SupplyMode, q.Channel, q.Discount, q.Revision
+				row["model"], row["total_cost"] = q.Model, q.OfficialUSD
+			}
+		}
+		items = append(items, row)
 	}
 	response.Success(c, response.PaginatedData{
 		Items:    items,
@@ -574,5 +602,46 @@ func supplierUserResponse(user *service.User) any {
 		"username": user.Username,
 		"role":     user.Role,
 		"status":   user.Status,
+	}
+}
+
+func payoutSubject(c *gin.Context) (int64, int64, bool) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "Unauthorized")
+		return 0, 0, false
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "无效的结算单")
+		return 0, 0, false
+	}
+	return subject.UserID, id, true
+}
+
+func (h *SupplierHandler) RequestPayout(c *gin.Context) {
+	userID, id, ok := payoutSubject(c)
+	if !ok {
+		return
+	}
+	var in service.SupplierPayout
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请检查收款信息")
+		return
+	}
+	if !response.ErrorFrom(c, h.supplierService.RequestPayout(c.Request.Context(), userID, id, in)) {
+		response.Success(c, gin.H{"requested": true})
+	}
+}
+
+func (h *SupplierHandler) AcknowledgePayout(c *gin.Context) {
+	userID, id, ok := payoutSubject(c)
+	if !ok {
+		return
+	}
+	if !response.ErrorFrom(c, h.supplierService.AcknowledgePayout(c.Request.Context(), userID, id)) {
+		response.Success(c, gin.H{"received": true})
 	}
 }

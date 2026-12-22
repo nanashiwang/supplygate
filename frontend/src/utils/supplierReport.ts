@@ -1,6 +1,6 @@
 import type { SupplierReportPoint } from '@/api/supplier'
 
-export const formatAmount = (value: number) => '$' + value.toFixed(4)
+export { exactUSD as formatAmount } from './supplyOperations'
 export const formatCount = (value: number) => value.toLocaleString('en-US')
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 export const compact = (value: number) => value >= 10_000 ? compactNumber.format(value) : formatCount(Math.round(value))

@@ -103,3 +103,44 @@ func (r *settingRepository) Delete(ctx context.Context, key string) error {
 	_, err := r.client.Setting.Delete().Where(setting.KeyEQ(key)).Exec(ctx)
 	return err
 }
+
+// StoreSupplyCatalog atomically checks the complete version the editor saw.
+// Avoid last-writer-wins when two operators edit or publish concurrently.
+func (r *settingRepository) StoreSupplyCatalog(ctx context.Context, previous, next string) (bool, error) {
+	if previous == "" {
+		result, err := r.client.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at)
+			VALUES ($1,$2,clock_timestamp()) ON CONFLICT (key) DO NOTHING`, service.SupplyCatalogKey, next)
+		if err != nil {
+			return false, err
+		}
+		n, err := result.RowsAffected()
+		return n == 1, err
+	}
+	result, err := r.client.ExecContext(ctx, `UPDATE settings
+		SET value=$2,updated_at=GREATEST(clock_timestamp(),updated_at+INTERVAL '1 microsecond')
+		WHERE key=$1 AND value=$3`, service.SupplyCatalogKey, next, previous)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (r *settingRepository) ReadSupplyCatalog(ctx context.Context, known time.Time) (string, time.Time, error) {
+	var raw string
+	var updated time.Time
+	rows, err := r.client.QueryContext(ctx, `SELECT updated_at, CASE WHEN updated_at=$2 THEN '' ELSE value END
+		FROM settings WHERE key=$1`, service.SupplyCatalogKey, known)
+	if err != nil {
+		return "", updated, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", updated, err
+		}
+		return "", updated, service.ErrSettingNotFound
+	}
+	err = rows.Scan(&updated, &raw)
+	return raw, updated, err
+}

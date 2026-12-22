@@ -157,3 +157,42 @@ func (h *SupplierHandler) InvokePersonalModel(c *gin.Context) {
 		response.Success(c, answer)
 	}
 }
+
+func (h *SupplierHandler) SupplyMarket(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	market, err := h.supplierService.SupplyMarket(c.Request.Context())
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, market)
+	}
+}
+
+func (h *SupplierHandler) StartProjectOAuth(c *gin.Context) {
+	var req struct {
+		Project string `json:"project_id"`
+		Consent bool   `json:"consent"`
+		Channel string `json:"channel"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	start, err := h.supplierService.StartSupplyProject(c.Request.Context(), uid, req.Channel, req.Project, req.Consent)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, start)
+	}
+}
+
+func (h *SupplierHandler) CompleteProjectOAuth(c *gin.Context) {
+	var req struct {
+		State string `json:"state"`
+		Code  string `json:"code"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	result, err := h.supplierService.CompleteSupplyOAuth(c.Request.Context(), uid, req.State, req.Code)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, result)
+	}
+}

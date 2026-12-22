@@ -17,6 +17,7 @@ import (
 )
 
 type Account struct {
+	supplyOffer     *selectedSupplyPrice
 	supplyVault     *SupplyVault
 	supplyPreflight *supplyOAuthTokens
 
@@ -126,7 +127,7 @@ func (a *Account) EffectiveLoadFactor() int {
 func (a *Account) IsSchedulable() bool {
 	if a.OwnerType == AccountOwnerTypeSupplier {
 		// A scoped, sealed Cloud project grant is distinct from a personal login.
-		project := a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential(sealedSupplyKey) != "" && a.GetCredential("supply_quota_project") != ""
+		project := a.IsSupplyProject() || (a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential("supply_project_metadata") == "true" && a.GetCredential("supply_quota_project") != "")
 		if a.ApprovalStatus != AccountApprovalStatusApproved || (a.Type != AccountTypeAPIKey && !project) {
 			return false
 		}

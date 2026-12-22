@@ -23,7 +23,8 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { supplierAPI, type SupplierDashboardStats } from '@/api/supplier'
-import type { UsageLog, TrendDataPoint, ModelStat } from '@/types'
+import type { SupplierUsage } from '@/api/supplier'
+import type { TrendDataPoint, ModelStat } from '@/types'
 import { offsetDay, compact, formatAmount, formatCount } from '@/utils/supplierReport'
 import MetricCard from '@/components/workspace/MetricCard.vue'
 import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
@@ -37,7 +38,7 @@ const loadingRecent = ref(false)
 const failed = ref(false)
 const trend = ref<TrendDataPoint[]>([])
 const models = ref<ModelStat[]>([])
-const recent = ref<UsageLog[]>([])
+const recent = ref<SupplierUsage[]>([])
 const startDate = ref(offsetDay(props.today, -6))
 const endDate = ref(props.today)
 const granularity = ref('day')

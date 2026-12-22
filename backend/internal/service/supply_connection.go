@@ -81,7 +81,7 @@ func prepareSupplyConnection(input *SupplierAccountInput) error {
 	return prepareSupplyParameters(input, key)
 }
 
-func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, input *SupplierAccountInput) error {
+func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, input *SupplierAccountInput) error {
 	if input.ConnectionKind != "oauth" {
 		return prepareSupplyConnection(input)
 	}
@@ -92,6 +92,9 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
 	if err != nil {
 		return err
+	}
+	if t.Channel != input.SupplyChannel {
+		return errSupplyOAuthExpired
 	}
 	input.oauthGrant = &t.Tokens
 	input.Credentials = map[string]any{

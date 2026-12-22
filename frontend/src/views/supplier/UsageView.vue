@@ -16,8 +16,12 @@
         </div>
         <p v-if="today && !dates.length" class="text-sm text-red-600" role="alert">{{ t('report.rangeError') }}</p>
       </div>
-      <ReportWorkload />
       <form class="workspace-tools" @submit.prevent="query">
+        <select v-model="mode" class="input w-40" :aria-label="t('market.access')">
+          <option value="">{{ t('market.allModes') }}</option>
+          <option value="subscription">{{ t('market.subscription') }}</option>
+          <option value="api">{{ t('market.api') }}</option>
+        </select>
         <label class="workspace-search">
           <Search />
           <input v-model="search" type="search" class="input" :aria-label="t('report.accountHint')" :placeholder="t('report.accountHint')" maxlength="120">
@@ -46,6 +50,9 @@
           <MetricCard :label="t('report.dailyAvg')" :value="formatRate(total.active_accounts / dates.length)" :unit="t('monitor.count')"
             :detail="t('report.avgNote', {days: dates.length})" :hint="t('report.activeDays') + ' · ' + formatCount(total.active_accounts)" />
         </div>
+        <SupplierCallTable :filter="filter" :timezone="load.data?.timezone" />
+        <details class="space-y-4">
+          <summary class="cursor-pointer text-sm font-medium">{{ t('market.daily') }}</summary>
         <section class="workspace-panel spectrum space-y-6">
           <div>
             <h2>{{ t('report.trend') }}</h2>
@@ -65,6 +72,7 @@
             <ReportDay :point="total" :days="dates.length" />
           </div>
         </section>
+        </details>
       </template>
     </div>
   </AppLayout>
@@ -83,7 +91,8 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import MetricCard from '@/components/workspace/MetricCard.vue'
 import TrendChart from '@/components/workspace/TrendChart.vue'
 import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
-import ReportWorkload from './components/ReportWorkload.vue'
+import SupplierCallTable from './components/SupplierCallTable.vue'
+import type { SupplyMode } from '@/api/supplyCatalog'
 import ReportDay from './components/ReportDay.vue'
 
 const { t } = useI18n()
@@ -101,6 +110,10 @@ function chooseDate(field: 'start' | 'end', event: Event) {
 
 const search = ref('')
 const applied = ref('')
+const mode = ref<SupplyMode | ''>('')
+const filter = computed(() => ({
+  start_date: start.value, end_date: end.value, platform: load.platform, search: applied.value, supply_mode: mode.value
+}))
 const attempt = ref(0)
 const loading = ref(false)
 const failed = ref(false)
@@ -127,16 +140,14 @@ function query() {
 }
 watch(search, value => { if (!value) applied.value = '' })
 
-watch([dates, () => load.platform, applied, attempt], async ([keys, platform, account], _, onCleanup) => {
+watch([dates, filter, attempt], async ([keys, params], _, onCleanup) => {
   failed.value = false
   loading.value = keys.length > 0
   if (!keys.length) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   try {
-    const result = await supplierAPI.report({
-      start_date: keys[0], end_date: keys[keys.length - 1], platform, search: account
-    }, request.signal)
+    const result = await supplierAPI.report(params, request.signal)
     if (!request.signal.aborted) points.value = fillReport(keys, result)
   } catch {
     if (!request.signal.aborted) failed.value = true

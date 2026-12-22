@@ -258,7 +258,7 @@ func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*ser
 		}
 		update := client.Account.UpdateOneID(a.ID).SetSchedulable(a.Schedulable)
 		if a.Schedulable {
-			if current.Type != service.AccountTypeAPIKey || current.Status != service.StatusActive ||
+			if (current.Type != service.AccountTypeAPIKey && !accountEntityToService(current).IsSupplyProject()) || current.Status != service.StatusActive ||
 				(current.ExpiresAt != nil && !current.ExpiresAt.After(time.Now())) {
 				return service.ErrSupplyReviewChanged
 			}
@@ -297,15 +297,20 @@ func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*ser
 }
 
 // RenewSupplyAPI changes only the fields covered by the owner's new consent.
-// Never write back a stale pool flag, group, priority, multiplier or cooldown.
+// A renewal can park a conditional offer but never start dispatch, change a
+// group or override the operator's priority, multiplier or cooldown.
 func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Account) error {
 	return r.saveSupply(ctx, a, service.AccountApprovalStatusApproved, func(accounts *accountRepository, _ *supplierRepository) error {
-		if a.Type != service.AccountTypeAPIKey || a.SupplierTestedAt == nil || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
+		project := a.IsSupplyProject() && a.SupplyMode() == service.SupplyModeSubscription
+		if (a.Type != service.AccountTypeAPIKey && !project) || a.SupplierTestedAt == nil || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
 			return service.ErrSupplyReviewChanged
 		}
-		update := accounts.client.Account.UpdateOneID(a.ID).Where(dbaccount.TypeEQ(service.AccountTypeAPIKey), dbaccount.PlatformEQ(a.Platform)).
+		update := accounts.client.Account.UpdateOneID(a.ID).Where(dbaccount.TypeEQ(a.Type), dbaccount.PlatformEQ(a.Platform)).
 			SetCredentials(a.Credentials).SetSupportedModels(a.SupportedModels).SetSupplierTestedModels(a.SupplierTestedModels).
 			SetSupplierTestedAt(*a.SupplierTestedAt).SetAutoPauseOnExpired(true)
+		if a.SupplyMode() != "" && !a.Schedulable {
+			update.SetSchedulable(false)
+		}
 		if a.ExpiresAt != nil {
 			update.SetExpiresAt(*a.ExpiresAt)
 		}

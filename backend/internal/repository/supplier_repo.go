@@ -350,25 +350,21 @@ func (r *supplierRepository) GetDashboardModels(ctx context.Context, supplierID 
 	return scanModelStatsRows(rows)
 }
 
-func (r *supplierRepository) ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, startTime, endTime time.Time) (results []service.UsageLog, page *pagination.PaginationResult, err error) {
+func (r *supplierRepository) ListRecentUsage(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter service.SupplierReportFilter) (results []service.UsageLog, page *pagination.PaginationResult, err error) {
+	const where = ` FROM usage_logs u
+		WHERE u.supplier_id = $1 AND u.created_at >= $2 AND u.created_at < $3
+		AND ($4='' OR COALESCE(u.supplier_pricing->>'supply_mode','api')=$4)
+		AND ($5='' OR u.account_id::text = regexp_replace($5, '^#', '') OR EXISTS(
+			SELECT 1 FROM accounts a WHERE a.id=u.account_id AND a.supplier_id=$1 AND strpos(lower(a.name),lower($5))>0))
+		AND ($6='' OR COALESCE(u.supplier_pricing->>'platform',
+			(SELECT a.platform FROM accounts a WHERE a.id=u.account_id AND a.supplier_id=$1))=$6)`
+	args := []any{supplierID, filter.Start, filter.End, filter.SupplyMode, filter.Search, filter.Platform}
 	var total int64
-	if err := scanSingleRow(ctx, r.sql, `
-		SELECT COUNT(*)
-		FROM usage_logs
-		WHERE supplier_id = $1 AND created_at >= $2 AND created_at < $3
-	`, []any{supplierID, startTime, endTime}, &total); err != nil {
+	if err := scanSingleRow(ctx, r.sql, "SELECT COUNT(*)"+where, args, &total); err != nil {
 		return nil, nil, err
 	}
-
-	query := fmt.Sprintf(`
-		SELECT %s
-		FROM usage_logs
-		WHERE supplier_id = $1 AND created_at >= $2 AND created_at < $3
-		ORDER BY created_at DESC, id DESC
-		LIMIT $4 OFFSET $5
-	`, usageLogSelectColumns)
-
-	rows, err := r.sql.QueryContext(ctx, query, supplierID, startTime, endTime, params.Limit(), params.Offset())
+	query := "SELECT " + usageLogSelectColumns + where + " ORDER BY created_at DESC,id DESC LIMIT $7 OFFSET $8"
+	rows, err := r.sql.QueryContext(ctx, query, append(args, params.Limit(), params.Offset())...)
 	if err != nil {
 		return nil, nil, err
 	}

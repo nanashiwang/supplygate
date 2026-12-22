@@ -153,12 +153,14 @@ func (r *supplierRepository) UsageReport(ctx context.Context, supplierID int64, 
 		SELECT TO_CHAR(u.created_at AT TIME ZONE $4, $5) AS date, COUNT(*),
 			SUM(input_tokens), SUM(output_tokens),
 			SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens),
-			SUM(total_cost), SUM(`+supplierSettlementCostExpr+`), COUNT(DISTINCT u.account_id)
+			SUM(CASE WHEN u.supplier_pricing->>'source'='catalog' AND u.supplier_pricing->>'reviewed_by' IS NOT NULL
+				THEN COALESCE((u.supplier_pricing->>'official_usd')::numeric,u.total_cost) ELSE u.total_cost END), SUM(`+supplierSettlementCostExpr+`), COUNT(DISTINCT u.account_id)
 		FROM usage_logs u LEFT JOIN accounts a ON a.id = u.account_id AND a.supplier_id = u.supplier_id
 		WHERE u.supplier_id = $1 AND u.created_at >= $2 AND u.created_at < $3
-		  AND ($6 = '' OR a.platform = $6)
+		  AND ($6 = '' OR COALESCE(u.supplier_pricing->>'platform',a.platform) = $6)
+		  AND ($8 = '' OR COALESCE(u.supplier_pricing->>'supply_mode','api') = $8)
 		  AND ($7 = '' OR strpos(lower(a.name), lower($7)) > 0 OR u.account_id::text = regexp_replace($7, '^#', ''))
-		GROUP BY 1 ORDER BY 1`, supplierID, filter.Start, filter.End, timezone.Name(), format, filter.Platform, filter.Search)
+		GROUP BY 1 ORDER BY 1`, supplierID, filter.Start, filter.End, timezone.Name(), format, filter.Platform, filter.Search, filter.SupplyMode)
 	if err != nil {
 		return nil, err
 	}

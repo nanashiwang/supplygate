@@ -1057,6 +1057,27 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	requiredImageCapability OpenAIImagesCapability,
 	requireCompact bool,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	var decision OpenAIAccountScheduleDecision
+	selection, err := selectWithSupplyPrices(ctx, s.settingService, requestedModel, excludedIDs, func(excluded map[int64]struct{}) (*AccountSelectionResult, error) {
+		var candidate *AccountSelectionResult
+		var pickErr error
+		candidate, decision, pickErr = s.selectSchedulerCandidate(ctx, groupID, previousResponseID, sessionHash, requestedModel, excluded, requiredTransport, requiredImageCapability, requireCompact)
+		return candidate, pickErr
+	})
+	return selection, decision, err
+}
+
+func (s *OpenAIGatewayService) selectSchedulerCandidate(
+	ctx context.Context,
+	groupID *int64,
+	previousResponseID string,
+	sessionHash string,
+	requestedModel string,
+	excludedIDs map[int64]struct{},
+	requiredTransport OpenAIUpstreamTransport,
+	requiredImageCapability OpenAIImagesCapability,
+	requireCompact bool,
+) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	decision := OpenAIAccountScheduleDecision{}
 	scheduler := s.getOpenAIAccountScheduler(ctx)
 	if scheduler == nil {

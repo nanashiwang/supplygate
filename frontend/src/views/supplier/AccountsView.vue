@@ -1,33 +1,16 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <WorkspaceHeading :title="t(tasks ? 'workspace.tasks' : 'workspace.pool')" :description="t(tasks ? 'pool.taskNote' : 'pool.description')">
-        <template v-if="tasks" #note>
-          <p class="workspace-caption mt-1 flex items-center gap-1"><Info :size="14" />{{ t('pool.taskHint') }}</p>
-        </template>
+      <WorkspaceHeading :title="t('workspace.pool')">
         <button class="workspace-icon" :aria-label="t('common.refresh')" :disabled="loading" @click="refresh">
           <RefreshCw :class="{ 'animate-spin': loading }" />
         </button>
-        <RouterLink :to="tasks ? '/supplier/accounts' : '/supplier/tasks'" class="btn btn-secondary">
-          <Database v-if="tasks" /><ListChecks v-else />
-          {{ t(tasks ? 'workspace.pool' : 'workspace.tasks') }}
-        </RouterLink>
-        <button class="btn btn-primary" :disabled="submissionPaused" @click="startCreate">
-          <PlatformIcon v-if="load.platform" :platform="load.platform" /><Plus v-else />{{ t('pool.add') }}
-        </button>
+        <RouterLink to="/supplier/tasks" class="btn btn-primary"><Plus />{{ t('market.add') }}</RouterLink>
       </WorkspaceHeading>
 
       <p v-if="submissionPaused" class="workspace-box text-sm">
         {{ t('supply.paused') }} <RouterLink class="underline" to="/tickets">{{ t('workspace.tickets') }}</RouterLink>
       </p>
-      <div v-if="!tasks" class="workspace-grid five">
-        <MetricCard compact :label="t('pool.total')" :value="current ? formatCount(current.accounts) : '—'" :unit="t('monitor.count')" />
-        <MetricCard compact :label="t('pool.running')" :value="current ? formatCount(current.available) : '—'" :unit="t('monitor.count')" />
-        <MetricCard compact :label="t('pool.limitedInvalid')" :value="current ? current.limited + ' / ' + current.invalid : '—'"
-          :hint="current ? t('monitor.other', { count: current.accounts - current.available - current.limited - current.invalid }) : ''" />
-        <MetricCard compact :label="t('pool.today')" :value="current ? formatAmount(current.today_amount) : '—'" :hint="t('monitor.amountHint')" />
-        <MetricCard compact :label="t('pool.yesterday')" :value="current ? formatAmount(current.yesterday_amount) : '—'" :hint="t('pool.yesterdayHint')" />
-      </div>
       <LoadStatus v-if="load.failed" />
       <PersonalOAuthLinks :key="auth.user?.id" ref="connections" :paused="submissionPaused" @reverify="reverify" />
 
@@ -58,12 +41,12 @@
           </select>
         </div>
         <div class="workspace-caption my-3 text-right" aria-live="polite">
-          {{ loading ? t('common.loading') : t(tasks ? 'pool.taskCount' : 'pool.count', { total }) }}
+          {{ loading ? t('common.loading') : t('pool.count', { total }) }}
           <span v-if="load.data"> · {{ load.data.timezone }}</span>
         </div>
         <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
         <EmptyState v-else-if="failed" :title="t('workspace.loadFailed')" :action-text="t('workspace.retry')" @action="refresh" />
-        <EmptyState v-else-if="!accounts.length" :icon="tasks ? ListChecks : Database" :title="emptyTitle" />
+        <EmptyState v-else-if="!accounts.length" :icon="Database" :title="emptyTitle" />
         <div v-else class="account-table">
           <table class="w-full text-left text-sm">
             <thead>
@@ -75,12 +58,12 @@
               <tr v-for="account in accounts" :key="account.id">
                 <td class="account-name">
                   <div class="font-medium">{{ account.name }} <span class="workspace-caption">#{{ account.id }}</span></div>
-                  <div v-if="account.supported_models?.length" class="workspace-caption mt-1">
+                  <div v-if="!account.supply_mode && account.supported_models?.length" class="workspace-caption mt-1">
                     {{ t('pool.models') }} · {{ account.supported_models.join(', ') }}
                   </div>
                   <div v-if="account.supplier_tested_at" class="workspace-caption mt-1">
                     {{ t('pool.passed') }} · {{ formatDateTime(account.supplier_tested_at) }}
-                    <div v-if="account.supplier_tested_models?.length">{{ t('supply.checkedModel') }} · {{ account.supplier_tested_models[0] }}</div>
+                    <div v-if="account.supplier_tested_models?.length && (!account.supply_mode || (account.supported_models?.length ?? 0) > 1)">{{ t('supply.checkedModel') }} · {{ account.supplier_tested_models[0] }}</div>
                   </div>
                   <div v-if="account.reject_reason" class="mt-1 text-xs text-red-600">{{ account.reject_reason }}</div>
                   <div v-if="account.supplier_edit_request_status === 'pending'" class="mt-1 text-xs text-amber-600">
@@ -92,16 +75,22 @@
                   <div class="flex items-center gap-1.5">
                     <PlatformIcon :platform="account.platform" />{{ platformName(account.platform) }}
                   </div>
-                  <div class="workspace-caption mt-1">{{ account.connection_kind ? t('supply.' + account.connection_kind) : account.type }}</div>
+                  <div class="workspace-caption mt-1">{{ account.supply_mode ? t('market.' + account.supply_mode) : account.connection_kind ? t('supply.' + account.connection_kind) : account.type }}</div>
+                  <div v-if="account.supply_channel" class="workspace-caption mt-1">{{ account.supply_channel }}</div>
                   <div v-if="account.expires_at" class="workspace-caption mt-1">{{ t('supply.validUntil') }} {{ formatDateTime(new Date(account.expires_at * 1000).toISOString()) }}</div>
                 </td>
                 <td>
                   <span class="workspace-chip border-transparent" :class="poolStatusClass(account)">{{ poolStatusLabel(account) }}</span>
                 </td>
                 <td>
-                  <SupplierRates :rules="pricing" :platform="account.platform" :models="account.supported_models ?? []" />
+                  <div v-if="account.supply_mode" class="space-y-1 text-xs">
+                    <p v-for="model in account.supported_models" :key="model" class="break-all">
+                      {{ model }} · <strong>{{ currentRate(account, model) }}</strong>
+                    </p>
+                  </div>
+                  <SupplierRates v-else :rules="pricing" :platform="account.platform" :models="account.supported_models ?? []" />
                 </td>
-                <td class="account-runtime"><SupplierAccountRuntimeStatus :account="account" /></td>
+                <td class="account-runtime"><span v-if="quotePaused(account)" class="workspace-caption">{{ t('market.unavailable') }}</span><SupplierAccountRuntimeStatus v-else :account="account" /></td>
                 <td class="account-actions">
                   <div class="inline-flex flex-wrap items-center justify-end gap-2">
                     <button
@@ -123,6 +112,10 @@
         </div>
       </div>
 
+      <QuotedSupplyDialog
+        v-if="quoted && market && editingAccount" :account="editingAccount" :quote="quoted" :market="market"
+        @close="closeModal" @submitted="onSubmitted"
+      />
       <SupplyConnectionDialog
         v-if="showCreate"
         :account="editingAccount"
@@ -152,21 +145,20 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { Database, Info, ListChecks, Plus, RefreshCw, Search } from '@lucide/vue'
+import { Database, Plus, RefreshCw, Search } from '@lucide/vue'
 import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
-import MetricCard from '@/components/workspace/MetricCard.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import LoadStatus from './components/LoadStatus.vue'
-import { formatAmount, formatCount } from '@/utils/supplierReport'
+import { formatPercent, supplyCatalogAPI, type SupplyMode, type SupplyMarket, type SupplyOffer } from '@/api/supplyCatalog'
+import QuotedSupplyDialog from './components/QuotedSupplyDialog.vue'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
 import SupplierRates from './components/SupplierRates.vue'
 import PersonalOAuthLinks from './components/PersonalOAuthLinks.vue'
-import { useRouter, useRoute } from 'vue-router'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SupplierAccountRuntimeStatus from './components/SupplierAccountRuntimeStatus.vue'
 import { supplierAPI } from '@/api'
@@ -180,18 +172,33 @@ const showCreate = ref(false)
 const editingAccount = ref<Account | null>(null)
 const withdrawTarget = ref<Account | null>(null)
 const withdrawing = ref(false)
-const router = useRouter()
-const route = useRoute()
+const market = ref<SupplyMarket>()
+const quoted = ref<SupplyOffer>()
+function offerFor(account: Account, model: string) {
+  return market.value?.offers.find(q => q.mode === account.supply_mode && q.channel === account.supply_channel &&
+    q.model === model && q.platform === account.platform && (q.auth === 'project') === (account.type === 'oauth'))
+}
+function quotePaused(account: Account) {
+  return !!market.value && !!account.supply_mode && account.approval_status === 'approved' &&
+    !account.supported_models?.some(model => offerFor(account, model))
+}
+function currentRate(account: Account, model: string) {
+  if (!market.value) return '—'
+  const q = offerFor(account, model)
+  return q ? formatPercent(q.discount) : t('market.status')
+}
 const requestedProvider = ref<SupplyOAuthPlatform>()
 const reverifyId = ref<number>()
 const pricing = ref<ChannelModelPricing[] | null>(null)
 const appStore = useAppStore()
 
 function canReauthorize(account: Account): boolean {
-  return account.type === 'apikey' && account.approval_status === 'approved'
+  return (account.type === 'apikey' || (account.type === 'oauth' && account.supply_mode === 'subscription')) &&
+    account.approval_status === 'approved' && !quotePaused(account)
 }
 
 function poolStatusLabel(account: Account): string {
+  if (quotePaused(account)) return t('market.status')
   if (account.approval_status === 'approved') {
     return account.schedulable ? t('pool.dispatchPool') : t('pool.candidatePool')
   }
@@ -199,6 +206,7 @@ function poolStatusLabel(account: Account): string {
 }
 
 function poolStatusClass(account: Account): string {
+  if (quotePaused(account)) return approvalClass('pending')
   if (account.approval_status === 'approved') {
     return account.schedulable
       ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
@@ -229,27 +237,23 @@ function runtimeInfoClass(tone: SupplierRuntimeTone): string {
   return 'text-gray-500 dark:text-dark-400'
 }
 
-const props = defineProps<{ tasks?: boolean; connect?: boolean }>()
 const { t } = useI18n()
 const load = useWorkloadStore()
 const auth = useAuthStore()
 const connections = ref<InstanceType<typeof PersonalOAuthLinks>>()
 const submissionPaused = computed(() => !!auth.user?.supplier_status && !auth.user.has_supplier_access && auth.user.supplier_status !== 'approved')
-const current = computed(() => load.current)
-const scope = ref(props.tasks ? 'review' : 'pool')
-const tabs = computed(() => props.tasks ? [
-  { id: 'review', label: t('pool.review') },
-  { id: 'edit', label: t('pool.edits') }
-] : [
+const scope = ref('pool')
+const tabs = computed(() => [
   { id: 'pool', label: t('pool.inPool') },
   { id: 'dispatch', label: t('pool.dispatchPool') },
   { id: 'candidate', label: t('pool.candidatePool') },
+  { id: 'review', label: t('pool.review') },
+  { id: 'edit', label: t('pool.edits') },
   { id: '', label: t('pool.all') }
 ])
 const accountTypes = computed(() => [
-  { id: 'oauth', name: t('supply.oauth') },
-  { id: 'service_account', name: t('supply.service_account') },
-  { id: 'api', name: t('supply.api') }
+  { id: 'subscription', name: t('market.subscription') },
+  { id: 'api', name: t('market.api') }
 ])
 const statuses = computed(() => {
   const pool = ['available', 'limited', 'invalid', 'paused']
@@ -263,14 +267,14 @@ const pageSize = 20
 const total = ref(0)
 const loading = ref(false)
 const failed = ref(false)
-const type = ref('')
+const type = ref<SupplyMode | ''>('')
 const status = ref('')
 const sort = ref('')
 const search = ref('')
 const query = refDebounced(search, 250)
 const emptyTitle = computed(() => {
   if (status.value || type.value || query.value.trim()) return t('workspace.noMatch')
-  if (!props.tasks) return t('pool.empty')
+  if (!['review', 'edit'].includes(scope.value)) return t('pool.empty')
   return t(scope.value === 'review' ? 'pool.noTasks' : 'pool.noEdits')
 })
 let pending: AbortController | undefined
@@ -281,10 +285,10 @@ async function loadAccounts() {
   loading.value = true
   failed.value = false
   try {
-    const [data, rules] = await Promise.all([supplierAPI.listAccounts(page.value, pageSize, {
-      platform: load.platform, scope: scope.value, type: type.value,
+    const [data, rules, catalog] = await Promise.all([supplierAPI.listAccounts(page.value, pageSize, {
+      platform: load.platform, scope: scope.value, supply_mode: type.value,
       status: status.value, sort: sort.value, search: query.value.trim()
-    }, request.signal), supplierAPI.defaultPricing().catch(() => null)])
+    }, request.signal), supplierAPI.defaultPricing().catch(() => null), supplyCatalogAPI.market().catch(() => undefined)])
     if (request.signal.aborted) return
     total.value = data.total
     if (page.value > Math.max(data.pages, 1)) {
@@ -293,6 +297,7 @@ async function loadAccounts() {
     }
     accounts.value = data.items
     pricing.value = rules
+    market.value = catalog
   } catch {
     if (!request.signal.aborted) {
       failed.value = true
@@ -309,36 +314,26 @@ function refresh() {
   if (auth.user) void load.refresh(auth.user.id)
 }
 
-watch(() => props.tasks, tasks => {
-  scope.value = tasks ? 'review' : 'pool'
-  type.value = ''
-  sort.value = ''
-  search.value = ''
-})
 watch(scope, () => { status.value = '' }, { flush: 'sync' })
 watch([scope, query, status, type, sort, () => load.platform], () => { page.value = 1 }, { flush: 'sync' })
 watch([page, scope, query, status, type, sort, () => load.platform], loadAccounts, { immediate: true })
-watch(() => props.connect, connect => {
-  if (!connect) return
-  const platform = route.query.oauth
-  requestedProvider.value = platform === 'openai' || platform === 'anthropic' || platform === 'gemini' ? platform : undefined
-  if (!submissionPaused.value) startCreate()
-  void router.replace('/supplier/tasks')
-}, { immediate: true })
 onBeforeUnmount(() => pending?.abort())
 
 function reverify(platform: SupplyOAuthPlatform, linkId: number) {
   reverifyId.value = linkId
   requestedProvider.value = platform
-  startCreate()
-}
-
-function startCreate() {
   editingAccount.value = null
   showCreate.value = true
 }
 
 function startEdit(account: Account) {
+  if (account.supply_mode) {
+    const quote = account.supported_models?.map(model => offerFor(account, model)).find(q => !!q)
+    if (!quote) return appStore.showError(t('market.unavailable'))
+    editingAccount.value = account
+    quoted.value = quote
+    return
+  }
   editingAccount.value = account
   showCreate.value = true
 }
@@ -359,7 +354,6 @@ function onSubmitted(platform: Account['platform']) {
   scope.value = 'pool'
   search.value = type.value = status.value = sort.value = ''
   page.value = 1
-  if (props.tasks) void router.push('/supplier/accounts')
   refresh()
 }
 
@@ -379,6 +373,7 @@ async function withdraw() {
 }
 
 function closeModal() {
+  quoted.value = undefined
   showCreate.value = false
   requestedProvider.value = undefined
   reverifyId.value = undefined

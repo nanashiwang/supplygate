@@ -119,6 +119,10 @@ export interface SupplyDetail extends SupplyPeriod {
   calls: (Omit<SupplyAmounts, 'requests'> & {
     id: number
     created_at: string
+    supply_mode?: string
+    channel?: string
+    discount?: number
+    pending?: boolean
     request_id: string
     account_id: number
     account_name: string
@@ -182,7 +186,7 @@ export const suppliersAPI = {
     pageSize = 20,
     approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned',
     supplierID?: number,
-    extra?: { pool?: '' | 'candidate' | 'dispatch' | 'pending'; platform?: string; search?: string }
+    extra?: { pool?: '' | 'candidate' | 'dispatch' | 'pending'; supply_mode?: string; platform?: string; search?: string }
   ): Promise<PaginatedResponse<SupplierPoolAccount>> {
     const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/admin/supplier-accounts', {
       params: {
@@ -191,6 +195,7 @@ export const suppliersAPI = {
         approval_status: approvalStatus || undefined,
         supplier_id: supplierID || undefined,
         pool: extra?.pool || undefined,
+        supply_mode: extra?.supply_mode || undefined,
         platform: extra?.platform || undefined,
         search: extra?.search || undefined
       }

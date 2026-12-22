@@ -23,6 +23,7 @@ func RegisterSupplierRoutes(
 	workspace.DELETE("/oauth/links/:id", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.DisconnectPersonalLink)
 	workspace.POST("/oauth/cancel", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.CancelSupplyOAuth)
 	workspace.GET("/model-pricing", h.Supplier.ModelPricing)
+	workspace.GET("/catalog", h.Supplier.SupplyMarket)
 	workspace.GET("/default-pricing", h.Supplier.GetDefaultPricing)
 	workspace.GET("/profile", h.Supplier.GetProfile)
 	workspace.PUT("/profile", h.Supplier.ApplyProfile)
@@ -34,6 +35,8 @@ func RegisterSupplierRoutes(
 	workspace.GET("/dashboard/models", h.Supplier.DashboardModels)
 	workspace.GET("/dashboard/recent", h.Supplier.DashboardRecent)
 	workspace.GET("/settlement-statements", h.Supplier.ListSettlementStatements)
+	workspace.POST("/settlement-statements/:id/payout", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.RequestPayout)
+	workspace.POST("/settlement-statements/:id/received", middleware.SecureSupplyTransport(trustedProxies), h.Supplier.AcknowledgePayout)
 
 	workspace.GET("/accounts", h.Supplier.ListAccounts)
 	workspace.GET("/accounts/:id/pricing-revisions", h.Supplier.ListPricingRevisions)
@@ -44,6 +47,8 @@ func RegisterSupplierRoutes(
 	{
 		supplier.GET("/models", h.Supplier.ListModels)
 		secure := supplier.Group("", middleware.SecureSupplyTransport(trustedProxies))
+		secure.POST("/project/start", h.Supplier.StartProjectOAuth)
+		secure.POST("/project/complete", h.Supplier.CompleteProjectOAuth)
 		secure.POST("/oauth/start", h.Supplier.StartSupplyOAuth)
 		secure.POST("/oauth/complete", h.Supplier.CompleteSupplyOAuth)
 		secure.GET("/oauth/links/:id/models", h.Supplier.PersonalModels)

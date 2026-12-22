@@ -3,7 +3,8 @@
     <div class="space-y-6">
       <WorkspaceHeading :title="t('monitor.title')" :description="t('monitor.description')">
         <LoadStatus />
-        <RouterLink to="/supplier/tasks?connect=1" class="btn btn-primary"><Plus />{{ t('pool.add') }}</RouterLink>
+        <RouterLink to="/supplier/tasks?mode=subscription" class="btn btn-primary"><Cloud />{{ t('market.subscription') }}</RouterLink>
+        <RouterLink to="/supplier/tasks?mode=api" class="btn btn-secondary"><KeyRound />{{ t('market.api') }}</RouterLink>
       </WorkspaceHeading>
       <div v-if="!current || !load.data" class="flex justify-center py-16">
         <LoadingSpinner v-if="!load.failed" />
@@ -11,30 +12,24 @@
       </div>
       <template v-else>
         <section>
-          <h2 class="workspace-section">{{ t('monitor.myLoad') }}{{ load.platform ? ' · ' + load.selectedName : '' }}</h2>
+          <h2 v-if="load.platform" class="workspace-section">{{ load.selectedName }}</h2>
           <div class="workspace-grid">
+            <MetricCard :label="t('market.today')" :value="formatAmount(current.today_amount)" :hint="t('monitor.amountHint')">
+              <RouterLink to="/supplier/usage" class="text-primary-600 hover:underline dark:text-primary-400">{{ t('market.ledger') }} →</RouterLink>
+            </MetricCard>
             <MetricCard :label="t('monitor.liveRpm')" :value="formatRate(current.rpm)" :detail="t('monitor.perMinute')" :hint="t('monitor.minuteHint')">
               <template #indicator><Sparkline :values="current.requests" /></template>
-            </MetricCard>
-            <MetricCard :label="t('monitor.liveTpm')" :value="compact(current.tpm)" :title="formatCount(current.tpm)"
-              :detail="t('monitor.tokensPerMinute')" :hint="t('monitor.minuteHint')">
-              <template #indicator><Sparkline :values="current.tokens" /></template>
             </MetricCard>
             <MetricCard :label="t('monitor.inPool')" :value="formatCount(current.accounts)" :unit="t('monitor.count')"
               :detail="t('monitor.poolDetail', { available: current.available, limited: current.limited, invalid: current.invalid })"
               :hint="paused ? t('monitor.other', { count: paused }) : t('monitor.poolHint')">
               <template #indicator><AvailabilityBar :load="current" /></template>
             </MetricCard>
-            <MetricCard :label="t('monitor.amount')" :value="formatAmount(current.today_amount)"
-              :detail="t('monitor.requestSummary', { count: formatCount(current.today_requests), tokens: compact(current.today_tokens) })"
-              :hint="t('monitor.amountHint')" />
+            <MetricCard :label="t('monitor.todayRequests')" :value="formatCount(current.today_requests)" :detail="'Tokens · ' + compact(current.today_tokens)" />
           </div>
         </section>
-        <section>
-          <div class="workspace-section">
-            <h2>{{ t('monitor.across') }}</h2>
-            <span class="workspace-caption">{{ t('monitor.selectHint') }}</span>
-          </div>
+        <details class="space-y-3">
+          <summary class="cursor-pointer text-sm font-medium">{{ t('monitor.across') }}</summary>
           <div class="grid gap-3 md:grid-cols-2">
             <button v-for="row in load.data.platforms" :key="row.platform" class="workspace-box platform-load"
               :aria-pressed="focus === row.platform" :class="{ 'is-selected': focus === row.platform }" @click="selectTrend(row)">
@@ -76,7 +71,7 @@
               </span>
             </button>
           </div>
-        </section>
+        </details>
         <div ref="chart" class="scroll-mt-32">
           <LoadTrend :current="trend" />
         </div>
@@ -92,7 +87,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, ChevronDown } from '@lucide/vue'
+import { Cloud, KeyRound, ChevronDown } from '@lucide/vue'
 import { useWorkloadStore, platformName } from '@/stores/workload'
 import { compact, formatAmount, formatCount, formatRate } from '@/utils/supplierReport'
 import type { PlatformLoad } from '@/api/supplier'
