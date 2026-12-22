@@ -3993,9 +3993,9 @@ export default {
         },
         tlsFingerprint: {
           label: 'TLS 指纹模拟',
-          hint: '模拟 Node.js/Claude Code 客户端的 TLS 指纹',
-          defaultProfile: '内置默认',
-          randomProfile: '随机'
+          hint: '基于 Node.js/Claude Code 参数，为每个账号稳定生成 TLS ClientHello 变体',
+          defaultProfile: '按账号自动分配',
+          randomProfile: '按账号稳定分配'
         },
         sessionIdMasking: {
           label: '会话 ID 伪装',

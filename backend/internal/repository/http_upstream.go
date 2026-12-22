@@ -220,8 +220,15 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	if err != nil {
 		return nil, err
 	}
-	// TLS 指纹客户端使用独立的缓存键，加 "tls:" 前缀
-	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, accountID)
+	// TLS 客户端至少按账号隔离，即使普通连接池配置为 proxy 模式，
+	// 也不能让不同账号复用同一个 TLS transport。
+	baseCacheKey := buildCacheKey(isolation, proxyKey, accountID)
+	if isolation == config.ConnectionPoolIsolationProxy {
+		baseCacheKey = fmt.Sprintf("account:%d|proxy:%s", accountID, proxyKey)
+	}
+	// Profile 内容也必须参与 key：修改模板后，不能继续复用旧
+	// transport，否则新的 ClientHello 配置要等到空闲淘汰才会生效。
+	cacheKey := "tls:" + baseCacheKey + "|profile:" + profile.CacheKey()
 	poolKey := s.buildPoolKey(isolation, accountConcurrency) + ":tls"
 
 	now := time.Now()

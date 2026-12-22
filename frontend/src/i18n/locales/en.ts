@@ -3851,9 +3851,9 @@ export default {
         },
         tlsFingerprint: {
           label: 'TLS Fingerprint Simulation',
-          hint: 'Simulate Node.js/Claude Code client TLS fingerprint',
-          defaultProfile: 'Built-in Default',
-          randomProfile: 'Random'
+          hint: 'Generate a stable per-account TLS ClientHello variant from Node.js/Claude Code parameters',
+          defaultProfile: 'Automatic per-account assignment',
+          randomProfile: 'Stable per-account assignment'
         },
         sessionIdMasking: {
           label: 'Session ID Masking',

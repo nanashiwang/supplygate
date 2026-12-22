@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"math/rand/v2"
+	"sort"
 	"sync"
 	"time"
 
@@ -145,27 +145,30 @@ func (s *TLSFingerprintProfileService) GetProfileByID(id int64) *tlsfingerprint.
 	return nil
 }
 
-// getRandomProfile 从本地缓存中随机选择一个 Profile
-func (s *TLSFingerprintProfileService) getRandomProfile() *tlsfingerprint.Profile {
+// getProfileForAccount 为账号稳定选择一个 Profile。
+//
+// 选择结果只由账号 ID 和当前模板集合决定，不在每个请求中重新随机，
+// 避免同一账号在连续请求中切换 ClientHello 配置。模板按 ID 排序，
+// 确保不同实例的 map 遍历顺序不会导致分配结果不同。
+func (s *TLSFingerprintProfileService) getProfileForAccount(accountID int64) *tlsfingerprint.Profile {
 	s.localMu.RLock()
-	defer s.localMu.RUnlock()
-
-	if len(s.localCache) == 0 {
-		return nil
-	}
-
-	// 收集所有 profile
 	profiles := make([]*model.TLSFingerprintProfile, 0, len(s.localCache))
 	for _, p := range s.localCache {
 		if p != nil {
 			profiles = append(profiles, p)
 		}
 	}
+	s.localMu.RUnlock()
+
 	if len(profiles) == 0 {
 		return nil
 	}
 
-	return profiles[rand.IntN(len(profiles))].ToTLSProfile()
+	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
+	// 账号 ID 通常由数据库递增生成，直接取模可以让相邻账号在模板
+	// 数量足够时获得不同模板，同时在重启和多实例环境中保持一致。
+	index := uint64(accountID) % uint64(len(profiles))
+	return profiles[index].ToTLSProfile()
 }
 
 // ResolveTLSProfile 根据 Account 的配置解析出运行时 TLS Profile
@@ -173,7 +176,8 @@ func (s *TLSFingerprintProfileService) getRandomProfile() *tlsfingerprint.Profil
 // 逻辑：
 //  1. 未启用 TLS 指纹 → 返回 nil（不伪装）
 //  2. 启用 + 绑定了 profile_id → 从缓存查找对应 profile
-//  3. 启用 + 未绑定或找不到 → 返回空 Profile（使用代码内置默认值）
+//  3. 启用 + profile_id 为 -1 或未绑定 → 按账号 ID 稳定选择模板并生成账号变体
+//  4. 没有可用模板 → 基于代码内置默认 Profile 生成账号变体
 func (s *TLSFingerprintProfileService) ResolveTLSProfile(account *Account) *tlsfingerprint.Profile {
 	if account == nil || !account.IsTLSFingerprintEnabled() {
 		return nil
@@ -184,14 +188,13 @@ func (s *TLSFingerprintProfileService) ResolveTLSProfile(account *Account) *tlsf
 			return p
 		}
 	}
-	if id == -1 {
-		// 随机选择一个 profile
-		if p := s.getRandomProfile(); p != nil {
-			return p
+	if id <= 0 {
+		if p := s.getProfileForAccount(account.ID); p != nil {
+			return p.ForAccount(account.ID)
 		}
 	}
-	// TLS 启用但无绑定 profile → 空 Profile → dialer 使用内置默认值
-	return &tlsfingerprint.Profile{Name: "Built-in Default (Node.js 24.x)"}
+	// 没有手动模板时，基于内置默认配置生成稳定的账号专属变体。
+	return (&tlsfingerprint.Profile{Name: "Built-in Default (Node.js 24.x)"}).ForAccount(account.ID)
 }
 
 // --- 缓存管理 ---

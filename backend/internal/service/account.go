@@ -1456,7 +1456,7 @@ func (a *Account) IsTLSFingerprintEnabled() bool {
 }
 
 // GetTLSFingerprintProfileID 获取账号绑定的 TLS 指纹模板 ID
-// 返回 0 表示未绑定（使用内置默认 profile）
+// 返回 0 表示未绑定（按账号稳定自动生成 profile 变体；无模板时基于内置默认 profile）
 func (a *Account) GetTLSFingerprintProfileID() int64 {
 	if a.Extra == nil {
 		return 0

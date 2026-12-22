@@ -5,12 +5,19 @@ package tlsfingerprint
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/proxy"
@@ -32,6 +39,195 @@ type Profile struct {
 	Extensions          []uint16 // Extension type IDs in order; empty uses default Node.js 24.x order
 }
 
+// CacheKey returns a stable key for the effective ClientHello configuration.
+//
+// The upstream HTTP client cache must include the effective profile. Otherwise
+// editing a profile leaves existing transports (and their old ClientHello
+// configuration) in use until the idle eviction timer fires. Empty fields are
+// normalized to the same built-in defaults used by buildClientHelloSpecFromProfile
+// so semantically equivalent profiles share a transport.
+func (p *Profile) CacheKey() string {
+	material := profileCacheMaterial{
+		CipherSuites:        effectiveCipherSuites(p),
+		Curves:              effectiveCurves(p),
+		PointFormats:        effectivePointFormats(p),
+		EnableGREASE:        p != nil && p.EnableGREASE && len(p.Extensions) == 0,
+		SignatureAlgorithms: effectiveSignatureAlgorithms(p),
+		ALPNProtocols:       effectiveALPNProtocols(p),
+		SupportedVersions:   effectiveSupportedVersions(p),
+		KeyShareGroups:      effectiveKeyShareGroups(p),
+		PSKModes:            effectivePSKModes(p),
+		Extensions:          effectiveExtensions(p),
+	}
+	b, _ := json.Marshal(material) // All fields are in-memory primitives; this cannot fail.
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// ForAccount returns a deterministic account-specific variant of the profile.
+//
+// It materializes the effective defaults first, then shuffles only the
+// non-critical ordering portions of ClientHello. The first TLS 1.3 cipher,
+// first supported group, first signature algorithm, ALPN, versions, key-share
+// groups and extension order are preserved for compatibility. The same
+// account/profile pair always produces the same result across restarts.
+//
+// This is intended for the automatic per-account mode. Callers that need an
+// exact captured profile should use the original Profile unchanged.
+func (p *Profile) ForAccount(accountID int64) *Profile {
+	if p == nil {
+		return nil
+	}
+
+	derived := &Profile{
+		Name:                fmt.Sprintf("%s/account-%d", p.Name, accountID),
+		CipherSuites:        append([]uint16(nil), effectiveCipherSuites(p)...),
+		Curves:              append([]uint16(nil), effectiveCurves(p)...),
+		PointFormats:        append([]uint16(nil), effectivePointFormats(p)...),
+		EnableGREASE:        p.EnableGREASE,
+		SignatureAlgorithms: append([]uint16(nil), effectiveSignatureAlgorithms(p)...),
+		ALPNProtocols:       append([]string(nil), effectiveALPNProtocols(p)...),
+		SupportedVersions:   append([]uint16(nil), effectiveSupportedVersions(p)...),
+		KeyShareGroups:      append([]uint16(nil), effectiveKeyShareGroups(p)...),
+		PSKModes:            append([]uint16(nil), effectivePSKModes(p)...),
+		Extensions:          append([]uint16(nil), effectiveExtensions(p)...),
+	}
+
+	seedInput := fmt.Sprintf("%d|%s", accountID, p.CacheKey())
+	digest := sha256.Sum256([]byte(seedInput))
+	rng := accountProfilePRNG{state: binary.LittleEndian.Uint64(digest[:8])}
+	if rng.state == 0 {
+		rng.state = 0x9e3779b97f4a7c15
+	}
+
+	// Keep the common TLS 1.3 prefix and shuffle the legacy suffix. This gives
+	// stable variants without removing any suites supported by the base profile.
+	shuffleFrom(derived.CipherSuites, minInt(3, len(derived.CipherSuites)), &rng)
+	// Keep X25519 (normally the first group) as the preferred key exchange.
+	shuffleFrom(derived.Curves, minInt(1, len(derived.Curves)), &rng)
+	// Keep the first broadly compatible signature algorithm in front.
+	shuffleFrom(derived.SignatureAlgorithms, minInt(1, len(derived.SignatureAlgorithms)), &rng)
+	return derived
+}
+
+type accountProfilePRNG struct {
+	state uint64
+}
+
+func (r *accountProfilePRNG) next() uint64 {
+	// xorshift64*; determinism is required, not cryptographic randomness.
+	r.state ^= r.state >> 12
+	r.state ^= r.state << 25
+	r.state ^= r.state >> 27
+	return r.state * 0x2545f4914f6cdd1d
+}
+
+func shuffleFrom(values []uint16, start int, rng *accountProfilePRNG) {
+	if rng == nil || start < 0 || start >= len(values)-1 {
+		return
+	}
+	for i := len(values) - 1; i > start; i-- {
+		j := start + int(rng.next()%uint64(i-start+1))
+		values[i], values[j] = values[j], values[i]
+	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+type profileCacheMaterial struct {
+	CipherSuites        []uint16 `json:"cipher_suites"`
+	Curves              []uint16 `json:"curves"`
+	PointFormats        []uint16 `json:"point_formats"`
+	EnableGREASE        bool     `json:"enable_grease"`
+	SignatureAlgorithms []uint16 `json:"signature_algorithms"`
+	ALPNProtocols       []string `json:"alpn_protocols"`
+	SupportedVersions   []uint16 `json:"supported_versions"`
+	KeyShareGroups      []uint16 `json:"key_share_groups"`
+	PSKModes            []uint16 `json:"psk_modes"`
+	Extensions          []uint16 `json:"extensions"`
+}
+
+func effectiveCipherSuites(p *Profile) []uint16 {
+	if p != nil && len(p.CipherSuites) > 0 {
+		return p.CipherSuites
+	}
+	return defaultCipherSuites
+}
+
+func effectiveCurves(p *Profile) []uint16 {
+	if p != nil && len(p.Curves) > 0 {
+		return p.Curves
+	}
+	result := make([]uint16, len(defaultCurves))
+	for i, curve := range defaultCurves {
+		result[i] = uint16(curve)
+	}
+	return result
+}
+
+func effectivePointFormats(p *Profile) []uint16 {
+	if p != nil && len(p.PointFormats) > 0 {
+		return p.PointFormats
+	}
+	return defaultPointFormats
+}
+
+func effectiveSignatureAlgorithms(p *Profile) []uint16 {
+	if p != nil && len(p.SignatureAlgorithms) > 0 {
+		return p.SignatureAlgorithms
+	}
+	result := make([]uint16, len(defaultSignatureAlgorithms))
+	for i, algorithm := range defaultSignatureAlgorithms {
+		result[i] = uint16(algorithm)
+	}
+	return result
+}
+
+func effectiveALPNProtocols(p *Profile) []string {
+	if p != nil && len(p.ALPNProtocols) > 0 {
+		return p.ALPNProtocols
+	}
+	return []string{"http/1.1"}
+}
+
+func effectiveSupportedVersions(p *Profile) []uint16 {
+	if p != nil && len(p.SupportedVersions) > 0 {
+		return p.SupportedVersions
+	}
+	return []uint16{utls.VersionTLS13, utls.VersionTLS12}
+}
+
+func effectiveKeyShareGroups(p *Profile) []uint16 {
+	if p != nil && len(p.KeyShareGroups) > 0 {
+		return p.KeyShareGroups
+	}
+	return []uint16{uint16(utls.X25519)}
+}
+
+func effectivePSKModes(p *Profile) []uint16 {
+	if p != nil && len(p.PSKModes) > 0 {
+		return p.PSKModes
+	}
+	return []uint16{uint16(utls.PskModeDHE)}
+}
+
+func effectiveExtensions(p *Profile) []uint16 {
+	if p != nil && len(p.Extensions) > 0 {
+		return p.Extensions
+	}
+	result := append([]uint16(nil), defaultExtensionOrder...)
+	if p != nil && p.EnableGREASE {
+		result = append([]uint16{0x0a0a}, result...)
+		result = append(result, 0x0a0a)
+	}
+	return result
+}
+
 // Dialer creates TLS connections with custom fingerprints.
 type Dialer struct {
 	profile    *Profile
@@ -41,8 +237,9 @@ type Dialer struct {
 // HTTPProxyDialer creates TLS connections through HTTP/HTTPS proxies with custom fingerprints.
 // It handles the CONNECT tunnel establishment before performing TLS handshake.
 type HTTPProxyDialer struct {
-	profile  *Profile
-	proxyURL *url.URL
+	profile      *Profile
+	proxyURL     *url.URL
+	proxyRootCAs *x509.CertPool // Only for the proxy; nil uses system roots.
 }
 
 // SOCKS5ProxyDialer creates TLS connections through SOCKS5 proxies with custom fingerprints.
@@ -179,26 +376,37 @@ func (d *SOCKS5ProxyDialer) DialTLSContext(ctx context.Context, network, addr st
 	return performTLSHandshake(ctx, conn, d.profile, addr)
 }
 
-// DialTLSContext establishes a TLS connection through HTTP proxy with the configured fingerprint.
-// Flow: TCP connect to proxy -> CONNECT tunnel -> TLS handshake with utls
+// DialTLSContext connects to the proxy (over TLS for HTTPS), then establishes
+// the target's independent TLS connection inside the CONNECT tunnel.
 func (d *HTTPProxyDialer) DialTLSContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := d.connectTunnel(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	return performTLSHandshake(ctx, conn, d.profile, addr)
+}
+
+func (d *HTTPProxyDialer) connectTunnel(ctx context.Context, addr string) (net.Conn, error) {
 	slog.Debug("tls_fingerprint_http_proxy_connecting", "proxy", d.proxyURL.Host, "target", addr)
 
-	// Step 1: TCP connect to proxy server
-	var proxyAddr string
-	if d.proxyURL.Port() != "" {
-		proxyAddr = d.proxyURL.Host
-	} else {
-		// Default ports
-		if d.proxyURL.Scheme == "https" {
-			proxyAddr = net.JoinHostPort(d.proxyURL.Hostname(), "443")
-		} else {
-			proxyAddr = net.JoinHostPort(d.proxyURL.Hostname(), "80")
+	// Step 1: Authenticate the HTTPS proxy before sending CONNECT or credentials.
+	host, port := d.proxyURL.Hostname(), d.proxyURL.Port()
+	dial := (&net.Dialer{}).DialContext
+	if strings.EqualFold(d.proxyURL.Scheme, "https") {
+		if port == "" {
+			port = "443"
 		}
+		dial = (&tls.Dialer{Config: &tls.Config{
+			ServerName: host,
+			RootCAs:    d.proxyRootCAs,
+			NextProtos: []string{"http/1.1"},
+		}}).DialContext
+	} else if port == "" {
+		port = "80"
 	}
 
-	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
+	proxyAddr := net.JoinHostPort(host, port)
+	conn, err := dial(ctx, "tcp", proxyAddr)
 	if err != nil {
 		slog.Debug("tls_fingerprint_http_proxy_connect_failed", "error", err)
 		return nil, fmt.Errorf("connect to proxy: %w", err)
@@ -245,9 +453,7 @@ func (d *HTTPProxyDialer) DialTLSContext(ctx context.Context, network, addr stri
 		return nil, fmt.Errorf("proxy CONNECT failed: %s", resp.Status)
 	}
 	slog.Debug("tls_fingerprint_http_proxy_tunnel_established")
-
-	// Step 4: Perform TLS handshake on the tunnel with utls fingerprint
-	return performTLSHandshake(ctx, conn, d.profile, addr)
+	return conn, nil
 }
 
 // DialTLSContext establishes a TLS connection with the configured fingerprint.

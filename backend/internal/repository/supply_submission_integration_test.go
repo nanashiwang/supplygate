@@ -207,6 +207,12 @@ func TestSupplyPriceSnapshotAndPendingDraft(t *testing.T) {
 	usage := newUsageLogRepositoryWithSQL(client, integrationDB)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	draft := &service.SupplierSettlementStatement{SupplierID: profile.ID, PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), CreatedBy: admin.ID}
+	// The draft commits outside a test transaction. Its created_by foreign key
+	// would prevent subsequent suites from resetting their user fixtures.
+	t.Cleanup(func() {
+		_, err := integrationDB.Exec("DELETE FROM supplier_settlement_statements WHERE supplier_id = $1", profile.ID)
+		require.NoError(t, err)
+	})
 	record := func(source string) int64 {
 		zero := 0.0
 		u := &service.UsageLog{UserID: admin.ID, APIKeyID: key.ID, AccountID: account.ID, SupplierID: &profile.ID,

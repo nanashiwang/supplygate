@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
@@ -236,6 +237,44 @@ func (s *HTTPUpstreamSuite) TestAccountConcurrencyFallbackToDefault() {
 	require.Equal(s.T(), 66, transport.MaxConnsPerHost, "MaxConnsPerHost fallback mismatch")
 	require.Equal(s.T(), 77, transport.MaxIdleConns, "MaxIdleConns fallback mismatch")
 	require.Equal(s.T(), 55, transport.MaxIdleConnsPerHost, "MaxIdleConnsPerHost fallback mismatch")
+}
+
+// TestTLSClientCache_ProfileChangeCreatesNewTransport 验证 Profile 内容变化
+// 会立即使用新的 transport，而不是等待旧缓存空闲淘汰。
+func (s *HTTPUpstreamSuite) TestTLSClientCache_ProfileChangeCreatesNewTransport() {
+	svc := s.newService()
+	profile := &tlsfingerprint.Profile{
+		Name:         "same-name",
+		EnableGREASE: false,
+	}
+	entryV1, err := svc.acquireClientWithTLS("", 1, 1, profile)
+	require.NoError(s.T(), err)
+
+	profile.EnableGREASE = true
+	entryV2, err := svc.acquireClientWithTLS("", 1, 1, profile)
+	require.NoError(s.T(), err)
+	require.NotSame(s.T(), entryV1, entryV2, "Profile 更新后不得复用旧 transport")
+
+	profile.EnableGREASE = false
+	entryV1Again, err := svc.acquireClientWithTLS("", 1, 1, profile)
+	require.NoError(s.T(), err)
+	require.Same(s.T(), entryV1, entryV1Again, "未变化的 Profile 应继续复用原 transport")
+}
+
+// TestTLSClientCache_ProxyIsolationStillSeparatesAccounts 验证普通连接池
+// 设为 proxy 模式时，TLS transport 仍不会跨账号复用。
+func (s *HTTPUpstreamSuite) TestTLSClientCache_ProxyIsolationStillSeparatesAccounts() {
+	s.cfg.Gateway = config.GatewayConfig{
+		ConnectionPoolIsolation: config.ConnectionPoolIsolationProxy,
+	}
+	svc := s.newService()
+	profile := &tlsfingerprint.Profile{Name: "shared-template"}
+
+	entry1, err := svc.acquireClientWithTLS("http://proxy.local:8080", 1, 1, profile)
+	require.NoError(s.T(), err)
+	entry2, err := svc.acquireClientWithTLS("http://proxy.local:8080", 2, 1, profile)
+	require.NoError(s.T(), err)
+	require.NotSame(s.T(), entry1, entry2, "proxy 模式下不同账号不得共享 TLS transport")
 }
 
 // TestEvictOverLimitRemovesOldestIdle 测试超出数量限制时的 LRU 淘汰
