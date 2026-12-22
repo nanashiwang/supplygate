@@ -4,7 +4,9 @@ package tlsfingerprint
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -211,6 +213,12 @@ func fetchCapturedFingerprint(t *testing.T, captureURL string, profile *Profile)
 
 	resp, err := client.Do(req)
 	if err != nil {
+		// Expiry of the shared external fixture is outside this project's
+		// control. Never relax certificate validation or skip a custom server.
+		var certErr x509.CertificateInvalidError
+		if os.Getenv("TLSFINGERPRINT_CAPTURE_URL") == "" && errors.As(err, &certErr) && certErr.Reason == x509.Expired {
+			t.Skipf("default test server certificate unavailable: %v", err)
+		}
 		t.Fatalf("request failed: %v", err)
 		return nil
 	}

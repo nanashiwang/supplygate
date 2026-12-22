@@ -68,12 +68,14 @@ func (r *supplierRepository) RepricePendingAndDraft(ctx context.Context, stateme
 		for rows.Next() {
 			log, err := scanUsageLog(rows)
 			if err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			batch = append(batch, log)
 		}
-		rows.Close()
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}

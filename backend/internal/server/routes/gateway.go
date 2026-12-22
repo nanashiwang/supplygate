@@ -245,10 +245,7 @@ func shouldRouteToOpenAIGateway(c *gin.Context) bool {
 		return false
 	}
 	model := peekRequestModel(c)
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "claude") {
-		return false
-	}
-	return true
+	return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "claude")
 }
 
 func peekRequestModel(c *gin.Context) string {

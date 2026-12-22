@@ -776,9 +776,10 @@ func (r *accountRepository) ListWithFilters(ctx context.Context, params paginati
 	q := r.client.Account.Query().Where(supplierApprovedAccountPredicate())
 
 	if ownerFilter, ok := service.AccountListOwnerFilterFromContext(ctx); ok {
-		if ownerFilter.OwnerType == service.AccountOwnerTypeSupplier {
+		switch ownerFilter.OwnerType {
+		case service.AccountOwnerTypeSupplier:
 			q = q.Where(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier))
-		} else if ownerFilter.OwnerType == service.AccountOwnerTypePlatform {
+		case service.AccountOwnerTypePlatform:
 			q = q.Where(dbaccount.OwnerTypeNEQ(service.AccountOwnerTypeSupplier))
 		}
 		if ownerFilter.SupplierID > 0 {

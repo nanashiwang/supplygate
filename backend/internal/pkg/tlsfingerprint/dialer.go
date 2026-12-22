@@ -398,6 +398,7 @@ func (d *HTTPProxyDialer) connectTunnel(ctx context.Context, addr string) (net.C
 		}
 		dial = (&tls.Dialer{Config: &tls.Config{
 			ServerName: host,
+			MinVersion: tls.VersionTLS12,
 			RootCAs:    d.proxyRootCAs,
 			NextProtos: []string{"http/1.1"},
 		}}).DialContext
