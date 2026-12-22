@@ -3,9 +3,11 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,4 +113,59 @@ func TestUserHandlerGetByIDIncludesActivityFields(t *testing.T) {
 	require.Equal(t, 0, resp.Code)
 	require.WithinDuration(t, lastActiveAt, *resp.Data.LastActiveAt, time.Second)
 	require.WithinDuration(t, lastUsedAt, *resp.Data.LastUsedAt, time.Second)
+}
+
+type userLoadRecorder struct {
+	service.ConcurrencyCache
+	requested []service.UserWithConcurrency
+}
+
+func (r *userLoadRecorder) GetUsersLoadBatch(_ context.Context, users []service.UserWithConcurrency) (map[int64]*service.UserLoadInfo, error) {
+	r.requested = append(r.requested, users...)
+	return map[int64]*service.UserLoadInfo{3: {CurrentConcurrency: 2}}, nil
+}
+
+func TestUserListOnlyShowsAndQueriesGatewayCallerConcurrency(t *testing.T) {
+	admin := newStubAdminService()
+	admin.users = []service.User{
+		{ID: 1, Role: service.RoleUser, Concurrency: 5},
+		{ID: 2, Role: service.RoleSupplier, Concurrency: 7},
+		{ID: 3, Role: service.RoleAdmin, Concurrency: 11},
+	}
+	load := &userLoadRecorder{}
+	handler := NewUserHandler(admin, service.NewConcurrencyService(load))
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+	handler.List(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, []service.UserWithConcurrency{{ID: 3, MaxConcurrency: 11}}, load.requested)
+	var resp struct {
+		Data struct {
+			Items []map[string]any `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Data.Items, 3)
+	for _, item := range resp.Data.Items {
+		if item["role"] == service.RoleAdmin {
+			require.EqualValues(t, 11, item["concurrency"])
+			require.EqualValues(t, 2, item["current_concurrency"])
+		} else {
+			require.NotContains(t, item, "concurrency")
+			require.NotContains(t, item, "current_concurrency")
+		}
+	}
+}
+
+func TestUserCreationIgnoresRetiredConcurrencyField(t *testing.T) {
+	handler := NewUserHandler(newStubAdminService(), nil)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(
+		`{"email":"provider@example.test","password":"sample-pass","concurrency":"unused"}`,
+	))
+	handler.Create(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NotContains(t, w.Body.String(), "concurrency")
 }

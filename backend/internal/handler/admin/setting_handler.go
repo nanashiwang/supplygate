@@ -594,8 +594,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 
 	// 验证参数
+	// The supplier workspace has no signup concurrency control. Retain old
+	// settings when saving unrelated changes, for compatibility with upgrades.
 	if req.DefaultConcurrency < 1 {
-		req.DefaultConcurrency = 1
+		req.DefaultConcurrency = previousSettings.DefaultConcurrency
 	}
 	if req.DefaultBalance < 0 {
 		req.DefaultBalance = 0

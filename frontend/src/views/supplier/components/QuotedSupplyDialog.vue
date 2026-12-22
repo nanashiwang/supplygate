@@ -43,17 +43,10 @@
             <p class="workspace-caption mt-1">{{ t('market.limit') }}</p>
             <p v-if="needsReview" class="workspace-caption mt-1 text-amber-700 dark:text-amber-300">{{ t(renewing && account?.schedulable ? 'market.reviewRenewal' : 'market.review') }}</p>
           </div>
-          <details :open="!!account?.expires_at">
-            <summary class="cursor-pointer text-xs text-gray-500">{{ t('market.options') }}</summary>
-            <div class="mt-3 flex flex-wrap gap-3 text-xs">
-              <label>{{ t('market.until') }}
-                <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
-              </label>
-              <label v-if="!renewing" class="max-w-32">{{ t('market.concurrency') }}
-                <input v-model.number="concurrency" class="input mt-1" type="number" min="1" max="100" required>
-              </label>
-            </div>
-          </details>
+          <label class="block text-xs">
+            {{ t('market.until') }}
+            <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
+          </label>
           <label class="flex items-start gap-2 text-xs leading-5">
             <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t('market.accept') }}
           </label>
@@ -95,7 +88,6 @@ const accepted = ref(false)
 const busy = ref(false)
 const error = ref('')
 const expiry = ref('')
-const concurrency = ref(props.account?.concurrency || 1)
 const renewing = props.account?.approval_status === 'approved'
 const needsGrant = props.quote.auth === 'project' && !props.grant
 const choices = computed(() => props.market.offers.filter(q => q.mode === props.quote.mode && q.channel === props.quote.channel))
@@ -138,7 +130,7 @@ async function submit() {
     }
     const payload: SupplierAccountInput = {
       supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
-      name: name.value, authorized: true, platform: q.platform, concurrency: concurrency.value,
+      name: name.value, authorized: true, platform: q.platform,
       expires_at: until, supported_models: [...selected.value],
       ...(props.grant
         ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: props.grant.grant_id }

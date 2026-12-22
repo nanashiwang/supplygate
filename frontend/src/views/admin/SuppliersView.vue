@@ -209,7 +209,7 @@
                     <span class="text-xs text-gray-500 dark:text-dark-400">{{ sourceLabel(account) }}</span>
                   </div>
                   <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-                    {{ modelSummary(account) }} · 并发 {{ account.concurrency }}
+                    {{ modelSummary(account) }} · 账号并发 {{ account.concurrency }}
                     <span v-if="account.supplier_tested_at"> · 检测通过 {{ formatDateTime(account.supplier_tested_at) }}</span>
                   </div>
                 </td>
@@ -512,7 +512,7 @@
           </div>
           <p v-else class="mt-2 text-sm text-gray-500">使用平台默认模型列表</p>
           <p class="mt-2 text-xs text-gray-500">
-            并发上限 {{ selectedAccount.concurrency }}
+            账号并发上限 {{ selectedAccount.concurrency }}
             <span v-if="selectedAccount.supplier_tested_at"> · 连通性验证通过于 {{ formatDateTime(selectedAccount.supplier_tested_at) }}</span>
             <span v-if="selectedAccount.expires_at"> · 授权截止 {{ formatDateTime(new Date(selectedAccount.expires_at * 1000).toISOString()) }}</span>
           </p>

@@ -98,7 +98,6 @@ type SupplierAccountInput struct {
 	Credentials        map[string]any        `json:"credentials"`
 	Extra              map[string]any        `json:"extra"`
 	ProxyID            *int64                `json:"proxy_id"`
-	Concurrency        int                   `json:"concurrency"`
 	LoadFactor         *int                  `json:"load_factor"`
 	Priority           int                   `json:"priority"`
 	GroupIDs           []int64               `json:"group_ids"`
@@ -136,6 +135,9 @@ const (
 	SupplierEditRequestStatusRejected = "rejected"
 	SupplierEditRequestStatusApproved = "approved"
 	supplierTestTokenTTL              = 30 * time.Minute
+	// New upstream resources start at the previous default. Only an operator
+	// can change scheduling capacity, independently of the owner's profile.
+	defaultSupplyAccountConcurrency = 1
 )
 
 type supplierTestTokenPayload struct {
@@ -715,10 +717,6 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
-	concurrency := input.Concurrency
-	if concurrency <= 0 {
-		concurrency = 1
-	}
 	priority := 50
 	if err := s.validateSupplierAccountSuggestions(ctx, input); err != nil {
 		return nil, err
@@ -744,7 +742,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 		Credentials:          input.Credentials,
 		Extra:                input.Extra,
 		ProxyID:              input.ProxyID,
-		Concurrency:          concurrency,
+		Concurrency:          defaultSupplyAccountConcurrency,
 		LoadFactor:           nil,
 		Priority:             priority,
 		Status:               StatusActive,
@@ -841,9 +839,6 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.Credentials = input.Credentials
 	account.Extra = input.Extra
 	account.ProxyID = input.ProxyID
-	if input.Concurrency > 0 {
-		account.Concurrency = input.Concurrency
-	}
 	account.LoadFactor = nil
 	account.Priority = 50
 	if err := s.validateSupplierAccountSuggestions(ctx, input); err != nil {
@@ -1330,10 +1325,6 @@ func normalizeSupportedModels(models []string) []string {
 }
 
 func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int64) *Account {
-	concurrency := input.Concurrency
-	if concurrency <= 0 {
-		concurrency = 1
-	}
 	return &Account{
 		supplyPreflight:    input.oauthGrant,
 		ID:                 0,
@@ -1343,7 +1334,7 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		Type:               strings.TrimSpace(input.Type),
 		Credentials:        input.Credentials,
 		Extra:              input.Extra,
-		Concurrency:        concurrency,
+		Concurrency:        defaultSupplyAccountConcurrency,
 		Priority:           50,
 		Status:             StatusActive,
 		OwnerType:          AccountOwnerTypeSupplier,

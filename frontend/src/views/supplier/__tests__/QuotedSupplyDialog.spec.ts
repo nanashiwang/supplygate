@@ -42,6 +42,7 @@ describe('按渠道接入供给', () => {
   it.each(['api', 'subscription'] as const)('仅在同意 %s 报价并且真实检测成功后提交', async mode => {
     const wrapper = render({ ...q, mode })
     expect(wrapper.text()).not.toContain('hidden')
+    expect(wrapper.find('input[type=number]').exists()).toBe(false)
     expect(wrapper.text()).toContain('62.5%')
     const checks = wrapper.findAll('input[type="checkbox"]')
     await wrapper.get('input[type="password"]').setValue('dedicated-fixture')
@@ -54,6 +55,7 @@ describe('按渠道接入供给', () => {
     let release!: (data: { test_token: string }) => void
     api.testAccount.mockImplementationOnce((input: SupplierAccountInput) => {
       expect(input.test_token).toBeUndefined()
+      expect(input).not.toHaveProperty('concurrency')
       return new Promise(resolve => { release = resolve })
     })
     await wrapper.get('form').trigger('submit')
@@ -63,6 +65,7 @@ describe('按渠道接入供给', () => {
     release({ test_token: 'checked' })
     await flushPromises()
     expect(api.createAccount).toHaveBeenCalledOnce()
+    expect(api.createAccount.mock.calls[0][0]).not.toHaveProperty('concurrency')
     expect(api.createAccount.mock.calls[0][0]).toMatchObject({
       supply_mode: mode, supply_channel: 'Demo', catalog_revision: 7, supported_models: ['test-model', 'second'],
       authorized: true, credentials: { api_key: 'dedicated-fixture', base_url: q.base_url }, test_token: 'checked'
@@ -109,6 +112,7 @@ describe('按渠道接入供给', () => {
     const payload = api.createAccount.mock.calls[0][0]
     expect(payload).toMatchObject({ connection_kind: 'oauth', type: 'oauth', oauth_grant_id: grant.grant_id })
     expect(payload).not.toHaveProperty('credentials')
+    expect(payload).not.toHaveProperty('concurrency')
     returned.unmount()
     expect(api.cancelProject).not.toHaveBeenCalled()
   })

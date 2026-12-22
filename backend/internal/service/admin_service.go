@@ -120,7 +120,6 @@ type CreateUserInput struct {
 	Username      string
 	Notes         string
 	Balance       float64
-	Concurrency   int
 	RPMLimit      int
 	AllowedGroups []int64
 }
@@ -668,7 +667,6 @@ func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInpu
 		Notes:         input.Notes,
 		Role:          RoleUser, // Always create as regular user, never admin
 		Balance:       input.Balance,
-		Concurrency:   input.Concurrency,
 		RPMLimit:      input.RPMLimit,
 		Status:        StatusActive,
 		AllowedGroups: input.AllowedGroups,
@@ -745,7 +743,7 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 		user.Status = input.Status
 	}
 
-	if input.Concurrency != nil {
+	if user.IsAdmin() && input.Concurrency != nil {
 		user.Concurrency = *input.Concurrency
 	}
 

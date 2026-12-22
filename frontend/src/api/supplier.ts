@@ -97,7 +97,6 @@ export interface SupplierAccountInput {
   credentials?: Record<string, unknown>
   extra?: Record<string, unknown>
   proxy_id?: number | null
-  concurrency?: number
   load_factor?: number | null
   priority?: number
   group_ids?: number[]

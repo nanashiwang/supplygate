@@ -79,7 +79,7 @@ func jwtAuth(authService *service.AuthService, userService jwtUserReader, activi
 
 		c.Set(string(ContextKeyUser), AuthSubject{
 			UserID:      user.ID,
-			Concurrency: user.Concurrency,
+			Concurrency: user.GatewayConcurrency(),
 		})
 		c.Set(string(ContextKeyUserRole), user.Role)
 		if activityToucher != nil {

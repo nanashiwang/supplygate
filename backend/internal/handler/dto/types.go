@@ -16,7 +16,7 @@ type User struct {
 	SupplierStatus    string     `json:"supplier_status,omitempty"`
 	UserType          string     `json:"user_type,omitempty"`
 	Balance           float64    `json:"balance"`
-	Concurrency       int        `json:"concurrency"`
+	Concurrency       int        `json:"concurrency,omitempty"`
 	Status            string     `json:"status"`
 	AllowedGroups     []int64    `json:"allowed_groups"`
 	LastActiveAt      *time.Time `json:"last_active_at,omitempty"`

@@ -197,8 +197,10 @@ const typeOptions = computed(() => [
   { value: '', label: t('admin.users.allTypes') },
   { value: 'balance', label: t('admin.users.typeBalance') },
   { value: 'admin_balance', label: t('admin.users.typeAdminBalance') },
-  { value: 'concurrency', label: t('admin.users.typeConcurrency') },
-  { value: 'admin_concurrency', label: t('admin.users.typeAdminConcurrency') },
+  ...(props.user?.role === 'admin' ? [
+    { value: 'concurrency', label: t('admin.users.typeConcurrency') },
+    { value: 'admin_concurrency', label: t('admin.users.typeAdminConcurrency') }
+  ] : []),
   { value: 'subscription', label: t('admin.users.typeSubscription') }
 ])
 

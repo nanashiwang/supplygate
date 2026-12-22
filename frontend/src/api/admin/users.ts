@@ -118,7 +118,6 @@ export async function create(userData: {
   email: string
   password: string
   balance?: number
-  concurrency?: number
   allowed_groups?: number[] | null
 }): Promise<AdminUser> {
   const { data } = await apiClient.post<AdminUser>('/admin/users', userData)
@@ -166,16 +165,6 @@ export async function updateBalance(
     notes: notes || ''
   })
   return data
-}
-
-/**
- * Update user concurrency
- * @param id - User ID
- * @param concurrency - New concurrency limit
- * @returns Updated user
- */
-export async function updateConcurrency(id: number, concurrency: number): Promise<AdminUser> {
-  return update(id, { concurrency })
 }
 
 /**
@@ -306,7 +295,6 @@ export const usersAPI = {
   update,
   delete: deleteUser,
   updateBalance,
-  updateConcurrency,
   toggleStatus,
   getUserApiKeys,
   getUserUsageStats,

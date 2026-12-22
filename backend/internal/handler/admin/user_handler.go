@@ -15,7 +15,7 @@ import (
 // UserWithConcurrency wraps AdminUser with current concurrency info
 type UserWithConcurrency struct {
 	dto.AdminUser
-	CurrentConcurrency int `json:"current_concurrency"`
+	CurrentConcurrency int `json:"current_concurrency,omitempty"`
 }
 
 // UserHandler handles admin user management
@@ -39,7 +39,6 @@ type CreateUserRequest struct {
 	Username      string  `json:"username"`
 	Notes         string  `json:"notes"`
 	Balance       float64 `json:"balance"`
-	Concurrency   int     `json:"concurrency"`
 	RPMLimit      int     `json:"rpm_limit"`
 	AllowedGroups []int64 `json:"allowed_groups"`
 }
@@ -123,17 +122,21 @@ func (h *UserHandler) List(c *gin.Context) {
 		return
 	}
 
-	// Batch get current concurrency (nil map if unavailable)
+	// Only administrators can send gateway requests. Do not read Redis
+	// counters for suppliers, even for profiles with old limits.
 	var loadInfo map[int64]*service.UserLoadInfo
-	if len(users) > 0 && h.concurrencyService != nil {
-		usersConcurrency := make([]service.UserWithConcurrency, len(users))
+	if h.concurrencyService != nil {
+		var callers []service.UserWithConcurrency
 		for i := range users {
-			usersConcurrency[i] = service.UserWithConcurrency{
-				ID:             users[i].ID,
-				MaxConcurrency: users[i].Concurrency,
+			if users[i].IsAdmin() {
+				callers = append(callers, service.UserWithConcurrency{
+					ID: users[i].ID, MaxConcurrency: users[i].Concurrency,
+				})
 			}
 		}
-		loadInfo, _ = h.concurrencyService.GetUsersLoadBatch(c.Request.Context(), usersConcurrency)
+		if len(callers) > 0 {
+			loadInfo, _ = h.concurrencyService.GetUsersLoadBatch(c.Request.Context(), callers)
+		}
 	}
 
 	// Build response with concurrency info
@@ -245,7 +248,6 @@ func (h *UserHandler) Create(c *gin.Context) {
 		Username:      req.Username,
 		Notes:         req.Notes,
 		Balance:       req.Balance,
-		Concurrency:   req.Concurrency,
 		RPMLimit:      req.RPMLimit,
 		AllowedGroups: req.AllowedGroups,
 	})
@@ -505,11 +507,11 @@ func (h *UserHandler) BatchUpdateConcurrency(c *gin.Context) {
 
 	var userIDs []int64
 	if req.All {
-		// Fetch all user IDs via pagination
+		// Only API callers have concurrency quotas.
 		page := 1
 		const pageSize = 500
 		for {
-			users, _, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, service.UserListFilters{}, "id", "asc")
+			users, _, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, service.UserListFilters{Role: service.RoleAdmin}, "id", "asc")
 			if err != nil {
 				response.ErrorFrom(c, err)
 				return

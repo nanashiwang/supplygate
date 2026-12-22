@@ -22,7 +22,7 @@ func UserFromServiceShallow(u *service.User) *User {
 		SupplierStatus:             u.SupplierStatus,
 		UserType:                   u.UserType,
 		Balance:                    u.Balance,
-		Concurrency:                u.Concurrency,
+		Concurrency:                u.GatewayConcurrency(),
 		Status:                     u.Status,
 		AllowedGroups:              u.AllowedGroups,
 		LastActiveAt:               u.LastActiveAt,

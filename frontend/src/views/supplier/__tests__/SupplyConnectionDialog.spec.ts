@@ -47,6 +47,7 @@ async function show(secure = true, initialPlatform: 'openai' | '' = 'openai') {
 async function fillAPI() {
   const wrapper = await show()
   await wrapper.findAll('.choice')[1].trigger('click')
+  expect(wrapper.find('input[type=number]').exists()).toBe(false)
   await wrapper.get('input[maxlength="80"]').setValue('示例资源')
   await wrapper.get('input[type=password]').setValue(mockKey)
   await wrapper.get('form').trigger('submit')
@@ -259,6 +260,8 @@ describe('供给授权', () => {
       supported_models: ['gpt-4.1-mini'],
     }))
     expect(vi.mocked(supplierAPI.createAccount).mock.calls[0][0]).not.toHaveProperty('settlement_pricing')
+    expect(vi.mocked(supplierAPI.createAccount).mock.calls[0][0]).not.toHaveProperty('concurrency')
+    expect(vi.mocked(supplierAPI.testAccount).mock.calls[0][0]).not.toHaveProperty('concurrency')
     expect(wrapper.emitted('submitted')).toEqual([['openai']])
     wrapper.unmount()
   })
@@ -285,6 +288,8 @@ describe('供给授权', () => {
     await flushPromises()
     expect(supplierAPI.updateAccount).toHaveBeenCalledWith(12, expect.objectContaining({ expires_at: Date.parse('2099-06-01T00:00') / 1000 }))
     expect(vi.mocked(supplierAPI.updateAccount).mock.calls[0][1]).not.toHaveProperty('schedulable')
+    expect(vi.mocked(supplierAPI.testAccountUpdate).mock.calls[0][1]).not.toHaveProperty('concurrency')
+    expect(vi.mocked(supplierAPI.updateAccount).mock.calls[0][1]).not.toHaveProperty('concurrency')
     wrapper.unmount()
   })
 

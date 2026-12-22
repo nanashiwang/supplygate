@@ -170,7 +170,7 @@ func TestSupplyCatalogBindsModeChannelAndConsent(t *testing.T) {
 	rev := submitCatalog(t, s, 0, q, b)
 	input := func() SupplierAccountInput {
 		return SupplierAccountInput{Name: "Example", Type: AccountTypeAPIKey, Platform: q.Platform,
-			ConnectionKind: "api", Authorized: true, Concurrency: 1, SupportedModels: []string{q.Model},
+			ConnectionKind: "api", Authorized: true, SupportedModels: []string{q.Model},
 			SupplyMode: b.Mode, SupplyChannel: b.Channel, CatalogRevision: rev,
 			Credentials: map[string]any{"base_url": q.BaseURL, "api_key": "fixture-project-only"}}
 	}
@@ -213,7 +213,7 @@ func TestSupplyCatalogEnforcesProjectOwnerAndChannel(t *testing.T) {
 	grant, err := s.CompleteSupplyOAuth(ctx, 12, start.State, "provider-code")
 	require.NoError(t, err)
 	input := SupplierAccountInput{OAuthGrantID: grant.GrantID, Name: "Project", Platform: q.Platform, Type: AccountTypeOAuth,
-		ConnectionKind: "oauth", Authorized: true, Concurrency: 1, SupportedModels: []string{q.Model}, SupplyChannel: second.Channel, SupplyMode: q.Mode, CatalogRevision: rev}
+		ConnectionKind: "oauth", Authorized: true, SupportedModels: []string{q.Model}, SupplyChannel: second.Channel, SupplyMode: q.Mode, CatalogRevision: rev}
 	require.ErrorIs(t, s.prepareSupplyInput(ctx, 12, &input), errSupplyOAuthExpired)
 	input.SupplyChannel = q.Channel
 	require.Error(t, s.prepareSupplyInput(ctx, 13, &input))

@@ -45,16 +45,10 @@
           </label>
         </div>
         <template v-else>
-          <div class="grid grid-cols-[minmax(0,1fr)_100px] gap-3">
-            <label>
-              <span class="input-label">{{ t('supply.name') }}</span>
-              <input v-model.trim="name" :disabled="renewing" class="input" required maxlength="80" :placeholder="t('supply.nameHint')" />
-            </label>
-            <label>
-              <span class="input-label">{{ t('supply.limit') }}</span>
-              <input v-model.number="concurrency" :disabled="renewing" class="input" type="number" required min="1" max="100" />
-            </label>
-          </div>
+          <label class="block">
+            <span class="input-label">{{ t('supply.name') }}</span>
+            <input v-model.trim="name" :disabled="renewing" class="input" required maxlength="80" :placeholder="t('supply.nameHint')" />
+          </label>
           <label class="block">
             <span class="input-label">{{ t('supply.platform') }}</span>
             <select v-model="apiPlatform" :disabled="renewing" class="input">
@@ -226,7 +220,6 @@ const apiPlatform = ref<SupplyOAuthPlatform>(preferred)
 const oauthPlatform = ref<SupplyOAuthPlatform>(callback && callback.status !== 'invalid' ? callback.platform : preferred)
 const platform = computed<AccountPlatform>(() => isOAuth.value ? oauthPlatform.value : apiPlatform.value)
 const name = ref(props.account?.name ?? '')
-const concurrency = ref(props.account?.concurrency ?? 1)
 const endpoints = ref<SupplyEndpoint[]>([])
 const choices = computed(() => endpoints.value.filter(item => item.platform === apiPlatform.value))
 const baseUrl = ref('')
@@ -445,7 +438,7 @@ async function proceed() {
   try {
     const payload: SupplierAccountInput = {
       authorized: true, name: name.value, connection_kind: 'api',
-      platform: platform.value, concurrency: concurrency.value,
+      platform: platform.value,
       type: 'apikey', credentials: { api_key: secret.value, base_url: baseUrl.value },
       supported_models: [...selectedModels.value],
       expires_at: expiresAt

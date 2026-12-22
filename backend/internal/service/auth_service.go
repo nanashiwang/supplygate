@@ -80,9 +80,9 @@ type DefaultSubscriptionAssigner interface {
 	AssignOrExtendSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, bool, error)
 }
 
+// Registrations create resource providers, never gateway callers.
 type signupGrantPlan struct {
 	Balance       float64
-	Concurrency   int
 	Subscriptions []DefaultSubscriptionSetting
 }
 
@@ -211,7 +211,6 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 		PasswordHash: hashedPassword,
 		Role:         RoleUser,
 		Balance:      grantPlan.Balance,
-		Concurrency:  grantPlan.Concurrency,
 		RPMLimit:     defaultRPMLimit,
 		Status:       StatusActive,
 	}
@@ -513,7 +512,6 @@ func (s *AuthService) LoginOrRegisterOAuth(ctx context.Context, email, username 
 				PasswordHash: hashedPassword,
 				Role:         RoleUser,
 				Balance:      grantPlan.Balance,
-				Concurrency:  grantPlan.Concurrency,
 				RPMLimit:     defaultRPMLimit,
 				Status:       StatusActive,
 				SignupSource: signupSource,
@@ -630,7 +628,6 @@ func (s *AuthService) LoginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 				PasswordHash: hashedPassword,
 				Role:         RoleUser,
 				Balance:      grantPlan.Balance,
-				Concurrency:  grantPlan.Concurrency,
 				RPMLimit:     defaultRPMLimit,
 				Status:       StatusActive,
 				SignupSource: signupSource,
@@ -736,14 +733,12 @@ func (s *AuthService) resolveSignupGrantPlan(ctx context.Context, signupSource s
 	plan := signupGrantPlan{}
 	if s != nil && s.cfg != nil {
 		plan.Balance = s.cfg.Default.UserBalance
-		plan.Concurrency = s.cfg.Default.UserConcurrency
 	}
 	if s == nil || s.settingService == nil {
 		return plan
 	}
 
 	plan.Balance = s.settingService.GetDefaultBalance(ctx)
-	plan.Concurrency = s.settingService.GetDefaultConcurrency(ctx)
 	plan.Subscriptions = s.settingService.GetDefaultSubscriptions(ctx)
 
 	resolved, enabled, err := s.settingService.ResolveAuthSourceGrantSettings(ctx, signupSource, false)
@@ -756,7 +751,6 @@ func (s *AuthService) resolveSignupGrantPlan(ctx context.Context, signupSource s
 	}
 
 	plan.Balance = resolved.Balance
-	plan.Concurrency = resolved.Concurrency
 	plan.Subscriptions = resolved.Subscriptions
 	return plan
 }

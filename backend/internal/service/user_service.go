@@ -437,7 +437,7 @@ func (s *UserService) updateProfile(ctx context.Context, userID int64, req Updat
 		applyUserAvatar(user, avatar)
 	}
 
-	if req.Concurrency != nil {
+	if user.IsAdmin() && req.Concurrency != nil {
 		user.Concurrency = *req.Concurrency
 	}
 

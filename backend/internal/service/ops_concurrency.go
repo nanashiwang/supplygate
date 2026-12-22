@@ -257,7 +257,7 @@ func (s *OpsService) GetConcurrencyStats(
 	return platform, group, account, &collectedAt, nil
 }
 
-// listAllActiveUsersForOps returns all active users with their concurrency settings.
+// listAllActiveUsersForOps returns the administrators who can call the gateway.
 func (s *OpsService) listAllActiveUsersForOps(ctx context.Context) ([]User, error) {
 	if s == nil || s.userRepo == nil {
 		return []User{}, nil
@@ -270,7 +270,7 @@ func (s *OpsService) listAllActiveUsersForOps(ctx context.Context) ([]User, erro
 			Page:     page,
 			PageSize: opsAccountsPageSize,
 		}, UserListFilters{
-			Status: StatusActive,
+			Status: StatusActive, Role: RoleAdmin,
 		})
 		if err != nil {
 			return nil, err
@@ -345,7 +345,7 @@ func (s *OpsService) getUsersLoadMapBestEffort(ctx context.Context, users []User
 	return out
 }
 
-// GetUserConcurrencyStats returns real-time concurrency usage for all active users.
+// GetUserConcurrencyStats returns real-time usage for active gateway callers.
 func (s *OpsService) GetUserConcurrencyStats(ctx context.Context) (map[int64]*UserConcurrencyInfo, *time.Time, error) {
 	if err := s.RequireMonitoringEnabled(ctx); err != nil {
 		return nil, nil, err

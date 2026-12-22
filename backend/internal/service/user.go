@@ -69,6 +69,15 @@ func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
 }
 
+// GatewayConcurrency returns the caller limit. Non-admin profiles supply
+// resources only, including legacy profiles with a stored concurrency value.
+func (u *User) GatewayConcurrency() int {
+	if !u.IsAdmin() {
+		return 0
+	}
+	return u.Concurrency
+}
+
 func (u *User) IsSupplier() bool {
 	return u.HasSupplierAccess
 }

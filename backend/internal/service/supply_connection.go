@@ -125,9 +125,6 @@ func prepareSupplyParameters(input *SupplierAccountInput, key string) error {
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.Contains(input.Name, key) {
 		return supplierAccountInvalid("请填写 1 至 80 字的资源名称，请勿包含密钥")
 	}
-	if input.Concurrency < 1 || input.Concurrency > 100 {
-		return supplierAccountInvalid("并发数应为 1 至 100")
-	}
 	models, err := validateAndNormalizeSupplierModels(input.SupportedModels)
 	if err != nil {
 		return err

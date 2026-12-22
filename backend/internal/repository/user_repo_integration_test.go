@@ -403,8 +403,33 @@ func (s *UserRepoSuite) TestDeductBalance_AllowsOverdraft() {
 
 // --- Concurrency ---
 
+func (s *UserRepoSuite) TestConcurrencyChangesOnlyAffectGatewayCallers() {
+	supplier := s.mustCreateUser(&service.User{Role: service.RoleSupplier, Concurrency: 4})
+	user := s.mustCreateUser(&service.User{Role: service.RoleUser, Concurrency: 7})
+	admin := s.mustCreateUser(&service.User{Role: service.RoleAdmin, Concurrency: 2})
+	ids := []int64{user.ID, admin.ID, supplier.ID}
+
+	s.Require().ErrorIs(s.repo.UpdateConcurrency(s.ctx, user.ID, 3), service.ErrUserNotFound)
+	s.Require().ErrorIs(s.repo.UpdateConcurrency(s.ctx, supplier.ID, 3), service.ErrUserNotFound)
+	count, err := s.repo.BatchSetConcurrency(s.ctx, ids, 12)
+	s.Require().NoError(err)
+	s.Require().Equal(1, count)
+	count, err = s.repo.BatchAddConcurrency(s.ctx, ids, -1)
+	s.Require().NoError(err)
+	s.Require().Equal(1, count)
+
+	for id, expected := range map[int64]int{user.ID: 7, supplier.ID: 4, admin.ID: 11} {
+		got, err := s.repo.GetByID(s.ctx, id)
+		s.Require().NoError(err)
+		s.Require().Equal(expected, got.Concurrency)
+		if id != admin.ID {
+			s.Require().Zero(got.GatewayConcurrency())
+		}
+	}
+}
+
 func (s *UserRepoSuite) TestUpdateConcurrency() {
-	user := s.mustCreateUser(&service.User{Email: "conc@test.com", Concurrency: 5})
+	user := s.mustCreateUser(&service.User{Email: "conc@test.com", Role: service.RoleAdmin, Concurrency: 5})
 
 	err := s.repo.UpdateConcurrency(s.ctx, user.ID, 3)
 	s.Require().NoError(err, "UpdateConcurrency")
@@ -415,7 +440,7 @@ func (s *UserRepoSuite) TestUpdateConcurrency() {
 }
 
 func (s *UserRepoSuite) TestUpdateConcurrency_Negative() {
-	user := s.mustCreateUser(&service.User{Email: "concneg@test.com", Concurrency: 5})
+	user := s.mustCreateUser(&service.User{Email: "concneg@test.com", Role: service.RoleAdmin, Concurrency: 5})
 
 	err := s.repo.UpdateConcurrency(s.ctx, user.ID, -2)
 	s.Require().NoError(err, "UpdateConcurrency negative")
@@ -579,10 +604,10 @@ func (s *UserRepoSuite) TestCRUD_And_Filters_And_AtomicUpdates() {
 	s.Require().NoError(err, "GetByID after overdraft")
 	s.Require().Less(gotOverdraft.Balance, 0.0, "Balance should be negative after overdraft")
 
-	s.Require().NoError(s.repo.UpdateConcurrency(s.ctx, user1.ID, 3), "UpdateConcurrency")
-	got5, err := s.repo.GetByID(s.ctx, user1.ID)
+	s.Require().NoError(s.repo.UpdateConcurrency(s.ctx, user2.ID, 3), "UpdateConcurrency")
+	got5, err := s.repo.GetByID(s.ctx, user2.ID)
 	s.Require().NoError(err, "GetByID after UpdateConcurrency")
-	s.Require().Equal(user1.Concurrency+3, got5.Concurrency)
+	s.Require().Equal(user2.Concurrency+3, got5.Concurrency)
 
 	params := pagination.PaginationParams{Page: 1, PageSize: 10}
 	users, page, err := s.repo.ListWithFilters(s.ctx, params, service.UserListFilters{Status: service.StatusActive, Role: service.RoleAdmin, Search: "b@"})

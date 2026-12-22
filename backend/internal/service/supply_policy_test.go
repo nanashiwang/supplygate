@@ -43,8 +43,18 @@ func TestWorkspaceStartsWithoutApplicationAndPreservesRestrictions(t *testing.T)
 func grantForTest() SupplierAccountInput {
 	return SupplierAccountInput{
 		Name: "Test service", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
-		ConnectionKind: "api", Authorized: true, Concurrency: 2, SupportedModels: []string{"gpt-4.1-mini"},
+		ConnectionKind: "api", Authorized: true, SupportedModels: []string{"gpt-4.1-mini"},
 		Credentials: map[string]any{"api_key": "test-only-credential", "base_url": "https://api.openai.com/v1"},
+	}
+}
+
+func TestSupplyPreflightIgnoresLegacyConcurrency(t *testing.T) {
+	for _, legacy := range []string{`{}`, `{"concurrency":0}`, `{"concurrency":9999}`, `{"concurrency":"old"}`} {
+		in := SupplierAccountPretestInput{SupplierAccountInput: grantForTest()}
+		require.NoError(t, json.Unmarshal([]byte(legacy), &in))
+		require.NoError(t, prepareSupplyConnection(&in.SupplierAccountInput))
+		a := supplierInputToTransientAccount(in.SupplierAccountInput, 42)
+		require.Equal(t, 1, a.Concurrency, "upstream capacity must remain operator-controlled")
 	}
 }
 
@@ -66,7 +76,6 @@ func TestSupplyAuthorizationValidation(t *testing.T) {
 			i.Credentials["base_url"] = "https://api.example.test/v1"
 			i.ConnectionKind = "service_account"
 		},
-		func(i *SupplierAccountInput) { i.Concurrency = 0 },
 		func(i *SupplierAccountInput) { i.SupportedModels = []string{"*"} },
 		func(i *SupplierAccountInput) { expired := time.Now().Unix() - 10; i.ExpiresAt = &expired },
 	} {

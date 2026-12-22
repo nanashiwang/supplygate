@@ -221,7 +221,7 @@ func fixtureSupplyInput(t *testing.T, svc *SupplierService) SupplierAccountInput
 	models := []string{"gemini-flash"}
 	return SupplierAccountInput{
 		OAuthGrantID: grant.GrantID, Name: "Project A", Platform: PlatformGemini, Type: AccountTypeOAuth, ConnectionKind: "oauth",
-		Authorized: true, Concurrency: 1, SupportedModels: models,
+		Authorized: true, SupportedModels: models,
 		SettlementPricing: []ChannelModelPricing{{Platform: PlatformGemini, Models: models, BillingMode: BillingModeToken, InputPrice: &price}},
 	}
 }
@@ -269,6 +269,7 @@ func TestSupplyOAuthPreflightSubmissionAndWithdrawal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, AccountApprovalStatusApproved, a.ApprovalStatus)
 	require.False(t, a.Schedulable)
+	require.Equal(t, 1, a.Concurrency)
 	require.Equal(t, "oauth", a.Extra["supply_kind"])
 	require.Equal(t, input.SupportedModels, a.SupportedModels)
 	require.Equal(t, input.SupportedModels[:1], a.SupplierTestedModels)
@@ -308,7 +309,7 @@ func TestSupplyOAuthResubmitRequiresUpdateReceipt(t *testing.T) {
 	svc, _, accounts, _ := supplyOAuthFixture(t)
 	ctx := t.Context()
 	profileID := int64(42)
-	accounts.account = &Account{ID: 15, SupplierID: &profileID, ApprovalStatus: AccountApprovalStatusReturned}
+	accounts.account = &Account{ID: 15, SupplierID: &profileID, ApprovalStatus: AccountApprovalStatusReturned, Concurrency: 11}
 	input := fixtureSupplyInput(t, svc)
 	input.TestToken = fixtureSupplyPreflight(t, svc, input)
 	_, err := svc.UpdateSupplierAccount(ctx, 12, 15, input)
@@ -318,10 +319,12 @@ func TestSupplyOAuthResubmitRequiresUpdateReceipt(t *testing.T) {
 	proof, err := svc.TestSupplierAccountUpdate(c, 12, 15, SupplierAccountPretestInput{SupplierAccountInput: input})
 	require.NoError(t, err)
 	input.TestToken = proof.TestToken
+	require.NoError(t, json.Unmarshal([]byte(`{"concurrency":1}`), &input))
 	accounts.account.OwnerType = AccountOwnerTypeSupplier
 	a, err := svc.UpdateSupplierAccount(ctx, 12, 15, input)
 	require.NoError(t, err)
 	require.Equal(t, int64(15), a.ID)
+	require.Equal(t, 11, a.Concurrency, "resubmission must retain the reviewed capacity")
 	require.Equal(t, AccountApprovalStatusApproved, a.ApprovalStatus)
 	require.False(t, a.Schedulable)
 	require.NotContains(t, a.Credentials, "access_token")

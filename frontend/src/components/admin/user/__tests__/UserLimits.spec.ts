@@ -1,0 +1,76 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AdminUser } from '@/types'
+import UserCreateModal from '../UserCreateModal.vue'
+import UserEditModal from '../UserEditModal.vue'
+
+const { create, update, showError } = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  showError: vi.fn()
+}))
+
+vi.mock('@/api/admin', () => ({ adminAPI: { users: { create, update } } }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError }) }))
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard: vi.fn() }) }))
+
+const global = {
+  stubs: {
+    BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' },
+    UserAttributeForm: true,
+    Icon: true
+  }
+}
+
+function edit(role: AdminUser['role'], concurrency?: number) {
+  const user = { id: 17, email: 'provider@example.test', role, concurrency, rpm_limit: 60 } as AdminUser
+  return mount(UserEditModal, { props: { show: true, user }, global })
+}
+
+describe('用户资料与调用设置', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('新建普通用户时只保留余额输入，不提交调用限制', async () => {
+    const wrapper = mount(UserCreateModal, { props: { show: true }, global })
+    expect(wrapper.findAll('input[type=number]')).toHaveLength(1)
+    await wrapper.get('input[type=email]').setValue('provider@example.test')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0]).toMatchObject({ balance: 0, email: 'provider@example.test' })
+    expect(create.mock.calls[0][0]).not.toHaveProperty('concurrency')
+    expect(create.mock.calls[0][0]).not.toHaveProperty('rpm_limit')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['user', undefined], ['user', 0], ['supplier', 5]
+  ] as const)('编辑 %s 用户时忽略原有并发 %s', async (role, value) => {
+    const wrapper = edit(role, value)
+    expect(wrapper.find('input[type=number]').exists()).toBe(false)
+    await wrapper.get('textarea').setValue('verified')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(showError).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledWith(17, expect.objectContaining({ notes: 'verified' }))
+    expect(update.mock.calls[0][1]).not.toHaveProperty('concurrency')
+    expect(update.mock.calls[0][1]).not.toHaveProperty('rpm_limit')
+    wrapper.unmount()
+  })
+
+  it('管理员仍可修改网关调用并发', async () => {
+    const wrapper = edit('admin', 5)
+    const fields = wrapper.findAll('input[type=number]')
+    expect(fields).toHaveLength(2)
+    await fields[0].setValue(0)
+    await wrapper.get('form').trigger('submit')
+    expect(showError).toHaveBeenCalledOnce()
+    expect(update).not.toHaveBeenCalled()
+    await fields[0].setValue(12)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith(17, expect.objectContaining({ concurrency: 12, rpm_limit: 60 }))
+    wrapper.unmount()
+  })
+})

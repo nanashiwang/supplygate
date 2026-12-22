@@ -21,7 +21,6 @@ func TestAdminService_CreateUser_Success(t *testing.T) {
 		Username:      "tester",
 		Notes:         "note",
 		Balance:       12.5,
-		Concurrency:   7,
 		AllowedGroups: []int64{3, 5},
 	}
 
@@ -33,13 +32,26 @@ func TestAdminService_CreateUser_Success(t *testing.T) {
 	require.Equal(t, input.Username, user.Username)
 	require.Equal(t, input.Notes, user.Notes)
 	require.Equal(t, input.Balance, user.Balance)
-	require.Equal(t, input.Concurrency, user.Concurrency)
+	require.Zero(t, user.Concurrency, "ordinary users have no caller limit")
 	require.Equal(t, input.AllowedGroups, user.AllowedGroups)
 	require.Equal(t, RoleUser, user.Role)
 	require.Equal(t, StatusActive, user.Status)
 	require.True(t, user.CheckPassword(input.Password))
 	require.Len(t, repo.created, 1)
 	require.Equal(t, user, repo.created[0])
+}
+
+func TestAdminService_EditProviderIgnoresLegacyConcurrency(t *testing.T) {
+	for _, role := range []string{RoleUser, RoleSupplier} {
+		repo := &userRepoStub{user: &User{ID: 12, Role: role, Concurrency: 5}}
+		svc := &adminServiceImpl{userRepo: repo}
+		name, limit := "Updated", 24
+		got, err := svc.UpdateUser(t.Context(), 12, &UpdateUserInput{Username: &name, Concurrency: &limit})
+		require.NoError(t, err)
+		require.Equal(t, name, got.Username)
+		require.Equal(t, 5, got.Concurrency, "historical value must remain untouched")
+		require.Zero(t, got.GatewayConcurrency())
+	}
 }
 
 func TestAdminService_CreateUser_EmailExists(t *testing.T) {

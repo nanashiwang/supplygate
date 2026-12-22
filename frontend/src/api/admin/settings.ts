@@ -26,7 +26,6 @@ export type AuthSourceType =
 
 export interface AuthSourceDefaultsValue {
   balance: number;
-  concurrency: number;
   subscriptions: DefaultSubscriptionSetting[];
   grant_on_signup: boolean;
   grant_on_first_bind: boolean;
@@ -66,10 +65,8 @@ const AUTH_SOURCE_TYPES: AuthSourceType[] = [
   "google",
 ];
 const AUTH_SOURCE_DEFAULT_BALANCE = 0;
-const AUTH_SOURCE_DEFAULT_CONCURRENCY = 5;
 const createDefaultAuthSourceDefaultsValue = (): AuthSourceDefaultsValue => ({
   balance: AUTH_SOURCE_DEFAULT_BALANCE,
-  concurrency: AUTH_SOURCE_DEFAULT_CONCURRENCY,
   subscriptions: [],
   grant_on_signup: false,
   grant_on_first_bind: false,
@@ -182,13 +179,6 @@ export function buildAuthSourceDefaultsState(
         raw[`auth_source_default_${source}_balance`] ??
           AUTH_SOURCE_DEFAULT_BALANCE,
       ),
-      concurrency: Math.max(
-        1,
-        Number(
-          raw[`auth_source_default_${source}_concurrency`] ??
-            AUTH_SOURCE_DEFAULT_CONCURRENCY,
-        ),
-      ),
       subscriptions: normalizeDefaultSubscriptionSettings(
         Array.isArray(subscriptions)
           ? (subscriptions as DefaultSubscriptionSetting[])
@@ -216,13 +206,6 @@ export function appendAuthSourceDefaultsToUpdateRequest(
       authSourceDefaults[source] ?? createDefaultAuthSourceDefaultsValue();
     target[`auth_source_default_${source}_balance`] =
       Number(current.balance ?? AUTH_SOURCE_DEFAULT_BALANCE) || 0;
-    target[`auth_source_default_${source}_concurrency`] = Math.max(
-      1,
-      Math.floor(
-        Number(current.concurrency ?? AUTH_SOURCE_DEFAULT_CONCURRENCY) ||
-          AUTH_SOURCE_DEFAULT_CONCURRENCY,
-      ),
-    );
     target[`auth_source_default_${source}_subscriptions`] =
       normalizeDefaultSubscriptionSettings(current.subscriptions);
     target[`auth_source_default_${source}_grant_on_signup`] =
@@ -340,7 +323,7 @@ export interface SystemSettings {
   affiliate_rebate_freeze_hours: number;
   affiliate_rebate_duration_days: number;
   affiliate_rebate_per_invitee_cap: number;
-  default_concurrency: number;
+  default_concurrency?: number;
   default_user_rpm_limit: number;
   default_subscriptions: DefaultSubscriptionSetting[];
   auth_source_default_email_balance?: number;
@@ -557,36 +540,29 @@ export interface UpdateSettingsRequest {
   affiliate_rebate_freeze_hours?: number;
   affiliate_rebate_duration_days?: number;
   affiliate_rebate_per_invitee_cap?: number;
-  default_concurrency?: number;
   default_user_rpm_limit?: number;
   default_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_email_balance?: number;
-  auth_source_default_email_concurrency?: number;
   auth_source_default_email_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_email_grant_on_signup?: boolean;
   auth_source_default_email_grant_on_first_bind?: boolean;
   auth_source_default_linuxdo_balance?: number;
-  auth_source_default_linuxdo_concurrency?: number;
   auth_source_default_linuxdo_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_linuxdo_grant_on_signup?: boolean;
   auth_source_default_linuxdo_grant_on_first_bind?: boolean;
   auth_source_default_oidc_balance?: number;
-  auth_source_default_oidc_concurrency?: number;
   auth_source_default_oidc_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_oidc_grant_on_signup?: boolean;
   auth_source_default_oidc_grant_on_first_bind?: boolean;
   auth_source_default_wechat_balance?: number;
-  auth_source_default_wechat_concurrency?: number;
   auth_source_default_wechat_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_wechat_grant_on_signup?: boolean;
   auth_source_default_wechat_grant_on_first_bind?: boolean;
   auth_source_default_github_balance?: number;
-  auth_source_default_github_concurrency?: number;
   auth_source_default_github_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_github_grant_on_signup?: boolean;
   auth_source_default_github_grant_on_first_bind?: boolean;
   auth_source_default_google_balance?: number;
-  auth_source_default_google_concurrency?: number;
   auth_source_default_google_subscriptions?: DefaultSubscriptionSetting[];
   auth_source_default_google_grant_on_signup?: boolean;
   auth_source_default_google_grant_on_first_bind?: boolean;

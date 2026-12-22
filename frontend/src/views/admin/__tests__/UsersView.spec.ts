@@ -113,6 +113,7 @@ describe('admin UsersView', () => {
   })
 
   it('shows active, used, and created activity columns in order and requests last_used_at sort', async () => {
+    localStorage.setItem('user-hidden-columns', '[]')
     const wrapper = mount(UsersView, {
       global: {
         stubs: {
@@ -127,7 +128,6 @@ describe('admin UsersView', () => {
           GroupBadge: true,
           Select: true,
           UserAttributesConfigModal: true,
-          UserConcurrencyCell: true,
           UserCreateModal: true,
           UserEditModal: true,
           UserApiKeysModal: true,
@@ -147,6 +147,7 @@ describe('admin UsersView', () => {
     const visibleColumns = columns.split(',')
     expect(visibleColumns.slice(-4, -1)).toEqual(['last_active_at', 'last_used_at', 'created_at'])
     expect(visibleColumns).not.toContain('last_login_at')
+    expect(visibleColumns).not.toContain('concurrency')
 
     await wrapper.get('[data-test="sort-last-used"]').trigger('click')
     await flushPromises()
