@@ -1404,7 +1404,7 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 
 func setDefaults() {
 	viper.SetDefault("run_mode", RunModeStandard)
-	viper.SetDefault("update.github_repo", "hlaym129-stack/supplygate")
+	viper.SetDefault("update.github_repo", "nanashiwang/supplygate")
 
 	// Server
 	viper.SetDefault("server.host", "0.0.0.0")

@@ -56,7 +56,7 @@ func TestUpdateService_DefaultGitHubRepo(t *testing.T) {
 	if !info.HasUpdate {
 		t.Fatalf("HasUpdate = false, want true")
 	}
-	if info.ReleaseInfo == nil || info.ReleaseInfo.HTMLURL != "https://github.com/hlaym129-stack/supplygate/releases/tag/v1.2.4" {
+	if info.ReleaseInfo == nil || info.ReleaseInfo.HTMLURL != "https://github.com/nanashiwang/supplygate/releases/tag/v1.2.4" {
 		t.Fatalf("unexpected release info: %+v", info.ReleaseInfo)
 	}
 }
@@ -87,7 +87,7 @@ func TestUpdateService_IgnoresCacheFromDifferentGitHubRepo(t *testing.T) {
 	if client.repo != defaultUpdateGitHubRepo {
 		t.Fatalf("repo = %q, want %q", client.repo, defaultUpdateGitHubRepo)
 	}
-	if info.ReleaseInfo == nil || info.ReleaseInfo.HTMLURL != "https://github.com/hlaym129-stack/supplygate/releases/tag/v1.2.4" {
+	if info.ReleaseInfo == nil || info.ReleaseInfo.HTMLURL != "https://github.com/nanashiwang/supplygate/releases/tag/v1.2.4" {
 		t.Fatalf("unexpected release info: %+v", info.ReleaseInfo)
 	}
 }

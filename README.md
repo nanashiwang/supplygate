@@ -2,7 +2,7 @@
 
 [运营与对账手册](deploy/STARPOOL.md) · [星池](https://starpool.vip/)
 
-> 基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 的服务授权、调度与用量结算平台。
+> 本仓库从 [SupplyGate](https://github.com/hlaym129-stack/supplygate) 分支开发，基于 [Sub2API](https://github.com/Wei-Shaw/sub2api) 的服务授权、调度与用量结算平台。
 
 <div align="center">
 
@@ -97,7 +97,7 @@ underscores_in_headers on;
 用于直接安装已发布的 SupplyGate 镜像和部署模板。
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/hlaym129-stack/supplygate/main/deploy/docker-deploy.sh | bash
+curl -sSL https://raw.githubusercontent.com/nanashiwang/supplygate/main/deploy/docker-deploy.sh | bash
 docker compose up -d
 docker compose logs -f supplygate
 ```

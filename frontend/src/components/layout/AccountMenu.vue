@@ -27,7 +27,7 @@
         <RouterLink v-if="!auth.isAdmin" to="/supplier/profile" class="sidebar-link" @click="close"><Building2 />{{ t('supplier.dashboard.profile') }}</RouterLink>
         <RouterLink v-if="auth.isAdmin" to="/keys" class="sidebar-link" @click="close"><KeyRound />{{ t('workspace.gatewayKeys') }}</RouterLink>
         <RouterLink v-if="auth.isAdmin && !auth.isSimpleMode" to="/subscriptions" class="sidebar-link" @click="close"><CreditCard />{{ t('nav.mySubscriptions') }}</RouterLink>
-        <a v-if="auth.isAdmin" href="https://github.com/hlaym129-stack/supplygate" target="_blank" rel="noopener noreferrer" class="sidebar-link" @click="close"><ExternalLink />GitHub</a>
+        <a v-if="auth.isAdmin" href="https://github.com/nanashiwang/supplygate" target="_blank" rel="noopener noreferrer" class="sidebar-link" @click="close"><ExternalLink />GitHub</a>
         <button class="sidebar-link" @click="toggleTheme">
           <Sun v-if="isDark" /><Moon v-else />{{ t(isDark ? 'nav.lightMode' : 'nav.darkMode') }}
         </button>

@@ -24,7 +24,7 @@ services:
   # SupplyGate Application
   # ===========================================================================
   supplygate:
-    image: ghcr.io/hlaym129-stack/supplygate:latest
+    image: ghcr.io/nanashiwang/supplygate:latest
     container_name: supplygate
     restart: unless-stopped
     ulimits:
@@ -152,7 +152,7 @@ services:
       # Update Configuration (在线更新配置)
       # =======================================================================
       # GitHub repository used by online updates
-      - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-hlaym129-stack/supplygate}
+      - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-nanashiwang/supplygate}
       # Proxy for accessing GitHub (online updates + pricing data)
       # Examples: http://host:port, socks5://host:port
       - UPDATE_PROXY_URL=${UPDATE_PROXY_URL:-}

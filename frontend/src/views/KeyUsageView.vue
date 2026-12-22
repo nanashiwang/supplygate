@@ -344,7 +344,7 @@ const appStore = useAppStore()
 
 const siteName = computed(() => appStore.siteName)
 const docUrl = computed(() => sanitizeUrl(appStore.cachedPublicSettings?.doc_url || appStore.docUrl || '', { allowRelative: true }))
-const githubUrl = 'https://github.com/hlaym129-stack/supplygate'
+const githubUrl = 'https://github.com/nanashiwang/supplygate'
 
 const { isDark } = useWorkspaceTheme()
 const currentYear = computed(() => new Date().getFullYear())

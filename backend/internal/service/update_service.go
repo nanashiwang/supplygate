@@ -22,7 +22,7 @@ import (
 const (
 	updateCacheKey          = "update_check_cache"
 	updateCacheTTL          = 1200 // 20 minutes
-	defaultUpdateGitHubRepo = "hlaym129-stack/supplygate"
+	defaultUpdateGitHubRepo = "nanashiwang/supplygate"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"

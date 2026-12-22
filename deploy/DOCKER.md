@@ -10,7 +10,7 @@ docker run -d \
   -p 8080:8080 \
   -e DATABASE_URL="postgres://user:pass@host:5432/supplygate" \
   -e REDIS_URL="redis://host:6379" \
-  ghcr.io/hlaym129-stack/supplygate:latest
+  ghcr.io/nanashiwang/supplygate:latest
 ```
 
 ## Docker Compose
@@ -20,7 +20,7 @@ version: '3.8'
 
 services:
   supplygate:
-    image: ghcr.io/hlaym129-stack/supplygate:latest
+    image: ghcr.io/nanashiwang/supplygate:latest
     ports:
       - "8080:8080"
     environment:
@@ -72,5 +72,5 @@ volumes:
 
 ## Links
 
-- [GitHub Repository](https://github.com/hlaym129-stack/supplygate)
-- [Documentation](https://github.com/hlaym129-stack/supplygate#readme)
+- [GitHub Repository](https://github.com/nanashiwang/supplygate)
+- [Documentation](https://github.com/nanashiwang/supplygate#readme)

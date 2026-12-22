@@ -45,7 +45,7 @@
     </main>
     <footer class="workspace-caption flex flex-wrap items-center justify-between gap-2 border-t px-5 py-4">
       <span>&copy; {{ new Date().getFullYear() }} {{ app.siteName }}</span>
-      <a href="https://github.com/hlaym129-stack/supplygate" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1">
+      <a href="https://github.com/nanashiwang/supplygate" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1">
         GitHub <ArrowUpRight :size="13" />
       </a>
     </footer>

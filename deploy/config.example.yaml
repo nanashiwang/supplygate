@@ -4,7 +4,7 @@
 # Copy this file to /etc/sub2api/config.yaml and modify as needed
 # 复制此文件到 /etc/sub2api/config.yaml 并根据需要修改
 #
-# Documentation / 文档: https://github.com/hlaym129-stack/supplygate
+# Documentation / 文档: https://github.com/nanashiwang/supplygate
 
 # =============================================================================
 # Server Configuration
@@ -1085,7 +1085,7 @@ update:
   # 在线更新使用的 GitHub Release 仓库（owner/repo）
   # Keep this pointed at the customized Supplygate fork to avoid replacing the app with upstream Sub2API.
   # 保持指向定制版 Supplygate 仓库，避免一键更新替换回官方 Sub2API。
-  github_repo: "hlaym129-stack/supplygate"
+  github_repo: "nanashiwang/supplygate"
 
   # Proxy URL for accessing GitHub (used for online updates and pricing data)
   # 用于访问 GitHub 的代理地址（用于在线更新和定价数据获取）

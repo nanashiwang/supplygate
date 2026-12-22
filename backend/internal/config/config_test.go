@@ -83,7 +83,7 @@ func TestLoadDefaultUpdateGitHubRepo(t *testing.T) {
 
 	cfg, err := Load()
 	require.NoError(t, err)
-	require.Equal(t, "hlaym129-stack/supplygate", cfg.Update.GitHubRepo)
+	require.Equal(t, "nanashiwang/supplygate", cfg.Update.GitHubRepo)
 }
 
 func TestLoadUpdateGitHubRepoFromEnv(t *testing.T) {
