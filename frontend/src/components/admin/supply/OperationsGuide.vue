@@ -22,6 +22,7 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const steps = [
   { key: 'invite', path: '/admin/users' },
+  { key: 'pricing', path: '/admin/pricing' },
   { key: 'review', path: '/admin/suppliers' },
   { key: 'key', path: '/keys' },
   { key: 'check', path: '/admin/provider-usage' },

@@ -82,8 +82,8 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database, Folder,
-  KeyRound, Layers, ListChecks, MessageSquareText, Network, Radio, ReceiptText, Server,
+  Activity, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database,
+  KeyRound, Layers, ListChecks, MessageSquareText, Radio, ReceiptText, Server,
   Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -163,21 +163,12 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },
     { path: '/admin/provider-usage', label: t('workspace.providerUsage'), icon: ChartColumn },
     { path: '/admin/platform-stats', label: t('workspace.platformStats'), icon: Layers },
+    { path: '/admin/pricing', label: t('workspace.pricing'), icon: Tag },
     { path: '/admin/suppliers', label: t('workspace.suppliers'), icon: ListChecks },
     { path: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartColumn, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersRound, hideInSimpleMode: true },
-    { path: '/admin/groups', label: t('nav.groups'), icon: Folder, hideInSimpleMode: true },
-    {
-      path: '/admin/channels',
-      label: t('nav.channelManagement'),
-      icon: Network,
-      hideInSimpleMode: true,
-      children: [
-        { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: Tag },
-        { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: Radio, featureFlag: flagChannelMonitor },
-      ],
-    },
+    { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: Radio, featureFlag: flagChannelMonitor, hideInSimpleMode: true },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: Database },
     { path: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/tickets', label: t('workspace.tickets'), icon: MessageSquareText },
@@ -229,7 +220,7 @@ function handleMenuItemClick(itemPath: string) {
 
   // Map paths to tour selectors
   const pathToSelector: Record<string, string> = {
-    '/admin/groups': '#sidebar-group-manage',
+    '/admin/pricing': '#sidebar-pricing',
     '/admin/accounts': '#sidebar-channel-manage',
     '/keys': '[data-tour="sidebar-my-keys"]'
   }
@@ -255,7 +246,7 @@ function isGroupExpanded(item: NavItem): boolean {
 
 const tourIds: Record<string, string> = {
   '/admin/accounts': 'sidebar-channel-manage',
-  '/admin/groups': 'sidebar-group-manage',
+  '/admin/pricing': 'sidebar-pricing',
   '/admin/redeem': 'sidebar-wallet'
 }
 
@@ -273,10 +264,10 @@ const sections = computed(() => {
   }
   return [
     section(t('workspace.opsGroup'), [
-      '/admin/dashboard', '/admin/provider-usage', '/admin/suppliers', '/admin/users', '/admin/tickets'
+      '/admin/dashboard', '/admin/provider-usage', '/admin/pricing', '/admin/suppliers', '/admin/users', '/admin/tickets'
     ]),
     section(t('workspace.capacityGroup'), [
-      '/keys', '/admin/groups', '/admin/accounts', '/admin/channels', '/admin/usage',
+      '/keys', '/admin/accounts', '/admin/channels/monitor', '/admin/usage',
       '/admin/platform-stats', '/admin/ops', '/admin/proxies'
     ]),
     section(t('workspace.billingGroup'), [

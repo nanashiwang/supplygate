@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { supplyCatalogAPI, type SupplyCatalog, type SupplyQuote } from '@/api/supplyCatalog'
+import SupplyCatalogEditor from '../SupplyCatalogEditor.vue'
+
+const guard = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ onBeforeRouteLeave: guard }))
+vi.mock('@/api/client', () => ({ apiClient: {} }))
+vi.mock('@/components/common/BaseDialog.vue', () => ({
+  default: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' }
+}))
+
+const api: SupplyQuote = {
+  mode: 'api', channel: 'A', model: 'model-1', platform: 'gemini', auth: 'key',
+  base_url: 'https://example.org', discount: 0.9, enabled: true,
+  base: { input: 1, output: 5, cache_read: 0, cache_write: 0 }
+}
+const subscription: SupplyQuote = { ...api, mode: 'subscription', condition: 'Pro', discount: 0.2381 }
+const draft = { ...subscription, reference_cny: 1.6, reference_unit: 'USD' as const }
+const incomplete = { ...api, channel: 'B', model: '', enabled: false, issue: '待指定模型' }
+const book: SupplyCatalog = {
+  revision: 5, published_revision: 5, live: [subscription, api], draft: [incomplete, api, draft],
+  endpoints: [{ platform: 'gemini', base_url: api.base_url, official: true }], project_ready: false
+}
+
+async function open(catalog = book) {
+  vi.spyOn(supplyCatalogAPI, 'read').mockResolvedValue(structuredClone(catalog))
+  const save = vi.spyOn(supplyCatalogAPI, 'save')
+  const publish = vi.spyOn(supplyCatalogAPI, 'publish')
+  const wrapper = mount(SupplyCatalogEditor, { global: { stubs: { Pagination: true, LoadingSpinner: true } } })
+  await flushPromises()
+  const button = (label: string) => {
+    const found = wrapper.findAll('button').find(b => b.text() === label)
+    if (!found) throw new Error('未找到操作 ' + label)
+    return found
+  }
+  return { wrapper, button, save, publish }
+}
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+  guard.mockClear()
+})
+
+describe('管理员定价设置', () => {
+  it('优先显示生效报价，可切换两种接入方式，查看和取消编辑不写入', async () => {
+    const { wrapper, button, save, publish } = await open()
+    expect(button('当前生效 2').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('待指定模型')
+    await button('官方 API Key 1').trigger('click')
+    expect(wrapper.get('tbody').text()).toContain('90%')
+    expect(wrapper.get('tbody').text()).not.toContain('Pro')
+    await button('订阅账号 1').trigger('click')
+    expect(wrapper.get('tbody').text()).toContain('23.81%')
+    await button('编辑').trigger('click')
+    await wrapper.get('#quote-form input[type=number]').setValue('42')
+    await button('取消').trigger('click')
+    expect(wrapper.get('tbody').text()).toContain('23.81%')
+    expect(save).not.toHaveBeenCalled()
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  it('按模式、渠道和型号编辑已存在的草稿，保留未发布修改和参考价，保存后还要确认发布', async () => {
+    const pending = { ...draft, discount: 0.25 }
+    const changed = { ...draft, discount: 0.33 }
+    const rows = [incomplete, api, pending]
+    const { wrapper, button, save, publish } = await open({ ...book, draft: rows })
+    save.mockResolvedValue({ ...book, revision: 6, draft: [incomplete, api, changed] })
+    publish.mockResolvedValue({ ...book, revision: 7, published_revision: 7, draft: [incomplete, api, changed], live: [changed, api] })
+    await button('订阅账号 1').trigger('click')
+    await button('编辑草稿').trigger('click')
+    const percent = wrapper.get<HTMLInputElement>('#quote-form input[type=number]')
+    expect(percent.element.value).toBe('25')
+    expect(wrapper.get('#quote-form').text()).toContain('1.6 元人民币')
+    await percent.setValue('33')
+    await wrapper.get('#quote-form').trigger('submit')
+    expect(button('报价草稿 3').attributes('aria-pressed')).toBe('true')
+    expect(button('发布报价').attributes('disabled')).toBeDefined()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    expect(guard.mock.calls[0][0]()).toBe(false)
+    expect(confirm).toHaveBeenCalledOnce()
+    await button('保存草稿').trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith(5, [incomplete, api, changed])
+    expect(guard.mock.calls[0][0]()).toBe(true)
+    await button('当前生效 2').trigger('click')
+    expect(wrapper.get('tbody').text()).toContain('23.81%')
+    await button('报价草稿 3').trigger('click')
+    await button('发布报价').trigger('click')
+    expect(wrapper.text()).toContain('23.81% → 33%')
+    expect(publish).not.toHaveBeenCalled()
+    await button('确认发布').trigger('click')
+    await flushPromises()
+    expect(publish).toHaveBeenCalledWith(6)
+    expect(button('当前生效 2').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('tbody').text()).toContain('33%')
+  })
+
+  it('无生效报价时直接打开草稿，显示未补全的报价', async () => {
+    const { wrapper, button } = await open({ ...book, live: [], draft: [incomplete] })
+    expect(button('报价草稿 1').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.text()).toContain('待指定模型')
+    expect(button('发布报价').attributes('disabled')).toBeDefined()
+  })
+
+  it('草稿行已删除时可从生效价恢复，版本冲突不会丢弃未保存修改', async () => {
+    const { wrapper, button, save } = await open({ ...book, draft: [api] })
+    save.mockRejectedValue(new Error('报价已被其他管理员更新'))
+    await button('编辑草稿').trigger('click')
+    await wrapper.get('#quote-form').trigger('submit')
+    await button('保存草稿').trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith(5, [subscription, api])
+    expect(wrapper.get('[role=alert]').text()).toContain('已被其他管理员更新')
+    expect(wrapper.text()).toContain('有未保存的修改')
+    expect(button('发布报价').attributes('disabled')).toBeDefined()
+  })
+
+  it('同一生效价有多个未勾选的草稿时不替管理员选择', async () => {
+    const disabled = { ...draft, enabled: false }
+    const { wrapper, button } = await open({ ...book, draft: [api, disabled, { ...disabled, discount: 0.5 }] })
+    await button('编辑草稿').trigger('click')
+    expect(wrapper.find('#quote-form').exists()).toBe(false)
+    expect(wrapper.get('[role=alert]').text()).toContain('有多条')
+    expect(button('报价草稿 3').attributes('aria-pressed')).toBe('true')
+  })
+})

@@ -1,5 +1,5 @@
 <template>
-  <BaseDialog :show="true" :title="creating ? '新增模型报价' : '核对报价'" width="wide" @close="emit('close')">
+  <BaseDialog :show="true" :title="creating ? '新增模型报价' : '编辑报价草稿'" width="wide" @close="emit('close')">
     <form id="quote-form" class="space-y-4 text-sm" @submit.prevent="submit">
       <div class="grid gap-4 sm:grid-cols-2">
         <label>接入模式

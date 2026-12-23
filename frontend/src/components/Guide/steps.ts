@@ -19,75 +19,25 @@ export const getAdminSteps = (t: (key: string) => string, isSimpleMode = false):
     }
   },
 
-  // ========== 第一部分：创建分组 ==========
+  // ========== 第一部分：定价设置 ==========
   {
-    element: '#sidebar-group-manage',
+    element: '#sidebar-pricing',
     popover: {
-      title: t('onboarding.admin.groupManage.title'),
-      description: t('onboarding.admin.groupManage.description'),
+      title: t('onboarding.admin.pricing.title'),
+      description: t('onboarding.admin.pricing.description'),
       side: 'right',
       align: 'center',
-      showButtons: ['close'],
+      showButtons: ['close']
     }
   },
   {
-    element: '[data-tour="groups-create-btn"]',
+    element: '[data-tour="supply-pricing"]',
     popover: {
-      title: t('onboarding.admin.createGroup.title'),
-      description: t('onboarding.admin.createGroup.description'),
+      title: t('supplyOps.pricing'),
+      description: t('supplyOps.pricingHint'),
       side: 'bottom',
-      align: 'end',
-      showButtons: ['close']
-    }
-  },
-  {
-    element: '[data-tour="group-form-name"]',
-    popover: {
-      title: t('onboarding.admin.groupName.title'),
-      description: t('onboarding.admin.groupName.description'),
-      side: 'right',
       align: 'start',
       showButtons: ['next', 'previous']
-    }
-  },
-  {
-    element: '[data-tour="group-form-platform"]',
-    popover: {
-      title: t('onboarding.admin.groupPlatform.title'),
-      description: t('onboarding.admin.groupPlatform.description'),
-      side: 'right',
-      align: 'start',
-      showButtons: ['next', 'previous']
-    }
-  },
-  {
-    element: '[data-tour="group-form-multiplier"]',
-    popover: {
-      title: t('onboarding.admin.groupMultiplier.title'),
-      description: t('onboarding.admin.groupMultiplier.description'),
-      side: 'right',
-      align: 'start',
-      showButtons: ['next', 'previous']
-    }
-  },
-  {
-    element: '[data-tour="group-form-exclusive"]',
-    popover: {
-      title: t('onboarding.admin.groupExclusive.title'),
-      description: t('onboarding.admin.groupExclusive.description'),
-      side: 'top',
-      align: 'start',
-      showButtons: ['next', 'previous']
-    }
-  },
-  {
-    element: '[data-tour="group-form-submit"]',
-    popover: {
-      title: t('onboarding.admin.groupSubmit.title'),
-      description: t('onboarding.admin.groupSubmit.description'),
-      side: 'left',
-      align: 'center',
-      showButtons: ['close']
     }
   },
 
@@ -226,18 +176,8 @@ export const getAdminSteps = (t: (key: string) => string, isSimpleMode = false):
   }
   ]
 
-  // 简易模式下过滤分组相关步骤
   if (isSimpleMode) {
-    return allSteps.filter(step => {
-      const element = step.element as string | undefined
-      // 过滤掉分组管理和账号分组选择相关步骤
-      return !element || (
-        !element.includes('sidebar-group-manage') &&
-        !element.includes('groups-create-btn') &&
-        !element.includes('group-form-') &&
-        !element.includes('account-form-groups')
-      )
-    })
+    return allSteps.filter(step => step.element !== '[data-tour="account-form-groups"]')
   }
 
   return allSteps

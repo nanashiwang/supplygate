@@ -71,6 +71,13 @@ describe('supplier routes', () => {
     }
   })
 
+  it('reserves supply pricing and the original gateway tools for signed-in admins', async () => {
+    const { default: router } = await import('@/router')
+    for (const path of ['/admin/pricing', '/admin/suppliers?tab=pricing', '/admin/groups', '/admin/channels/pricing']) {
+      expect(router.resolve(path).meta, path).toMatchObject({ requiresAuth: true, requiresAdmin: true })
+    }
+  })
+
   it('reserves gateway and buyer pages for administrators', async () => {
     const { default: router } = await import('@/router')
     for (const path of ['/keys', '/usage', '/subscriptions', '/supplier-marketplace', '/redeem', '/purchase', '/orders']) {

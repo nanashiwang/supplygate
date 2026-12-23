@@ -1,111 +1,121 @@
 <template>
-  <section class="workspace-panel min-w-0 space-y-4" aria-label="渠道模型报价">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-0">
-        <h2 class="flex flex-wrap items-center gap-2 text-lg font-semibold">渠道报价
-          <span v-if="catalog" class="badge badge-gray">{{ catalog.live.length }} 条生效</span>
-          <span v-if="dirty" class="text-xs font-normal text-amber-600">有未保存的修改</span>
-        </h2>
-        <p class="workspace-caption mt-1">官方美元消耗 × 结算比例。保存草稿不会改变当前报价。</p>
+  <section aria-label="定价设置" class="min-w-0 space-y-5">
+    <div class="workspace-heading" data-tour="supply-pricing">
+      <div>
+        <h1>定价设置</h1>
+        <p class="mt-1">官方美元消耗 × 结算比例，发布后仅影响新请求。</p>
       </div>
-      <div v-if="catalog" class="flex flex-wrap gap-2">
+      <div v-if="catalog" class="workspace-tools">
         <button class="btn btn-secondary btn-sm" :disabled="busy" @click="load"><RefreshCw :size="15" />刷新</button>
-        <template v-if="!live">
-          <input ref="file" type="file" accept=".xlsx" class="hidden" @change="readWorkbook">
-          <button class="btn btn-secondary btn-sm" :disabled="busy" @click="file?.click()"><FileUp :size="15" />导入 Excel</button>
-          <button class="btn btn-secondary btn-sm" :disabled="busy" @click="edit()"><Plus :size="15" />新增</button>
-          <button class="btn btn-secondary btn-sm" :disabled="busy || !dirty" @click="save">保存草稿</button>
-          <button class="btn btn-primary btn-sm" :disabled="busy || dirty || !canPublish" @click="publishing = true">发布报价</button>
-        </template>
+        <input ref="file" type="file" accept=".xlsx" class="hidden" @change="readWorkbook">
+        <button class="btn btn-secondary btn-sm" :disabled="busy" @click="file?.click()"><FileUp :size="15" />导入 Excel</button>
+        <button class="btn btn-primary btn-sm" :disabled="busy" @click="edit()"><Plus :size="15" />新增报价</button>
       </div>
     </div>
-    <p v-if="error" role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
-      {{ error }} <button v-if="!catalog" class="underline" @click="load">重新加载</button>
-    </p>
-    <p v-if="notice" role="status" class="workspace-description">{{ notice }}</p>
-    <div v-if="busy && !catalog" class="flex justify-center py-12"><LoadingSpinner /></div>
-    <template v-if="catalog">
-      <div class="workspace-tools justify-between">
-        <div class="segment-group">
-          <button :aria-pressed="!live" @click="live = false">报价草稿 {{ catalog.draft.length }}</button>
-          <button :aria-pressed="live" @click="live = true">当前生效 {{ catalog.live.length }}</button>
-        </div>
-        <p v-if="!live" class="workspace-caption">
-          已勾选 {{ enabled.length }} 条 · 待补充 {{ unresolved }} 条
-          <span v-if="invalidEnabled" class="ml-1 text-amber-600">已勾选 {{ invalidEnabled }} 条待补充报价，请核对</span>
-        </p>
-        <p v-else-if="catalog.published_at" class="workspace-caption">最近发布于 {{ new Date(catalog.published_at).toLocaleString() }}</p>
-      </div>
-      <div class="workspace-tools">
-        <select v-model="mode" class="input w-36" aria-label="筛选模式">
-          <option value="">全部模式</option><option value="subscription">订阅账号</option><option value="api">官方 API Key</option>
-        </select>
-        <select v-model="channel" class="input w-48" aria-label="筛选渠道">
-          <option value="">全部渠道</option><option v-for="name in channels" :key="name">{{ name }}</option>
-        </select>
-        <select v-if="!live" v-model="state" class="input w-36" aria-label="报价状态">
-          <option value="">全部状态</option><option value="checked">已勾选</option><option value="incomplete">待补充</option><option value="ready">可启用</option>
-        </select>
-        <input v-model.trim="search" type="search" class="input w-48" aria-label="搜索报价" placeholder="搜索模型或条件">
-      </div>
-      <div v-if="!live && visible.length > 1" class="flex flex-wrap items-center gap-3 text-xs">
-        <button :disabled="busy || !availableOnPage.length" class="text-primary-600 disabled:text-gray-400 dark:text-primary-400" @click="togglePage(true)">
-          勾选本页可启用项（{{ availableOnPage.length }}）
-        </button>
-        <button v-if="visible.some(({ q }) => q.enabled)" class="text-gray-500 hover:underline" :disabled="busy" @click="togglePage(false)">取消本页勾选</button>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-sm">
-          <thead class="whitespace-nowrap text-xs font-medium text-gray-500 dark:text-dark-400">
-            <tr>
-              <th v-if="!live">启用</th><th>渠道</th><th>模型 / 条件</th><th>结算比例</th>
-              <th>官方美元基价 <span class="block font-normal">输入 / 输出，每百万 Token</span></th>
-              <th v-if="!live">表内参考价</th><th v-if="!live">核对状态</th><th v-else>调用接口</th>
-              <th v-if="!live" class="text-right">操作</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
-            <tr v-for="{ q, index } in visible" :key="index">
-              <td v-if="!live" class="check">
-                <input type="checkbox" class="rounded" :aria-label="'启用 ' + q.channel + ' ' + q.model" :checked="q.enabled"
-                  :disabled="busy || (!q.enabled && !!issue(q))" @change="toggle(q)">
-              </td>
-              <td class="channel min-w-32">
-                <div class="font-medium">{{ q.channel }}</div>
-                <small class="workspace-caption">{{ q.mode === 'api' ? '官方 API Key' : '订阅账号' }}</small>
-              </td>
-              <td class="model min-w-44 max-w-xs break-words">
-                <span :class="{ 'font-mono text-xs': q.model }">{{ q.model || q.family || '待指定' }}</span>
-                <small v-if="q.condition" class="workspace-caption block">{{ q.condition }}</small>
-              </td>
-              <td class="ratio whitespace-nowrap tabular-nums" data-label="结算比例">
-                <b class="font-semibold">{{ formatPercent(q.discount) }}</b>
-                <small v-if="q.discount" class="workspace-caption block">{{ priceUSD(q.discount) }} / $1</small>
-              </td>
-              <td class="base whitespace-nowrap tabular-nums" data-label="官方美元基价">
-                {{ flowPrice(q) || '—' }}
-                <small v-if="q.manual" class="workspace-caption block">手动基价</small>
-              </td>
-              <td v-if="!live" class="reference whitespace-nowrap tabular-nums" data-label="表内参考价">
-                <template v-if="q.reference_cny !== undefined">¥{{ q.reference_cny }} / {{ q.reference_unit === 'CNY' ? '¥1' : '$1' }}</template><span v-else>—</span>
-              </td>
-              <td v-if="!live" class="status min-w-28 text-xs" :class="issue(q) ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'">
-                {{ issue(q) || (q.enabled ? '已勾选' : '可启用') }}
-              </td>
-              <td v-else class="target max-w-52 break-all text-xs">{{ q.base_url }}</td>
-              <td v-if="!live" class="actions whitespace-nowrap text-right">
-                <button class="text-primary-600 hover:underline dark:text-primary-400" :disabled="busy" @click="edit(index)">编辑</button>
-                <button class="ml-3 text-gray-500 hover:underline dark:text-dark-300" :disabled="busy" @click="edit(index, true)">复制</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-if="!filtered.length" class="workspace-caption py-8 text-center">
-        {{ rows.length ? '没有符合筛选条件的报价' : live ? '暂无已发布报价' : '导入 Excel 或新增一条渠道报价' }}
+    <div class="workspace-panel min-w-0 space-y-4">
+      <p v-if="error" role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
+        {{ error }} <button v-if="!catalog" class="underline" @click="load">重新加载</button>
       </p>
-      <Pagination v-if="filtered.length > size" v-model:page="page" :page-size="size" :total="filtered.length" :show-page-size-selector="false" />
-    </template>
+      <p v-if="notice" role="status" class="workspace-description">{{ notice }}</p>
+      <div v-if="busy && !catalog" class="flex justify-center py-12"><LoadingSpinner /></div>
+      <template v-if="catalog">
+        <div class="workspace-tools justify-between">
+          <div class="segment-group" role="group" aria-label="报价版本">
+            <button :aria-pressed="live" @click="live = true">当前生效 {{ catalog.live.length }}</button>
+            <button :aria-pressed="!live" @click="live = false">报价草稿 {{ catalog.draft.length }}</button>
+          </div>
+          <div class="workspace-tools">
+            <span v-if="dirty" class="text-xs text-amber-600">有未保存的修改</span>
+            <button v-else-if="live && changes.length" class="text-sm text-primary-600 hover:underline dark:text-primary-400" @click="live = false">
+              草稿中有 {{ changes.length }} 项待发布变更
+            </button>
+            <span v-else-if="live && catalog.published_at" class="workspace-caption">最近发布于 {{ new Date(catalog.published_at).toLocaleString() }}</span>
+            <template v-if="!live">
+              <button class="btn btn-secondary btn-sm" :disabled="busy || !dirty" @click="save">保存草稿</button>
+              <button class="btn btn-primary btn-sm" :disabled="busy || dirty || !canPublish" @click="publishing = true">发布报价</button>
+            </template>
+          </div>
+        </div>
+        <div class="workspace-tools">
+          <div class="segment-group" role="group" aria-label="接入方式">
+            <button :aria-pressed="!mode" @click="mode = ''">全部</button>
+            <button :aria-pressed="mode === 'subscription'" @click="mode = 'subscription'">订阅账号 {{ subscriptionCount }}</button>
+            <button :aria-pressed="mode === 'api'" @click="mode = 'api'">官方 API Key {{ rows.length - subscriptionCount }}</button>
+          </div>
+          <select v-model="channel" class="input w-48" aria-label="筛选渠道">
+            <option value="">全部渠道</option><option v-for="name in channels" :key="name">{{ name }}</option>
+          </select>
+          <select v-if="!live" v-model="state" class="input w-36" aria-label="报价状态">
+            <option value="">全部状态</option><option value="checked">已勾选</option><option value="incomplete">待补充</option><option value="ready">可启用</option>
+          </select>
+          <input v-model.trim="search" type="search" class="input min-w-0 flex-1 basis-44" aria-label="搜索报价" placeholder="搜索渠道、模型或条件">
+        </div>
+        <div v-if="!live" class="workspace-tools text-xs">
+          <span class="workspace-caption">已勾选 {{ enabled.length }} 条 · 待补充 {{ unresolved }} 条</span>
+          <span v-if="invalidEnabled" class="text-amber-600">已勾选 {{ invalidEnabled }} 条待补充报价，请核对</span>
+          <button :disabled="busy || !availableOnPage.length" class="text-primary-600 disabled:text-gray-400 dark:text-primary-400" @click="togglePage(true)">
+            勾选本页可启用项（{{ availableOnPage.length }}）
+          </button>
+          <button v-if="visible.some(({ q }) => q.enabled)" class="text-gray-500 hover:underline" :disabled="busy" @click="togglePage(false)">取消本页勾选</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="whitespace-nowrap text-xs font-medium text-gray-500 dark:text-dark-400">
+              <tr>
+                <th v-if="!live">启用</th><th>渠道</th><th>模型 / 条件</th><th>结算比例</th>
+                <th>官方美元基价 <span class="block font-normal">输入 / 输出，每百万 Token</span></th>
+                <th v-if="!live">表内参考价</th><th v-if="!live">核对状态</th><th v-else class="target">调用接口</th>
+                <th class="text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+              <tr v-for="{ q, index } in visible" :key="index">
+                <td v-if="!live" class="check">
+                  <input type="checkbox" class="rounded" :aria-label="'启用 ' + q.channel + ' ' + q.model" :checked="q.enabled"
+                    :disabled="busy || (!q.enabled && !!issue(q))" @change="toggle(q)">
+                </td>
+                <td class="channel min-w-32">
+                  <div class="font-medium">{{ q.channel }}</div>
+                  <small class="workspace-caption">{{ q.mode === 'api' ? '官方 API Key' : '订阅账号' }}</small>
+                </td>
+                <td class="model min-w-44 max-w-xs break-words">
+                  <span :class="{ 'font-mono text-xs': q.model }">{{ q.model || q.family || '待指定' }}</span>
+                  <small v-if="q.condition" class="workspace-caption block">{{ q.condition }}</small>
+                </td>
+                <td class="ratio whitespace-nowrap tabular-nums" data-label="结算比例">
+                  <b class="font-semibold">{{ formatPercent(q.discount) }}</b>
+                  <small v-if="q.discount" class="workspace-caption block">{{ priceUSD(q.discount) }} / $1</small>
+                </td>
+                <td class="base whitespace-nowrap tabular-nums" data-label="官方美元基价">
+                  {{ flowPrice(q) || '—' }}
+                  <small v-if="q.manual" class="workspace-caption block">手动基价</small>
+                </td>
+                <td v-if="!live" class="reference whitespace-nowrap tabular-nums" data-label="表内参考价">
+                  <template v-if="q.reference_cny !== undefined">¥{{ q.reference_cny }} / {{ q.reference_unit === 'CNY' ? '¥1' : '$1' }}</template><span v-else>—</span>
+                </td>
+                <td v-if="!live" class="status min-w-28 text-xs" :class="issue(q) ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'">
+                  {{ issue(q) || (q.enabled ? '已勾选' : '可启用') }}
+                </td>
+                <td v-else class="target max-w-52 break-all text-xs">{{ q.base_url }}</td>
+                <td class="actions whitespace-nowrap text-right" :class="{ 'live-actions': live }">
+                  <button v-if="live" class="text-primary-600 hover:underline dark:text-primary-400" :disabled="busy" @click="editLive(q)">
+                    {{ pendingKeys.has(key(q)) ? '编辑草稿' : '编辑' }}
+                  </button>
+                  <template v-else>
+                    <button class="text-primary-600 hover:underline dark:text-primary-400" :disabled="busy" @click="edit(index)">编辑</button>
+                    <button class="ml-3 text-gray-500 hover:underline dark:text-dark-300" :disabled="busy" @click="edit(index, true)">复制</button>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!filtered.length" class="workspace-caption py-8 text-center">
+          {{ rows.length ? '没有符合筛选条件的报价' : live ? '暂无已发布报价' : '导入 Excel 或新增一条渠道报价' }}
+        </p>
+        <Pagination v-if="filtered.length > size" v-model:page="page" :page-size="size" :total="filtered.length" :show-page-size-selector="false" />
+      </template>
+    </div>
     <QuoteEditor v-if="editing && catalog" :catalog="catalog" :quote="editing.quote" :creating="editing.index < 0"
       @close="editing = undefined" @save="apply" @remove="remove" />
     <BaseDialog :show="!!pending" title="导入报价草稿" width="narrow" @close="pending = undefined">
@@ -120,7 +130,7 @@
     </BaseDialog>
     <BaseDialog :show="publishing" title="确认发布美元报价" @close="publishing = false">
       <div class="space-y-3 text-sm">
-        <p>本次将启用 {{ enabled.length }} 条，新增 {{ added }} 条，更新 {{ modified }} 条，下架 {{ removed }} 条。</p>
+        <p>本次发布所有模式和渠道的勾选项，共 {{ enabled.length }} 条，新增 {{ added }} 条，更新 {{ modified }} 条，下架 {{ removed }} 条。</p>
         <p>未勾选的行将保留在草稿中。下架的模型停止接受新调用，已接单的请求和历史账单保留原价。</p>
         <p v-if="!enabled.length" class="font-medium text-rose-600">发布后将下架所有渠道报价。</p>
         <div class="max-h-60 space-y-2 overflow-auto text-xs">
@@ -148,7 +158,6 @@ import { flowPrice, formatPercent, priceUSD, supplyCatalogAPI, type SupplyCatalo
 import { additions, parseSupplyWorkbook } from '@/utils/supplyWorkbook'
 import QuoteEditor from './QuoteEditor.vue'
 
-const emit = defineEmits<{ dirty: [changed: boolean] }>()
 const catalog = ref<SupplyCatalog>()
 const dirty = ref(false)
 const live = ref(false)
@@ -166,6 +175,7 @@ const search = ref('')
 const page = ref(1)
 const size = 20
 const rows = computed(() => (live.value ? catalog.value?.live : catalog.value?.draft) || [])
+const subscriptionCount = computed(() => rows.value.filter(q => q.mode === 'subscription').length)
 const channels = computed(() => Array.from(new Set(rows.value.filter(q => !mode.value || q.mode === mode.value).map(q => q.channel))))
 const enabled = computed(() => catalog.value?.draft.filter(q => q.enabled) || [])
 const unresolved = computed(() => catalog.value?.draft.filter(q => issue(q)).length || 0)
@@ -182,7 +192,7 @@ function togglePage(enable: boolean) {
   for (const { q } of rows) q.enabled = enable
   markDirty()
 }
-const key = (q: SupplyQuote) => JSON.stringify([q.mode, q.channel.toLowerCase(), q.model.toLowerCase()])
+const key = (q: SupplyQuote) => JSON.stringify([q.mode, q.channel.trim().toLowerCase(), q.model.trim().toLowerCase()])
 const changes = computed(() => {
   const oldRows = new Map((catalog.value?.live || []).map(q => [key(q), q]))
   const newRows = new Map(enabled.value.map(q => [key(q), q]))
@@ -200,14 +210,17 @@ const changes = computed(() => {
     }]
   })
 })
+const pendingKeys = computed(() => new Set(changes.value.map(c => c.key)))
 const added = computed(() => changes.value.filter(c => c.type === 'add').length)
 const modified = computed(() => changes.value.filter(c => c.type === 'change').length)
 const removed = computed(() => changes.value.filter(c => c.type === 'remove').length)
 const canPublish = computed(() => !invalidEnabled.value && changes.value.length > 0)
-watch([mode, channel, search, state], () => { page.value = 1 })
-watch([live, mode], () => { channel.value = state.value = search.value = ''; page.value = 1 })
+watch([mode, channel, search, state, live], () => { page.value = 1 }, { flush: 'sync' })
+watch([live, mode], () => {
+  state.value = ''
+  if (!channels.value.includes(channel.value)) channel.value = ''
+}, { flush: 'sync' })
 watch(filtered, list => { page.value = Math.max(1, Math.min(page.value, Math.ceil(list.length / size))) })
-watch(dirty, value => emit('dirty', value), { flush: 'sync' })
 
 function issue(q: SupplyQuote) {
   if (q.issue) return q.issue
@@ -230,6 +243,31 @@ function edit(index = -1, copy = false) {
   const quote: SupplyQuote = q || { mode: mode.value || 'api', channel: channel.value, platform: '', auth: 'key', model: '', base_url: '', discount: null, enabled: false }
   editing.value = copy ? { index: -1, quote: { ...quote, model: '', enabled: false, base: undefined, manual: undefined } } : { index, quote }
 }
+// Published rows omit spreadsheet references and may be in a different order.
+function editLive(q: SupplyQuote) {
+  if (!catalog.value) return
+  const id = key(q)
+  const matches = catalog.value.draft.filter(row => key(row) === id)
+  const enabledMatches = matches.filter(row => row.enabled)
+  const candidates = enabledMatches.length ? enabledMatches : matches
+  if (candidates.length > 1) {
+    showDraft(candidates[0])
+    error.value = '有多条同渠道、同模型的草稿，请选择要编辑的行。'
+    return
+  }
+  if (candidates.length) edit(catalog.value.draft.indexOf(candidates[0]))
+  else editing.value = { index: -1, quote: { ...q } }
+}
+
+function showDraft(q: SupplyQuote) {
+  live.value = false
+  if (mode.value && mode.value !== q.mode) mode.value = q.mode
+  if (channel.value && channel.value !== q.channel) channel.value = ''
+  if (!filtered.value.some(row => row.q === q)) state.value = search.value = ''
+  const position = filtered.value.findIndex(row => row.q === q)
+  page.value = Math.floor(Math.max(0, position) / size) + 1
+}
+
 function apply(q: SupplyQuote, sync: boolean) {
   if (!catalog.value || !editing.value) return
   const { index } = editing.value
@@ -244,9 +282,13 @@ function apply(q: SupplyQuote, sync: boolean) {
   }
   editing.value = undefined
   markDirty()
+  showDraft(catalog.value.draft[index < 0 ? 0 : index])
+  notice.value = '已应用到草稿，请保存并核对后发布。'
 }
 function remove() {
-  if (catalog.value && editing.value && editing.value.index >= 0) catalog.value.draft.splice(editing.value.index, 1)
+  if (!catalog.value || !editing.value || editing.value.index < 0) return
+  catalog.value.draft.splice(editing.value.index, 1)
+  live.value = false
   editing.value = undefined
   markDirty()
 }
@@ -270,17 +312,21 @@ function importRows() {
   if (!pending.value || !catalog.value) return
   catalog.value.draft.unshift(...pending.value.rows)
   pending.value = undefined
+  live.value = false
   markDirty()
   mode.value = channel.value = state.value = search.value = ''
   page.value = 1
   notice.value = '已加入本页草稿。请保存草稿以匹配美元基价。'
 }
-async function run(work: () => Promise<SupplyCatalog>, message: string) {
+async function run(work: () => Promise<SupplyCatalog>, message: string, showPublished = false) {
   if (busy.value) return
   busy.value = true
   notice.value = error.value = ''
   try {
+    const firstLoad = !catalog.value
     catalog.value = await work()
+    if (firstLoad || showPublished) live.value = catalog.value.live.length > 0
+    if (!channels.value.includes(channel.value)) channel.value = ''
     dirty.value = false
     notice.value = message
   } catch (e) {
@@ -295,13 +341,13 @@ function load() {
 }
 function save() {
   const data = catalog.value
-  if (data) void run(() => supplyCatalogAPI.save(data.revision, data.draft), '草稿已保存，请核对启用项和美元基价后发布。')
+  if (data && dirty.value) void run(() => supplyCatalogAPI.save(data.revision, data.draft), '草稿已保存，请核对启用项和美元基价后发布。')
 }
 function publish() {
   const data = catalog.value
   if (!data || dirty.value || !canPublish.value) return
   publishing.value = false
-  void run(() => supplyCatalogAPI.publish(data.revision), '已发布。新请求将按当前生效的报价结算。')
+  void run(() => supplyCatalogAPI.publish(data.revision), '已发布。新请求将按当前生效的报价结算。', true)
 }
 function warn(event: BeforeUnloadEvent) {
   if (dirty.value) { event.preventDefault(); event.returnValue = '' }
@@ -312,18 +358,25 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warn))
 </script>
 
 <style scoped>
+.segment-group button[aria-pressed=true] { color: var(--ink); font-weight: 600; }
+.segment-group button[aria-pressed=false] { color: var(--muted); }
 td, th { padding: .8rem .7rem; vertical-align: middle; }
 th { font-weight: 500; }
 tbody tr:hover { background: rgb(127 127 127 / .05); }
+@media (max-width: 1199px) {
+  .target { display: none; }
+  td, th { padding-inline: .45rem; }
+}
 @media (max-width: 767px) {
+  .segment-group > button { padding-inline: .5rem; font-size: .8125rem; }
   table, tbody { display: block; }
   thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem .75rem; padding: 1rem 0; }
   td { padding: 0; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
-  .channel { grid-column: 1 / -1; grid-row: 1; padding-right: 3rem; }
+  .channel { grid-column: 1 / -1; grid-row: 1; padding-right: 5rem; }
   .check { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; }
   .check input { width: 1.15rem; height: 1.15rem; }
-  .model, .target { grid-column: 1 / -1; }
+  .model { grid-column: 1 / -1; }
   [data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: .75rem; }
   .ratio { text-align: right; grid-column: 2; grid-row: 3; }
   .base { grid-column: 1; grid-row: 3; }
@@ -331,5 +384,6 @@ tbody tr:hover { background: rgb(127 127 127 / .05); }
   .status { text-align: right; align-self: end; }
   .actions { grid-column: 1 / -1; }
   .actions button { padding: .35rem .2rem; }
+  .live-actions { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
 }
 </style>

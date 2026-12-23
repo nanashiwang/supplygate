@@ -31,6 +31,18 @@ describe('AppSidebar header styles', () => {
   })
 })
 
+describe('管理员导航', () => {
+  it('在运营菜单直接提供定价设置，网关配置移出侧栏，保留渠道监控', () => {
+    const admin = componentSource.split('const adminNavItems =')[1]
+    expect(admin).toContain("path: '/admin/pricing', label: t('workspace.pricing')")
+    expect(admin).toContain("'/admin/pricing', '/admin/suppliers'")
+    expect(admin).not.toContain("'/admin/groups'")
+    expect(admin).not.toContain("'/admin/channels'")
+    expect(admin).not.toContain("'/admin/channels/pricing'")
+    expect(admin).toContain("path: '/admin/channels/monitor'")
+  })
+})
+
 describe('AppSidebar supplier registration navigation', () => {
   it('does not keep the removed supplier apply entry', () => {
     expect(componentSource).not.toContain('/supplier/apply')

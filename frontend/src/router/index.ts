@@ -633,6 +633,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/pricing',
+    name: 'AdminPricing',
+    component: () => import('@/views/admin/PricingView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Pricing',
+      titleKey: 'workspace.pricing'
+    }
+  },
+  {
     path: '/admin/suppliers',
     name: 'AdminSuppliers',
     component: () => import('@/views/admin/SuppliersView.vue'),
@@ -919,6 +930,12 @@ router.beforeEach((to, _from, next) => {
   if (requiresAdmin && !authStore.isAdmin) {
     // User is authenticated but not admin, redirect to user dashboard
     next(roleDashboard(authStore))
+    return
+  }
+
+  // Bookmarks from the former pricing tab in the supply pool.
+  if (to.name === 'AdminSuppliers' && to.query.tab === 'pricing') {
+    next({ name: 'AdminPricing', replace: true })
     return
   }
 

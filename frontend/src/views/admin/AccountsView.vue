@@ -119,6 +119,20 @@
                         {{ t('admin.accounts.toolActions') }}
                       </div>
                     </div>
+                    <template v-if="!authStore.isSimpleMode">
+                      <RouterLink to="/admin/groups" class="account-tools-menu-item">
+                        <span class="account-tools-menu-icon bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                          <Folder :size="16" />
+                        </span>
+                        {{ t('admin.accounts.gatewayGroups') }}
+                      </RouterLink>
+                      <RouterLink to="/admin/channels/pricing" class="account-tools-menu-item">
+                        <span class="account-tools-menu-icon bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                          <Network :size="16" />
+                        </span>
+                        {{ t('admin.accounts.gatewayChannels') }}
+                      </RouterLink>
+                    </template>
                     <button class="account-tools-menu-item" @click="openErrorPassthrough">
                       <span class="account-tools-menu-icon bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300">
                         <Icon name="shield" size="sm" />
@@ -411,6 +425,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { Folder, Network } from '@lucide/vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'

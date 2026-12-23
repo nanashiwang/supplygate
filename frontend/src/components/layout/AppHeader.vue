@@ -69,7 +69,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, ChartColumn, MessageSquareText, PanelLeft, ReceiptText } from '@lucide/vue'
+import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, ChartColumn, MessageSquareText, PanelLeft, ReceiptText, Tag } from '@lucide/vue'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
 import OperationsGuide from '@/components/admin/supply/OperationsGuide.vue'
@@ -102,6 +102,7 @@ const filterable = computed(() => supplier.value && [
 const shortcuts = computed(() => auth.isAdmin ? [
   { to: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },
   { to: '/admin/provider-usage', label: t('workspace.providerUsage'), icon: ChartColumn },
+  { to: '/admin/pricing', label: t('workspace.pricing'), icon: Tag },
   { to: '/admin/suppliers', label: t('workspace.suppliers'), icon: Database },
   ...(auth.isSimpleMode ? [] : [{ to: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: ReceiptText }])
 ] : [])
