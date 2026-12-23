@@ -109,7 +109,11 @@ function move(index: number) {
   flex-direction: column-reverse;
   pointer-events: none;
 }
+.stack span { transition: height .45s ease; }
 .stack span:last-child { border-radius: 3px 3px 0 0; }
+@media (prefers-reduced-motion: reduce) {
+  .stack span { transition: none; }
+}
 .date { position: absolute; top: calc(100% + 9px); display: grid; gap: 1px; line-height: 16px; white-space: nowrap; }
 .day[aria-pressed=true] .date { color: #285ed6; font-weight: 600; }
 .dark .day[aria-pressed=true] .date { color: #93b6ff; }

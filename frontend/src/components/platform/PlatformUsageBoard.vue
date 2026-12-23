@@ -8,8 +8,9 @@
         </div>
         <p class="workspace-description mt-1">{{ t('platformUsage.disclosure') }}</p>
       </div>
-      <span class="workspace-caption flex items-center gap-1.5">
-        <Clock3 :size="14" />{{ t('platformUsage.timezone') }}
+      <span class="live-clock workspace-caption">
+        <span class="live-dot" aria-hidden="true" />
+        <Clock3 :size="14" />{{ t('platformUsage.liveClock', { time: demo.clock }) }}
       </span>
     </div>
 
@@ -121,13 +122,13 @@ const groups: Grouping[] = ['vendor', 'model']
 const metric = ref<Metric>('cost')
 const group = ref<Grouping>('model')
 const metricLabel = computed(() => t('platformUsage.' + metric.value))
-const now = useNow({ interval: 60000 })
+const now = useNow({ interval: 3000 })
 const demo = computed(() => usageDemo(now.value))
 const days = computed(() => distribution(demo.value, metric.value, group.value))
 const selectedDate = ref('')
 const selected = computed(() => {
   const index = days.value.findIndex(day => day.date === selectedDate.value)
-  return index < 0 ? days.value.length - 2 : index
+  return index < 0 ? demo.value.defaultIndex : index
 })
 function select(index: number) {
   selectedDate.value = days.value[index].date
@@ -147,6 +148,8 @@ const ring = computed(() => {
 })
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+const rate = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const percentage = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
 const signedPercentage = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1, signDisplay: 'exceptZero' })
@@ -158,12 +161,12 @@ function format(value: number, short = false) {
 const cards = computed(() => {
   const { requests, cost, tokens, rpm, tpm, accounts } = demo.value.summary
   return [
-    { id: 'requests', icon: Hash, color: '#3269ed', value: number.format(requests), detail: 'lastDay' },
-    { id: 'cost', icon: CircleDollarSign, color: '#0aa273', value: dollars.format(cost / 100), detail: 'lastDay' },
-    { id: 'tokens', icon: Layers, color: '#9160d6', value: compact.value.format(tokens), exact: number.format(tokens), detail: 'lastDay' },
-    { id: 'rpm', icon: Gauge, color: '#e6891c', value: number.format(rpm), detail: 'perMinute' },
-    { id: 'tpm', icon: Zap, color: '#159abb', value: compact.value.format(tpm), exact: number.format(tpm), detail: 'tokensPerMinute' },
-    { id: 'accounts', icon: Radio, color: '#df537e', value: number.format(accounts), detail: 'demo' }
+    { id: 'requests', icon: Hash, color: '#3269ed', value: integer.format(requests), detail: 'todayTotal' },
+    { id: 'cost', icon: CircleDollarSign, color: '#0aa273', value: dollars.format(cost / 100), detail: 'todayTotal' },
+    { id: 'tokens', icon: Layers, color: '#9160d6', value: integer.format(tokens), exact: integer.format(tokens), detail: 'todayTotal' },
+    { id: 'rpm', icon: Gauge, color: '#e6891c', value: rate.format(rpm), detail: 'perMinute' },
+    { id: 'tpm', icon: Zap, color: '#159abb', value: integer.format(Math.round(tpm)), exact: integer.format(Math.round(tpm)), detail: 'tokensPerMinute' },
+    { id: 'accounts', icon: Radio, color: '#df537e', value: integer.format(accounts), detail: 'liveAccounts' }
   ]
 })
 </script>
@@ -174,13 +177,16 @@ const cards = computed(() => {
 .board-heading { align-items: end; }
 .demo-label { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; background: #fff3da; color: #97560c; font-size: 12px; font-weight: 600; }
 .dark .demo-label { color: #fbd287; background: #493415; }
+.live-clock { display: inline-flex; align-items: center; gap: 6px; }
+.live-dot { width: 7px; height: 7px; border-radius: 999px; background: #10b981; box-shadow: 0 0 0 3px #10b98126; animation: live-pulse 2.4s ease-in-out infinite; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.88); } }
 .summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .measure, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 6px #00000007; min-width: 0; }
 .measure { container-type: inline-size; padding: 15px; }
 h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 600; line-height: 22px; }
 .measure h2 { font-size: 13px; font-weight: 500; color: var(--muted); }
 .metric-icon { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: color-mix(in srgb, currentColor 11%, transparent); flex: none; }
-.measure strong { display: block; margin: 10px 0 4px; font-size: clamp(15px, 16cqw, 25px); line-height: 1.18; letter-spacing: -.025em; font-weight: 650; }
+.measure strong { display: block; margin: 10px 0 4px; font-size: clamp(13px, 11.8cqw, 23px); line-height: 1.18; letter-spacing: -.025em; font-weight: 650; white-space: nowrap; }
 .panel { padding: 18px 20px; }
 .selectors { display: flex; gap: 12px; flex-wrap: wrap; }
 .segment-group > button { font-size: 13px; line-height: 18px; padding: 5px 11px; color: var(--muted); }
@@ -203,15 +209,19 @@ h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight:
 .model-name { overflow-wrap: anywhere; }
 .rank-name i { width: 9px; height: 9px; border-radius: 3px; }
 .bar-track { grid-column: 3; height: 3px; background: var(--soft); border-radius: 99px; }
-.bar-track > div { height: 100%; border-radius: inherit; }
+.bar-track > div { height: 100%; border-radius: inherit; transition: width .45s ease; }
 .gain { color: #098357; }
 .loss { color: #cf4056; }
 .dark .gain { color: #50d8a0; }
 .dark .loss { color: #ff94a6; }
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+  .bar-track > div { transition: none; }
+}
 @container board (max-width: 940px) {
   .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .measure { padding: 12px 15px; }
-  .measure strong { font-size: 22px; margin-top: 6px; }
+  .measure strong { font-size: clamp(15px, 11.8cqw, 22px); margin-top: 6px; }
   .breakdown { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
   .share-ring strong { font-size: 18px; }
 }
@@ -222,7 +232,7 @@ h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight:
   .ring-area { margin-block: 10px 4px; }
   .selectors { gap: 6px; }
   .segment-group > button { padding: 5px 8px; font-size: 12px; }
-  .measure strong { font-size: clamp(14px, 15cqw, 21px); }
+  .measure strong { font-size: clamp(13px, 11.5cqw, 20px); }
   .chart-note { gap: 5px; }
   .board-heading h1 { font-size: 21px; }
 }
@@ -231,7 +241,7 @@ h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight:
   .measure { padding: 10px 12px; }
   .measure h2 { font-size: 12px; }
   .measure .metric-icon { width: 22px; height: 22px; border-radius: 6px; }
-  .measure strong { margin: 5px 0 2px; }
+  .measure strong { font-size: clamp(12.5px, 11cqw, 19px); margin: 5px 0 2px; }
   .measure p { font-size: 11px; }
 }
 @container (max-width: 430px) {

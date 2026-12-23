@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,19 +13,34 @@ function render() {
 describe('平台用量走势看板', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-12-23T06:30:00Z'))
+    vi.setSystemTime(new Date('2026-12-23T06:30:00Z')) // 14:30:00 CST
   })
   afterEach(() => vi.useRealTimers())
 
-  it('标明模拟数据，默认展示昨天，点选柱形后占比、排行和日期联动', async () => {
+  it('标明模拟数据，白天默认展示今天并每 3 秒自动更新，点选柱形后联动', async () => {
     const view = render()
     expect(view.get('.demo-label').text()).toBe('模拟数据')
     expect(view.get('.board-heading').text()).toContain('不代表平台实际用量或用户收益')
+    expect(view.get('.live-clock').text()).toContain('14:30:00')
     expect(view.findAll('.measure')).toHaveLength(6)
     const bars = view.findAll('.day')
     expect(bars).toHaveLength(14)
-    expect(bars[12].attributes('aria-pressed')).toBe('true')
-    const summary = view.get('.summary').text()
+    expect(bars[13].attributes('aria-pressed')).toBe('true')
+    expect(view.get('.ranking-header').text()).toContain('较昨日同期')
+
+    const beforeCost = view.findAll('.measure strong')[1].text()
+    const beforeTokens = view.findAll('.measure strong')[2].text()
+    const beforeTotal = view.get('.chart-note b').text()
+    expect(beforeTotal).toBe(beforeCost)
+
+    await vi.advanceTimersByTimeAsync(3000)
+    await nextTick()
+    expect(view.get('.live-clock').text()).toContain('14:30:03')
+    expect(view.findAll('.measure strong')[1].text()).not.toBe(beforeCost)
+    expect(view.findAll('.measure strong')[2].text()).not.toBe(beforeTokens)
+    expect(view.get('.chart-note b').text()).not.toBe(beforeTotal)
+
+    const summaryAfterTick = view.get('.summary').text()
     await bars[0].trigger('click')
     const value = view.get('.chart-note b').text()
     expect(view.get('.share-panel').text()).toContain('2026-12-10')
@@ -41,17 +57,32 @@ describe('平台用量走势看板', () => {
     expect(view.get('.share-panel h2').text()).toContain('请求数')
     await options[2].trigger('click')
     expect(view.get('.ranking-header').text()).toContain('Token 数')
-    expect(view.get('.summary').text()).toBe(summary)
+    expect(view.get('.summary').text()).toBe(summaryAfterTick)
     expect(bars[0].attributes('aria-pressed')).toBe('true')
+
+    // 选中历史日期后，后续 3 秒心跳不会覆盖已选日期
+    await vi.advanceTimersByTimeAsync(3000)
+    await nextTick()
+    expect(bars[0].attributes('aria-pressed')).toBe('true')
+    view.unmount()
+  })
+
+  it('凌晨零点首小时自动回退展示昨天，避免空白占比', () => {
+    vi.setSystemTime(new Date('2026-12-22T16:25:00Z')) // 00:25:00 CST
+    const view = render()
+    const bars = view.findAll('.day')
+    expect(bars[12].attributes('aria-pressed')).toBe('true')
+    expect(view.get('.share-panel').text()).toContain('2026-12-22')
+    expect(view.get('.ranking-header').text()).toContain('较前日')
     view.unmount()
   })
 
   it('支持键盘切换和今天昨天快捷选择，今天比较相同时间段', async () => {
     const view = render()
     const bars = view.findAll('.day')
-    await bars[12].trigger('keydown', { key: 'ArrowLeft' })
-    expect(bars[11].attributes('tabindex')).toBe('0')
-    await bars[11].trigger('keydown', { key: 'Home' })
+    await bars[13].trigger('keydown', { key: 'ArrowLeft' })
+    expect(bars[12].attributes('tabindex')).toBe('0')
+    await bars[12].trigger('keydown', { key: 'Home' })
     expect(bars[0].attributes('aria-pressed')).toBe('true')
     await bars[0].trigger('keydown', { key: 'End' })
     expect(bars[13].attributes('aria-pressed')).toBe('true')
