@@ -24,7 +24,6 @@
       </div>
       <div class="space-y-0.5 p-1">
         <RouterLink to="/profile" class="sidebar-link" @click="close"><UserRound />{{ t('nav.profile') }}</RouterLink>
-        <RouterLink v-if="!auth.isAdmin" to="/supplier/profile" class="sidebar-link" @click="close"><Building2 />{{ t('supplier.dashboard.profile') }}</RouterLink>
         <RouterLink v-if="auth.isAdmin" to="/keys" class="sidebar-link" @click="close"><KeyRound />{{ t('workspace.gatewayKeys') }}</RouterLink>
         <RouterLink v-if="auth.isAdmin && !auth.isSimpleMode" to="/subscriptions" class="sidebar-link" @click="close"><CreditCard />{{ t('nav.mySubscriptions') }}</RouterLink>
         <a v-if="auth.isAdmin" href="https://github.com/nanashiwang/supplygate" target="_blank" rel="noopener noreferrer" class="sidebar-link" @click="close"><ExternalLink />GitHub</a>
@@ -47,7 +46,7 @@ import { computed, ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Building2, ChevronsUpDown, CircleUserRound, CreditCard, ExternalLink, KeyRound, LogOut, Moon, Sun, UserRound } from '@lucide/vue'
+import { ChevronsUpDown, CircleUserRound, CreditCard, ExternalLink, KeyRound, LogOut, Moon, Sun, UserRound } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
 
 defineProps<{ compact: boolean }>()

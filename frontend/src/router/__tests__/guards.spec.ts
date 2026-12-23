@@ -618,20 +618,6 @@ describe('路由守卫逻辑', () => {
       expect(redirect).toBe('/supplier/dashboard')
     })
 
-    it('待审核供应商可以访问主体资料页', () => {
-      const authState: MockAuthState = {
-        isAuthenticated: true,
-        isAdmin: false,
-        isSupplier: false,
-        hasSupplierProfile: true,
-        isSimpleMode: false,
-        backendModeEnabled: false,
-        hasPendingAuthSession: false,
-      }
-      const redirect = simulateGuard('/supplier/profile', { requiresSupplierProfile: true }, authState)
-      expect(redirect).toBeNull()
-    })
-
     it('待审核供应商可以访问供应商看板', () => {
       const authState: MockAuthState = {
         isAuthenticated: true,

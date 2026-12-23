@@ -35,29 +35,10 @@ describe('supplier api', () => {
     await expect(suppliersAPI.getDefaultPricing()).resolves.toEqual([])
   })
 
-  it('updates profiles through /supplier/profile instead of the removed /supplier/apply entry', async () => {
-    put.mockResolvedValue({
-      data: {
-        id: 1,
-        user_id: 9,
-        company_name: 'Supplier Co',
-        status: 'pending',
-        created_at: '2026-05-09T00:00:00Z',
-        updated_at: '2026-05-09T00:00:00Z',
-      },
-    })
-
-    await supplierAPI.updateProfile({
-      company_name: 'Supplier Co',
-      contact_email: 'contact@example.com',
-    })
-
-    expect(put).toHaveBeenCalledWith('/supplier/profile', {
-      company_name: 'Supplier Co',
-      contact_email: 'contact@example.com',
-    })
-    expect(post).not.toHaveBeenCalledWith('/supplier/apply', expect.anything())
+  it('does not expose removed supplier profile or legacy review endpoints', () => {
     expect('applyProfile' in supplierAPI).toBe(false)
+    expect('getProfile' in supplierAPI).toBe(false)
+    expect('updateProfile' in supplierAPI).toBe(false)
     expect('requestAccountEdit' in supplierAPI).toBe(false)
     expect('approveAccount' in suppliersAPI).toBe(false)
     expect('rejectAccount' in suppliersAPI).toBe(false)

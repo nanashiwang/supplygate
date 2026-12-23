@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *testing.T) {
+func TestRegisterSupplierRoutesRemovesApplyAndSupplierProfileEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	v1 := router.Group("/api/v1")
@@ -29,7 +29,8 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 	}
 
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/apply"])
-	require.True(t, routes[http.MethodPut+" /api/v1/supplier/profile"])
+	require.False(t, routes[http.MethodGet+" /api/v1/supplier/profile"])
+	require.False(t, routes[http.MethodPut+" /api/v1/supplier/profile"])
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/dashboard/stats"])
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/usage/summary"])
 	require.True(t, routes[http.MethodPost+" /api/v1/supplier/accounts"])

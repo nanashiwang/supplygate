@@ -86,6 +86,8 @@ describe('PendingOAuthCreateAccountForm', () => {
 
     expect(wrapper.text()).toContain('auth.createAccount')
     expect(wrapper.text()).toContain('auth.alreadyHaveAccount')
+    expect(wrapper.text()).not.toContain('注册类型')
+    expect(wrapper.text()).not.toContain('主体名称')
   })
 
   it('shows and emits invitation code when invitation-only signup is enabled', async () => {

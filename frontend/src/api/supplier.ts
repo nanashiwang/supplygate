@@ -33,15 +33,6 @@ export interface SupplierProfile {
   user?: SupplierUserSummary | null
 }
 
-export interface SupplierProfileInput {
-  company_name: string
-  contact_name?: string
-  contact_email?: string
-  contact_phone?: string
-  notes?: string
-  settlement_config?: Record<string, unknown>
-}
-
 export type SupplyKind = 'oauth' | 'api'
 export type SupplyOAuthPlatform = 'openai' | 'anthropic' | 'gemini'
 export type LinkMode = 'identity' | 'plan' | 'organization'
@@ -368,16 +359,6 @@ export const supplierAPI = {
 
   async withdrawAccount(id: number): Promise<void> {
     await apiClient.delete(`/supplier/accounts/${id}`)
-  },
-
-  async getProfile(): Promise<SupplierProfile> {
-    const { data } = await apiClient.get<SupplierProfile>('/supplier/profile')
-    return data
-  },
-
-  async updateProfile(input: SupplierProfileInput): Promise<SupplierProfile> {
-    const { data } = await apiClient.put<SupplierProfile>('/supplier/profile', input)
-    return data
   },
 
   async listAccounts(page = 1, pageSize = 20, filters?: SupplierAccountFilters, signal?: AbortSignal): Promise<PaginatedResponse<SupplierPoolAccount>> {

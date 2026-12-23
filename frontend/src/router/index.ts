@@ -512,16 +512,6 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'workspace.financeBalance'
     }
   },
-  {
-    path: '/supplier/profile',
-    name: 'SupplierProfile',
-    component: () => import('@/views/supplier/ProfileView.vue'),
-    meta: {
-      requiresAuth: true,
-      title: 'Supplier Profile',
-      titleKey: 'supplier.dashboard.profile'
-    }
-  },
 
   // ==================== Admin Routes ====================
   {

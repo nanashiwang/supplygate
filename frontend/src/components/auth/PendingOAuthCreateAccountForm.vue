@@ -67,41 +67,11 @@
       :placeholder="t('auth.invitationCodePlaceholder')"
       :disabled="isSubmitting"
     />
-    <div class="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/60">
-      <label class="text-sm font-medium text-gray-700 dark:text-dark-200">注册类型</label>
-      <div class="grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          class="rounded-lg border p-3 text-left text-sm transition"
-          :class="accountType === 'user' ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20 dark:text-primary-300' : 'border-gray-200 dark:border-dark-700'"
-          :disabled="isSubmitting"
-          @click="accountType = 'user'"
-        >
-          普通用户
-        </button>
-        <button
-          type="button"
-          class="rounded-lg border p-3 text-left text-sm transition"
-          :class="accountType === 'supplier' ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20 dark:text-primary-300' : 'border-gray-200 dark:border-dark-700'"
-          :disabled="isSubmitting"
-          @click="accountType = 'supplier'"
-        >
-          供应商用户
-        </button>
-      </div>
-      <div v-if="accountType === 'supplier'" class="grid gap-3 md:grid-cols-2">
-        <input v-model="supplierProfile.company_name" class="input" placeholder="主体名称" :disabled="isSubmitting" />
-        <input v-model="supplierProfile.contact_name" class="input" placeholder="联系人" :disabled="isSubmitting" />
-        <input v-model="supplierProfile.contact_email" class="input" type="email" placeholder="联系邮箱" :disabled="isSubmitting" />
-        <input v-model="supplierProfile.contact_phone" class="input" placeholder="联系电话" :disabled="isSubmitting" />
-        <textarea v-model="supplierProfile.notes" class="input min-h-20 md:col-span-2" placeholder="资源说明" :disabled="isSubmitting"></textarea>
-      </div>
-    </div>
     <button
       :data-testid="`${testIdPrefix}-create-account-submit`"
       type="button"
       class="btn btn-primary w-full"
-      :disabled="isSubmitting || !email.trim() || password.length < 6 || (invitationCodeEnabled && !invitationCode.trim()) || (accountType === 'supplier' && !supplierProfile.company_name.trim())"
+      :disabled="isSubmitting || !email.trim() || password.length < 6 || (invitationCodeEnabled && !invitationCode.trim())"
       @click="handleSubmit"
     >
       {{ isSubmitting ? t('common.processing') : t('auth.createAccount') }}
@@ -123,7 +93,6 @@ import { useI18n } from 'vue-i18n'
 import TurnstileWidget from '@/components/TurnstileWidget.vue'
 import { getPublicSettings, sendPendingOAuthVerifyCode } from '@/api/auth'
 import { useAppStore } from '@/stores'
-import { loadOAuthSignupContext } from '@/utils/oauthAffiliate'
 
 export type PendingOAuthCreateAccountPayload = {
   email: string
@@ -159,14 +128,6 @@ const email = ref('')
 const password = ref('')
 const verifyCode = ref('')
 const invitationCode = ref('')
-const accountType = ref<'user' | 'supplier'>('user')
-const supplierProfile = ref({
-  company_name: '',
-  contact_name: '',
-  contact_email: '',
-  contact_phone: '',
-  notes: ''
-})
 const isSendingCode = ref(false)
 const sendCodeError = ref('')
 const sendCodeSuccess = ref(false)
@@ -296,17 +257,8 @@ function handleSubmit() {
     password: password.value,
     verifyCode: verifyCode.value.trim(),
     invitationCode: invitationCode.value.trim() || undefined,
-    accountType: accountType.value,
-    supplierProfile:
-      accountType.value === 'supplier'
-        ? {
-            company_name: supplierProfile.value.company_name.trim(),
-            contact_name: supplierProfile.value.contact_name.trim() || undefined,
-            contact_email: supplierProfile.value.contact_email.trim() || undefined,
-            contact_phone: supplierProfile.value.contact_phone.trim() || undefined,
-            notes: supplierProfile.value.notes.trim() || undefined
-          }
-        : undefined
+    accountType: 'user',
+    supplierProfile: undefined
   })
 }
 
@@ -315,11 +267,6 @@ function emitSwitchToBind() {
 }
 
 onMounted(async () => {
-  const signupContext = loadOAuthSignupContext()
-  if (signupContext.account_type === 'supplier') {
-    accountType.value = 'supplier'
-    Object.assign(supplierProfile.value, signupContext.supplier_profile || {})
-  }
   try {
     const settings = await getPublicSettings()
     invitationCodeEnabled.value = settings.invitation_code_enabled === true

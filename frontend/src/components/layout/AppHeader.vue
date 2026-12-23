@@ -70,7 +70,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Activity, BookOpen, Building2, ChevronRight, Compass, Database, ChartColumn, MessageSquareText, PanelLeft, ReceiptText, Tag } from '@lucide/vue'
+import { Activity, BookOpen, ChevronRight, Compass, Database, ChartColumn, MessageSquareText, PanelLeft, ReceiptText, Tag } from '@lucide/vue'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
 import OperationsGuide from '@/components/admin/supply/OperationsGuide.vue'
@@ -92,7 +92,6 @@ const docUrl = computed(() => sanitizeUrl(app.docUrl || '', { allowRelative: tru
 const supplier = computed(() => !auth.isAdmin)
 const guideOpen = ref(false)
 const guideItems = computed(() => [
-  { to: '/supplier/profile', icon: Building2, label: 'supplier.dashboard.profile', note: 'guideProfile' },
   { to: '/supplier/tasks', icon: Database, label: 'workspace.tasks', note: 'guidePool' },
   { to: '/supplier/dashboard', icon: Activity, label: 'monitor.title', note: 'guideLive' },
   { to: '/supplier/usage', icon: ReceiptText, label: 'workspace.usage', note: 'guideSettle' },

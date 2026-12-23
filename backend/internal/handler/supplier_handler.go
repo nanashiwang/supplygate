@@ -85,37 +85,6 @@ func supplierPricingRequestToService(reqs []supplierChannelModelPricingRequest) 
 	return result
 }
 
-func (h *SupplierHandler) ApplyProfile(c *gin.Context) {
-	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok {
-		response.Unauthorized(c, "Unauthorized")
-		return
-	}
-	var req service.SupplierProfileInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-	profile, err := h.supplierService.ApplyProfile(c.Request.Context(), subject.UserID, req)
-	if response.ErrorFrom(c, err) {
-		return
-	}
-	response.Success(c, supplierProfileResponse(profile))
-}
-
-func (h *SupplierHandler) GetProfile(c *gin.Context) {
-	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok {
-		response.Unauthorized(c, "Unauthorized")
-		return
-	}
-	profile, err := h.supplierService.GetProfileByUserID(c.Request.Context(), subject.UserID)
-	if response.ErrorFrom(c, err) {
-		return
-	}
-	response.Success(c, supplierProfileResponse(profile))
-}
-
 func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -540,44 +509,6 @@ func parsePaginationParams(c *gin.Context) pagination.PaginationParams {
 		PageSize:  pageSize,
 		SortBy:    c.Query("sort_by"),
 		SortOrder: c.Query("sort_order"),
-	}
-}
-
-func supplierProfileResponse(profile *service.SupplierProfile) gin.H {
-	if profile == nil {
-		return gin.H{}
-	}
-	return gin.H{
-		"id":                         profile.ID,
-		"user_id":                    profile.UserID,
-		"company_name":               profile.CompanyName,
-		"contact_name":               profile.ContactName,
-		"contact_email":              profile.ContactEmail,
-		"contact_phone":              profile.ContactPhone,
-		"status":                     profile.Status,
-		"account_submission_enabled": profile.AccountSubmissionEnabled,
-		"settlement_config":          profile.SettlementConfig,
-		"notes":                      profile.Notes,
-		"review_note":                profile.ReviewNote,
-		"reviewed_at":                profile.ReviewedAt,
-		"reviewed_by":                profile.ReviewedBy,
-		"created_at":                 profile.CreatedAt,
-		"updated_at":                 profile.UpdatedAt,
-		"user":                       supplierUserResponse(profile.User),
-	}
-}
-
-func supplierUserResponse(user *service.User) any {
-	if user == nil {
-		return nil
-	}
-	return gin.H{
-		"id":         user.ID,
-		"email":      user.Email,
-		"login_name": user.LoginName,
-		"username":   user.Username,
-		"role":       user.Role,
-		"status":     user.Status,
 	}
 }
 

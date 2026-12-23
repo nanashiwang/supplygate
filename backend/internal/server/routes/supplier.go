@@ -25,8 +25,6 @@ func RegisterSupplierRoutes(
 	workspace.GET("/model-pricing", h.Supplier.ModelPricing)
 	workspace.GET("/catalog", h.Supplier.SupplyMarket)
 	workspace.GET("/default-pricing", h.Supplier.GetDefaultPricing)
-	workspace.GET("/profile", h.Supplier.GetProfile)
-	workspace.PUT("/profile", h.Supplier.ApplyProfile)
 	workspace.GET("/usage/summary", h.Supplier.UsageSummary)
 	workspace.GET("/dashboard/stats", h.Supplier.DashboardStats)
 	workspace.GET("/dashboard/workload", h.Supplier.Workload)

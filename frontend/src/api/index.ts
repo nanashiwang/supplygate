@@ -20,7 +20,7 @@ export { userChannelsAPI } from './channels'
 export { totpAPI } from './totp'
 export { default as announcementsAPI } from './announcements'
 export { supplierAPI } from './supplier'
-export type { SupplierProfile, SupplierProfileInput, SupplierAccountInput, SupplierUsageSummary, SupplierStatus, SupplierSettlementStatement, SupplierSettlementStatus } from './supplier'
+export type { SupplierProfile, SupplierAccountInput, SupplierUsageSummary, SupplierStatus, SupplierSettlementStatement, SupplierSettlementStatus } from './supplier'
 
 // Admin APIs
 export { adminAPI } from './admin'

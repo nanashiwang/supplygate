@@ -47,10 +47,12 @@ vi.mock('@/composables/useRoutePrefetch', () => ({
 }))
 
 describe('supplier routes', () => {
-  it('does not register the removed supplier apply page', async () => {
+  it('does not register the removed supplier apply or supplier profile pages', async () => {
     const { default: router } = await import('@/router')
+    const paths = router.getRoutes().map((record) => record.path)
 
-    expect(router.getRoutes().some((record) => record.path === '/supplier/apply')).toBe(false)
+    expect(paths).not.toContain('/supplier/apply')
+    expect(paths).not.toContain('/supplier/profile')
   })
 
   it('allows public access only to the demo, with actual platform stats reserved for admins', async () => {
