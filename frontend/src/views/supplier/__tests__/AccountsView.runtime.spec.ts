@@ -22,7 +22,6 @@ vi.mock('@/api', () => ({
     listPricingRevisions: vi.fn(),
     createAccount: vi.fn(),
     updateAccount: vi.fn(),
-    requestAccountEdit: vi.fn(),
     submitPricingChange: vi.fn()
   }
 }))
@@ -121,6 +120,12 @@ describe('supplier AccountsView runtime status', () => {
     expect(wrapper.text()).toContain('限流中')
     expect(wrapper.text()).toContain('最近使用')
     expect(wrapper.text()).toContain('CSon46')
+    expect(wrapper.text()).toContain('已入池账号')
+    expect(wrapper.text()).toContain('调度池 · 运行中')
+    expect(wrapper.text()).toContain('候选池 · 待拿号')
+    expect(wrapper.text()).toContain('全部账号')
+    expect(wrapper.text()).not.toContain('账号审核')
+    expect(wrapper.text()).not.toContain('修改申请')
     expect(wrapper.text()).not.toContain('secret-token')
     expect(wrapper.text()).not.toContain('sensitive-proxy-name')
     expect(wrapper.text()).not.toContain('do-not-render')

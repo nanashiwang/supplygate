@@ -57,6 +57,5 @@ func RegisterSupplierRoutes(
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)
 		secure.PUT("/accounts/:id", h.Supplier.UpdateAccount)
-		supplier.POST("/accounts/:id/edit-request", h.Supplier.RequestAccountEdit)
 	}
 }

@@ -37,6 +37,7 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 	require.True(t, routes[http.MethodGet+" /api/v1/supplier/default-pricing"])
 	require.True(t, routes[http.MethodPut+" /api/v1/supplier/accounts/:id"])
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/pricing-change"])
+	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/edit-request"])
 	allowed := map[string]bool{
 		"GET /api/v1/supplier/oauth/providers":         true,
 		"POST /api/v1/supplier/oauth/start":            true,
@@ -57,5 +58,32 @@ func TestRegisterSupplierRoutesRemovesApplyAndKeepsDashboardProfileScoped(t *tes
 		for _, forbidden := range []string{"/oauth", "/exchange-code", "/cookie-auth", "/refresh-token", "/generate-auth-url", "/groups", "/proxies"} {
 			require.NotContains(t, route, forbidden)
 		}
+	}
+}
+
+func TestRegisterAdminRoutesRemovesLegacySupplierAccountReviewAndEditRequests(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	v1 := router.Group("/api/v1")
+	auth := func(c *gin.Context) { c.Next() }
+
+	RegisterAdminRoutes(v1, &handler.Handlers{
+		Admin: &handler.AdminHandlers{},
+	}, auth)
+
+	routes := map[string]bool{}
+	for _, route := range router.Routes() {
+		routes[route.Method+" "+route.Path] = true
+	}
+
+	require.True(t, routes[http.MethodPost+" /api/v1/admin/supplier-accounts/dispatch"])
+	require.True(t, routes[http.MethodPost+" /api/v1/admin/supplier-accounts/park"])
+	for _, removed := range []string{
+		http.MethodPost + " /api/v1/admin/supplier-accounts/:id/approve",
+		http.MethodPost + " /api/v1/admin/supplier-accounts/:id/reject",
+		http.MethodPost + " /api/v1/admin/supplier-accounts/:id/return",
+		http.MethodPost + " /api/v1/admin/supplier-accounts/:id/edit-request/reject",
+	} {
+		require.False(t, routes[removed], removed)
 	}
 }

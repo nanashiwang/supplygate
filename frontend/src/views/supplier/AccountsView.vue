@@ -66,9 +66,6 @@
                     <div v-if="account.supplier_tested_models?.length && (!account.supply_mode || (account.supported_models?.length ?? 0) > 1)">{{ t('supply.checkedModel') }} · {{ account.supplier_tested_models[0] }}</div>
                   </div>
                   <div v-if="account.reject_reason" class="mt-1 text-xs text-red-600">{{ account.reject_reason }}</div>
-                  <div v-if="account.supplier_edit_request_status === 'pending'" class="mt-1 text-xs text-amber-600">
-                    {{ t('pool.editPending') }}
-                  </div>
                   <div v-for="info in runtimeInfos(account)" :key="info.label" class="mt-1 text-xs" :class="runtimeInfoClass(info.tone)">{{ info.label }}</div>
                 </td>
                 <td>
@@ -101,7 +98,6 @@
                     >
                       {{ t('pool.reauthorize') }}
                     </button>
-                    <button v-if="account.approval_status === 'returned'" class="btn btn-secondary btn-sm" :disabled="submissionPaused" @click="startEdit(account)">{{ t('pool.edit') }}</button>
                     <button class="text-xs text-rose-600 hover:underline dark:text-rose-400" @click="withdrawTarget = account">{{ t('supply.withdraw') }}</button>
                   </div>
                 </td>
@@ -247,21 +243,13 @@ const tabs = computed(() => [
   { id: 'pool', label: t('pool.inPool') },
   { id: 'dispatch', label: t('pool.dispatchPool') },
   { id: 'candidate', label: t('pool.candidatePool') },
-  { id: 'review', label: t('pool.review') },
-  { id: 'edit', label: t('pool.edits') },
   { id: '', label: t('pool.all') }
 ])
 const accountTypes = computed(() => [
   { id: 'subscription', name: t('market.subscription') },
   { id: 'api', name: t('market.api') }
 ])
-const statuses = computed(() => {
-  const pool = ['available', 'limited', 'invalid', 'paused']
-  const review = ['pending', 'returned', 'rejected']
-  if (scope.value === 'pool' || scope.value === 'dispatch' || scope.value === 'candidate') return pool
-  if (scope.value === 'review') return review
-  return ['approved', ...review, ...pool]
-})
+const statuses = ['available', 'limited', 'invalid', 'paused'] as const
 const page = ref(1)
 const pageSize = 20
 const total = ref(0)
@@ -272,11 +260,7 @@ const status = ref('')
 const sort = ref('')
 const search = ref('')
 const query = refDebounced(search, 250)
-const emptyTitle = computed(() => {
-  if (status.value || type.value || query.value.trim()) return t('workspace.noMatch')
-  if (!['review', 'edit'].includes(scope.value)) return t('pool.empty')
-  return t(scope.value === 'review' ? 'pool.noTasks' : 'pool.noEdits')
-})
+const emptyTitle = computed(() => (status.value || type.value || query.value.trim()) ? t('workspace.noMatch') : t('pool.empty'))
 let pending: AbortController | undefined
 async function loadAccounts() {
   pending?.abort()

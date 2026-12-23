@@ -132,10 +132,6 @@ func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers, tr
 		supplierAccounts.GET("", h.Admin.Supplier.ListAccounts)
 		supplierAccounts.POST("/dispatch", h.Admin.Supplier.DispatchAccounts)
 		supplierAccounts.POST("/park", h.Admin.Supplier.ParkAccounts)
-		supplierAccounts.POST("/:id/approve", h.Admin.Supplier.ApproveAccount)
-		supplierAccounts.POST("/:id/reject", h.Admin.Supplier.RejectAccount)
-		supplierAccounts.POST("/:id/return", h.Admin.Supplier.ReturnAccountForEdit)
-		supplierAccounts.POST("/:id/edit-request/reject", h.Admin.Supplier.RejectAccountEditRequest)
 		supplierAccounts.GET("/:id/pricing-revisions", h.Admin.Supplier.ListPricingRevisions)
 	}
 

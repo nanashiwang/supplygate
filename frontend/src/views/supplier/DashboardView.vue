@@ -52,7 +52,6 @@
               </span>
               <span class="readings">
                 <span>{{ t('monitor.capacity') }}<b>{{ row.available }} / {{ row.accounts }} <AvailabilityBar :load="row" class="ml-1 hidden align-middle sm:inline-flex" /></b></span>
-                <span>{{ t('monitor.queue') }}<b>{{ row.pending }} / {{ row.returned }}</b></span>
               </span>
               <span class="readings">
                 <span>{{ t('monitor.perRpm') }}<b>{{ row.available ? formatRate(row.rpm / row.available) : '—' }}</b></span>
@@ -67,7 +66,6 @@
               </span>
               <span class="readings">
                 <span>{{ t('monitor.capacity') }}<b>{{ load.data.total.available }} / {{ load.data.total.accounts }}</b></span>
-                <span>{{ t('monitor.queue') }}<b>{{ load.data.total.pending }} / {{ load.data.total.returned }}</b></span>
               </span>
             </button>
           </div>
@@ -124,6 +122,6 @@ async function selectTrend(row: PlatformLoad) {
 <style scoped>
 .platform-load { display: grid; gap: 8px; text-align: left; font-variant-numeric: tabular-nums; transition: background .15s; }
 .readings { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; color: var(--muted); }
-.readings > :last-child { text-align: right; }
+.readings > :not(:first-child) { text-align: right; }
 .readings b { display: block; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; }
 </style>

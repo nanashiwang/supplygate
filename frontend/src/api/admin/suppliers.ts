@@ -1,5 +1,5 @@
 import { apiClient } from '../client'
-import type { Account, ChannelModelPricing, PaginatedResponse } from '@/types'
+import type { ChannelModelPricing, PaginatedResponse } from '@/types'
 import {
   normalizeSupplierPricingRevision,
   normalizeSupplierPricingRevisions,
@@ -13,13 +13,6 @@ import {
   type SupplierSettlementStatus,
   type SupplierStatus
 } from '../supplier'
-
-export interface SupplierAccountApprovalInput {
-  group_ids?: number[]
-  priority?: number
-  rate_multiplier?: number
-  schedulable?: boolean
-}
 
 export interface SupplierSettlementListParams {
   page?: number
@@ -187,7 +180,7 @@ export const suppliersAPI = {
     pageSize = 20,
     approvalStatus?: '' | 'pending' | 'approved' | 'rejected' | 'returned',
     supplierID?: number,
-    extra?: { pool?: '' | 'candidate' | 'dispatch' | 'pending'; supply_mode?: string; platform?: string; search?: string }
+    extra?: { pool?: '' | 'candidate' | 'dispatch'; supply_mode?: string; platform?: string; search?: string }
   ): Promise<PaginatedResponse<SupplierPoolAccount>> {
     const { data } = await apiClient.get<PaginatedResponse<SupplierPoolAccount>>('/admin/supplier-accounts', {
       params: {
@@ -244,32 +237,6 @@ export const suppliersAPI = {
   async setPoolPolicy(autoDispatch: boolean): Promise<{ auto_dispatch: boolean }> {
     const { data } = await apiClient.put<{ auto_dispatch: boolean }>('/admin/suppliers/pool-policy', {
       auto_dispatch: autoDispatch
-    })
-    return data
-  },
-
-  async approveAccount(id: number, input: SupplierAccountApprovalInput): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/admin/supplier-accounts/${id}/approve`, input)
-    return data
-  },
-
-  async rejectAccount(id: number, rejectReason: string): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/admin/supplier-accounts/${id}/reject`, {
-      reject_reason: rejectReason
-    })
-    return data
-  },
-
-  async returnAccountForEdit(id: number, reviewNote = ''): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/admin/supplier-accounts/${id}/return`, {
-      review_note: reviewNote
-    })
-    return data
-  },
-
-  async rejectAccountEditRequest(id: number, reviewNote = ''): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/admin/supplier-accounts/${id}/edit-request/reject`, {
-      review_note: reviewNote
     })
     return data
   },

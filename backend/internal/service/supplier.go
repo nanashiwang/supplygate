@@ -122,14 +122,6 @@ type SupplierAccountPretestResult struct {
 	TestedAt  time.Time `json:"tested_at"`
 }
 
-type SupplierAccountApprovalInput struct {
-	GroupIDs       []int64  `json:"group_ids"`
-	Priority       *int     `json:"priority"`
-	RateMultiplier *float64 `json:"rate_multiplier"`
-	Schedulable    *bool    `json:"schedulable"`
-	RejectReason   string   `json:"reject_reason"`
-}
-
 const (
 	SupplierEditRequestStatusPending  = "pending"
 	SupplierEditRequestStatusRejected = "rejected"
@@ -160,7 +152,7 @@ type SupplierAccountListFilters struct {
 	SupplierID     int64
 	ApprovalStatus string
 	OwnerType      string
-	Pool           string // candidate | dispatch | pending | all
+	Pool           string // candidate | dispatch | all
 	Platform       string
 	Search         string
 }
@@ -364,7 +356,6 @@ type SupplierAccountRepository interface {
 	ChangeSupplyPool(ctx context.Context, changes []*Account) error
 	RenewSupplyAPI(ctx context.Context, account *Account) error
 	SubmitSupply(ctx context.Context, account *Account, pricing *SupplierAccountPricingRevision) error
-	ReviewSupply(ctx context.Context, account *Account, pricingID int64) error
 	WithdrawSupply(ctx context.Context, accountID, supplierID int64) error
 	AccountRepository
 	ListBySupplier(ctx context.Context, supplierID int64, params pagination.PaginationParams, filter SupplierPoolFilter) ([]Account, *pagination.PaginationResult, error)
@@ -1471,125 +1462,6 @@ func credentialString(credentials map[string]any, key string) string {
 	return ""
 }
 
-func (s *SupplierService) ApproveAccount(ctx context.Context, accountID int64, reviewerID int64, input SupplierAccountApprovalInput) (*Account, error) {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
-		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-	}
-	if account.ApprovalStatus != AccountApprovalStatusPending {
-		return nil, ErrSupplyReviewChanged
-	}
-	if account.ExpiresAt != nil && !account.ExpiresAt.After(time.Now()) {
-		return nil, infraerrors.BadRequest("SUPPLY_EXPIRED", "授权已过期，请退回后重新提交")
-	}
-	if input.RateMultiplier != nil && *input.RateMultiplier < 0 {
-		return nil, infraerrors.BadRequest("SUPPLY_RATE_INVALID", "倍率不能为负数")
-	}
-	profile, err := s.supplierRepo.GetProfileByID(ctx, *account.SupplierID)
-	if err != nil {
-		return nil, err
-	}
-	if !supplierAccountSubmissionEnabled(profile) {
-		return nil, infraerrors.BadRequest("SUPPLIER_PROFILE_NOT_APPROVED", "supplier account submission must be approved before approving supplier account")
-	}
-	var groupIDs []int64
-	if len(input.GroupIDs) > 0 {
-		seen := make(map[int64]struct{}, len(input.GroupIDs))
-		for _, gid := range input.GroupIDs {
-			if gid <= 0 {
-				return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "invalid group id")
-			}
-			if _, dup := seen[gid]; dup {
-				continue
-			}
-			group, err := s.groupRepo.GetByID(ctx, gid)
-			if err != nil {
-				return nil, err
-			}
-			if group == nil || !group.IsActive() || group.Platform != account.Platform {
-				return nil, infraerrors.BadRequest("SUPPLIER_GROUP_INVALID", "请选择与账号平台一致的活跃调度分组")
-			}
-			seen[gid] = struct{}{}
-			groupIDs = append(groupIDs, gid)
-		}
-	} else {
-		groupIDs, err = defaultUnifiedPoolGroupIDByPlatform(ctx, s.groupRepo, account.Platform)
-		if err != nil {
-			return nil, err
-		}
-		if len(groupIDs) == 0 {
-			if err := s.ensureSupplierMarketplaceGroups(ctx, profile); err != nil {
-				return nil, err
-			}
-			groupIDs, err = supplierOwnedGroupIDByPlatform(ctx, s.groupRepo, *account.SupplierID, account.Platform)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if input.Priority != nil {
-		account.Priority = *input.Priority
-	}
-	if input.RateMultiplier != nil {
-		account.RateMultiplier = input.RateMultiplier
-	}
-	pendingPricing, err := s.supplierRepo.GetPendingPricingRevision(ctx, account.ID)
-	if err != nil && !isSupplierPricingNotFound(err) {
-		return nil, err
-	}
-	if pendingPricing == nil || pendingPricing.SupplierID != *account.SupplierID || pendingPricing.RevisionKind != SupplierPricingRevisionKindInitial {
-		return nil, ErrSupplierPricingNotFound
-	}
-	now := time.Now()
-	account.ApprovalStatus = AccountApprovalStatusApproved
-	account.ApprovedAt = &now
-	account.ApprovedBy = &reviewerID
-	account.RejectReason = ""
-	account.Schedulable = true
-	if input.Schedulable != nil {
-		account.Schedulable = *input.Schedulable
-	}
-	account.GroupIDs = groupIDs
-	if err := s.accountRepo.ReviewSupply(ctx, account, pendingPricing.ID); err != nil {
-		return nil, err
-	}
-	return account, nil
-}
-
-func (s *SupplierService) RejectAccount(ctx context.Context, accountID int64, reviewerID int64, reason string) (*Account, error) {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
-		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-	}
-	if account.ApprovalStatus != AccountApprovalStatusPending {
-		return nil, ErrSupplyReviewChanged
-	}
-	pending, err := s.supplierRepo.GetPendingPricingRevision(ctx, account.ID)
-	if err != nil && !isSupplierPricingNotFound(err) {
-		return nil, err
-	}
-	var pricingID int64
-	if pending != nil {
-		pricingID = pending.ID
-	}
-	now := time.Now()
-	account.ApprovalStatus = AccountApprovalStatusRejected
-	account.ApprovedAt = &now
-	account.ApprovedBy = &reviewerID
-	account.RejectReason = strings.TrimSpace(reason)
-	account.Schedulable = false
-	if err := s.accountRepo.ReviewSupply(ctx, account, pricingID); err != nil {
-		return nil, err
-	}
-	return account, nil
-}
-
 // WithdrawAccount is available even when further submissions are suspended.
 func (s *SupplierService) WithdrawAccount(ctx context.Context, userID, accountID int64) error {
 	profile, account, err := s.getOwnedSupplierAccount(ctx, userID, accountID)
@@ -1600,80 +1472,6 @@ func (s *SupplierService) WithdrawAccount(ctx context.Context, userID, accountID
 		return ErrSupplierAccountDenied
 	}
 	return s.accountRepo.WithdrawSupply(ctx, account.ID, profile.ID)
-}
-
-func (s *SupplierService) RequestAccountEdit(ctx context.Context, userID int64, accountID int64, reason string) (*Account, error) {
-	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.SupplierID == nil || *account.SupplierID != profile.ID {
-		return nil, ErrSupplierAccountDenied
-	}
-	if account.ApprovalStatus == AccountApprovalStatusReturned {
-		return nil, infraerrors.Conflict("SUPPLIER_ACCOUNT_ALREADY_RETURNED", "account is already returned for editing")
-	}
-	if account.SupplierEditRequestStatus == SupplierEditRequestStatusPending {
-		return nil, infraerrors.Conflict("SUPPLIER_EDIT_REQUEST_EXISTS", "edit request is already pending")
-	}
-	now := time.Now()
-	account.SupplierEditRequestStatus = SupplierEditRequestStatusPending
-	account.SupplierEditRequestReason = strings.TrimSpace(reason)
-	account.SupplierEditRequestReviewNote = ""
-	account.SupplierEditRequestedAt = &now
-	account.SupplierEditRequestReviewedAt = nil
-	account.SupplierEditRequestReviewedBy = nil
-	if err := s.accountRepo.Update(ctx, account); err != nil {
-		return nil, err
-	}
-	return account, nil
-}
-
-func (s *SupplierService) ReturnAccountForEdit(ctx context.Context, accountID int64, reviewerID int64, reviewNote string) (*Account, error) {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
-		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-	}
-	now := time.Now()
-	account.ApprovalStatus = AccountApprovalStatusReturned
-	account.Schedulable = false
-	account.SupplierEditRequestStatus = SupplierEditRequestStatusApproved
-	account.SupplierEditRequestReviewNote = strings.TrimSpace(reviewNote)
-	account.SupplierEditRequestReviewedAt = &now
-	account.SupplierEditRequestReviewedBy = &reviewerID
-	if err := s.accountRepo.Update(ctx, account); err != nil {
-		return nil, err
-	}
-	return account, nil
-}
-
-func (s *SupplierService) RejectAccountEditRequest(ctx context.Context, accountID int64, reviewerID int64, reviewNote string) (*Account, error) {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	if account.OwnerType != AccountOwnerTypeSupplier || account.SupplierID == nil {
-		return nil, infraerrors.BadRequest("SUPPLIER_ACCOUNT_REQUIRED", "account is not a supplier account")
-	}
-	if account.SupplierEditRequestStatus != SupplierEditRequestStatusPending {
-		return nil, infraerrors.BadRequest("SUPPLIER_EDIT_REQUEST_NOT_PENDING", "edit request is not pending")
-	}
-	now := time.Now()
-	account.SupplierEditRequestStatus = SupplierEditRequestStatusRejected
-	account.SupplierEditRequestReviewNote = strings.TrimSpace(reviewNote)
-	account.SupplierEditRequestReviewedAt = &now
-	account.SupplierEditRequestReviewedBy = &reviewerID
-	if err := s.accountRepo.Update(ctx, account); err != nil {
-		return nil, err
-	}
-	return account, nil
 }
 
 func (s *SupplierService) GetUsageSummary(ctx context.Context, userID int64) (*SupplierUsageSummary, error) {

@@ -612,10 +612,6 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(false))
 	case "dispatch":
 		q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(true))
-	case "review":
-		q.Where(dbaccount.ApprovalStatusNEQ(service.AccountApprovalStatusApproved))
-	case "edit":
-		q.Where(dbaccount.SupplierEditRequestStatusEQ("pending"))
 	}
 	if filter.Platform != "" {
 		q.Where(dbaccount.PlatformEQ(filter.Platform))
@@ -691,11 +687,6 @@ func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pag
 		q = q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(false))
 	case "dispatch":
 		q = q.Where(dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved), dbaccount.SchedulableEQ(true))
-	case "pending":
-		q = q.Where(dbaccount.Or(
-			dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusPending),
-			dbaccount.SupplierEditRequestStatusEQ(service.SupplierEditRequestStatusPending),
-		))
 	default:
 		if filters.ApprovalStatus != "" {
 			if filters.ApprovalStatus == service.AccountApprovalStatusPending {

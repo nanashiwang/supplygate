@@ -18,7 +18,6 @@ type supplierApprovalAccountRepo struct {
 	boundAccountID int64
 	boundGroupIDs  []int64
 	bindCalls      int
-	pricingID      int64
 }
 
 func (r *supplierApprovalAccountRepo) GetByID(ctx context.Context, id int64) (*Account, error) {
@@ -28,17 +27,6 @@ func (r *supplierApprovalAccountRepo) GetByID(ctx context.Context, id int64) (*A
 	cp := *r.account
 	cp.GroupIDs = append([]int64(nil), r.account.GroupIDs...)
 	return &cp, nil
-}
-
-func (r *supplierApprovalAccountRepo) ReviewSupply(ctx context.Context, account *Account, pricingID int64) error {
-	r.pricingID = pricingID
-	if err := r.Update(ctx, account); err != nil {
-		return err
-	}
-	if account.ApprovalStatus == AccountApprovalStatusApproved {
-		return r.BindGroups(ctx, account.ID, account.GroupIDs)
-	}
-	return nil
 }
 
 func (r *supplierApprovalAccountRepo) Update(ctx context.Context, account *Account) error {
@@ -133,177 +121,6 @@ func supplierApprovalAccount(platform string) *Account {
 	}
 }
 
-func supplierApprovalPendingRevision(accountID int64) *SupplierAccountPricingRevision {
-	return &SupplierAccountPricingRevision{
-		ID:           101,
-		AccountID:    accountID,
-		SupplierID:   99,
-		RevisionKind: SupplierPricingRevisionKindInitial,
-		Status:       SupplierPricingRevisionStatusPending,
-	}
-}
-
-func TestApproveAccount_DefaultGroupByPlatform(t *testing.T) {
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierID := int64(99)
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		active: []Group{
-			{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-		},
-		byPlatform: map[string][]Group{
-			PlatformOpenAI: {
-				{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-				{ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard},
-			},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
-
-	require.NoError(t, err)
-	require.Equal(t, []int64{2}, out.GroupIDs)
-	require.Equal(t, []string{PlatformOpenAI}, groupRepo.listPlatformCalls)
-	require.NotNil(t, accountRepo.updated)
-	require.Equal(t, AccountApprovalStatusApproved, accountRepo.updated.ApprovalStatus)
-	require.True(t, accountRepo.updated.Schedulable)
-	require.Equal(t, []int64{2}, accountRepo.updated.GroupIDs)
-	require.Equal(t, 1, accountRepo.bindCalls)
-	require.Equal(t, int64(7), accountRepo.boundAccountID)
-	require.Equal(t, []int64{2}, accountRepo.boundGroupIDs)
-	require.Equal(t, supplierRepo.pending.ID, accountRepo.pricingID)
-}
-
-func TestApproveAccount_DefaultAnthropicGroupUsesFirstSortedStandardGroup(t *testing.T) {
-	account := supplierApprovalAccount(PlatformAnthropic)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierID := int64(99)
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		byPlatform: map[string][]Group{
-			PlatformAnthropic: {
-				{ID: 8, Name: "Acme Anthropic", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID, SortOrder: 0},
-				{ID: 1, Name: "default", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, SortOrder: 1},
-				{ID: 3, Name: "Claude 系列-余额", Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, SortOrder: 0},
-			},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
-
-	require.NoError(t, err)
-	require.Equal(t, []int64{3}, out.GroupIDs)
-	require.Equal(t, []int64{3}, accountRepo.boundGroupIDs)
-}
-
-func TestApproveAccount_FallsBackToSupplierGroupWhenNoUnifiedPoolExists(t *testing.T) {
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierID := int64(99)
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		active: []Group{
-			{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-		},
-		byPlatform: map[string][]Group{
-			PlatformOpenAI: {
-				{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-			},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
-
-	require.NoError(t, err)
-	require.Equal(t, []int64{8}, out.GroupIDs)
-	require.Equal(t, []int64{8}, accountRepo.boundGroupIDs)
-}
-
-func TestApproveAccount_AllowsAdminSelectedUnifiedPlatformGroups(t *testing.T) {
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierID := int64(99)
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		byID: map[int64]*Group{
-			10: {ID: 10, Name: "OpenAI Unified Pool", Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard},
-			2:  {ID: 2, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription, SupplierProfileID: &supplierID},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{GroupIDs: []int64{10, 2, 10}})
-
-	require.NoError(t, err)
-	require.Equal(t, []int64{10, 2}, out.GroupIDs)
-	require.Equal(t, []int64{10, 2}, accountRepo.boundGroupIDs)
-	require.Equal(t, []int64{10, 2}, groupRepo.getByIDCalls)
-}
-
-func TestApproveAccount_RejectsMismatchedPlatformGroup(t *testing.T) {
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierID := int64(99)
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: supplierID, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		byID: map[int64]*Group{
-			9: {ID: 9, Platform: PlatformAnthropic, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{GroupIDs: []int64{9}})
-
-	require.Nil(t, out)
-	require.ErrorContains(t, err, "SUPPLIER_GROUP_INVALID")
-	require.Nil(t, accountRepo.updated)
-	require.Zero(t, accountRepo.bindCalls)
-}
-
-func TestApproveAccount_NoDefaultGroupFailsWithoutMutation(t *testing.T) {
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accountRepo := &supplierApprovalAccountRepo{account: account}
-	supplierRepo := &supplierApprovalSupplierRepo{
-		pending: supplierApprovalPendingRevision(account.ID),
-		profile: &SupplierProfile{ID: 99, CompanyName: "Acme", Status: SupplierStatusApproved},
-	}
-	groupRepo := &supplierApprovalGroupRepo{
-		byPlatform: map[string][]Group{
-			PlatformOpenAI: {
-				{ID: 8, Platform: PlatformOpenAI, Status: StatusActive, SubscriptionType: SubscriptionTypeSubscription},
-			},
-		},
-	}
-
-	out, err := newSupplierApprovalService(accountRepo, supplierRepo, groupRepo).
-		ApproveAccount(context.Background(), account.ID, 501, SupplierAccountApprovalInput{})
-
-	require.Nil(t, out)
-	require.ErrorIs(t, err, ErrSupplierDefaultGroupMissing)
-	require.Nil(t, accountRepo.updated)
-	require.Zero(t, accountRepo.bindCalls)
-	require.Zero(t, accountRepo.pricingID)
-}
-
 func TestReviewProfile_ApprovedEnsuresMarketplaceGroups(t *testing.T) {
 	supplierID := int64(99)
 	reviewerID := int64(501)
@@ -396,28 +213,4 @@ func (r *supplierApprovalGroupRepo) BindAccountsToGroup(context.Context, int64, 
 }
 func (r *supplierApprovalGroupRepo) UpdateSortOrders(context.Context, []GroupSortOrderUpdate) error {
 	return nil
-}
-
-func TestSupplyReviewRequiresPendingUnexpiredApplication(t *testing.T) {
-	ctx := context.Background()
-	account := supplierApprovalAccount(PlatformOpenAI)
-	accounts := &supplierApprovalAccountRepo{account: account}
-	svc := newSupplierApprovalService(accounts, &supplierApprovalSupplierRepo{pending: supplierApprovalPendingRevision(account.ID)}, &supplierApprovalGroupRepo{})
-	account.ApprovalStatus = AccountApprovalStatusApproved
-	_, err := svc.ApproveAccount(ctx, account.ID, 501, SupplierAccountApprovalInput{})
-	require.ErrorIs(t, err, ErrSupplyReviewChanged)
-	_, err = svc.RejectAccount(ctx, account.ID, 501, "duplicate")
-	require.ErrorIs(t, err, ErrSupplyReviewChanged)
-	account.ApprovalStatus = AccountApprovalStatusPending
-	expired := time.Now().Add(-time.Hour)
-	account.ExpiresAt = &expired
-	_, err = svc.ApproveAccount(ctx, account.ID, 501, SupplierAccountApprovalInput{})
-	require.Error(t, err)
-	require.Nil(t, accounts.updated)
-	rejected, err := svc.RejectAccount(ctx, account.ID, 501, "授权到期")
-	require.NoError(t, err)
-	require.Equal(t, AccountApprovalStatusRejected, rejected.ApprovalStatus)
-	require.False(t, rejected.Schedulable)
-	require.Equal(t, int64(101), accounts.pricingID)
-	require.Zero(t, accounts.bindCalls)
 }

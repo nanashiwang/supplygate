@@ -12,13 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSupplySubmissionAndReviewAreAtomic(t *testing.T) {
+func TestSupplySubmissionAndWithdrawalAreAtomic(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)
 	accounts := newAccountRepositoryWithSQL(client, integrationDB, nil)
 	suppliers := NewSupplierRepository(client, integrationDB)
 	owner := mustCreateUser(t, client, &service.User{})
-	operator := mustCreateUser(t, client, &service.User{Role: service.RoleAdmin})
 	require.NoError(t, suppliers.CreateWorkspaceIfMissing(ctx, owner.ID))
 	require.NoError(t, suppliers.CreateWorkspaceIfMissing(ctx, owner.ID))
 	profile, err := suppliers.GetProfileByUserID(ctx, owner.ID)
@@ -35,7 +34,8 @@ func TestSupplySubmissionAndReviewAreAtomic(t *testing.T) {
 	grant := &service.Account{
 		Name: "submission", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 		OwnerType: service.AccountOwnerTypeSupplier, SupplierID: &profile.ID, Status: service.StatusActive,
-		ApprovalStatus: service.AccountApprovalStatusPending, Concurrency: 1, Priority: 50,
+		ApprovalStatus: service.AccountApprovalStatusApproved, Schedulable: true, GroupIDs: []int64{group.ID},
+		Concurrency: 1, Priority: 50,
 		Credentials: map[string]any{"test": true}, SupportedModels: []string{"test-model"},
 	}
 	pricing := &service.SupplierAccountPricingRevision{
@@ -53,34 +53,10 @@ func TestSupplySubmissionAndReviewAreAtomic(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, otherOwner)
 
-	original, err := accounts.GetByID(ctx, grant.ID)
-	require.NoError(t, err)
-	stale := *original
-	now := time.Now()
-	original.ApprovalStatus = service.AccountApprovalStatusApproved
-	original.ApprovedBy, original.ApprovedAt = &operator.ID, &now
-	original.Schedulable = true
-	original.GroupIDs = []int64{group.ID}
-	// Failure after the account and mapping writes must leave both untouched.
-	broken := *original
-	require.Error(t, accounts.ReviewSupply(ctx, &broken, pricing.ID+1000000000))
-	after, err := accounts.GetByID(ctx, grant.ID)
-	require.NoError(t, err)
-	require.False(t, after.Schedulable)
-	require.Empty(t, after.GroupIDs)
-	require.Equal(t, service.AccountApprovalStatusPending, after.ApprovalStatus)
-	require.NoError(t, accounts.ReviewSupply(ctx, original, pricing.ID))
 	approved, err := accounts.GetByID(ctx, grant.ID)
 	require.NoError(t, err)
 	require.True(t, approved.Schedulable)
 	require.Equal(t, []int64{group.ID}, approved.GroupIDs)
-	revision, err := suppliers.GetPricingRevisionByID(ctx, pricing.ID)
-	require.NoError(t, err)
-	require.Equal(t, service.SupplierPricingRevisionStatusApproved, revision.Status)
-	require.NotNil(t, revision.EffectiveAt)
-	stale.ApprovalStatus = service.AccountApprovalStatusRejected
-	stale.ApprovedBy, stale.ApprovedAt = &operator.ID, &now
-	require.ErrorIs(t, accounts.ReviewSupply(ctx, &stale, pricing.ID), service.ErrSupplyReviewChanged)
 	require.ErrorIs(t, accounts.WithdrawSupply(ctx, grant.ID, profile.ID+1), service.ErrSupplierAccountDenied)
 	require.NoError(t, accounts.WithdrawSupply(ctx, grant.ID, profile.ID))
 	var wiped bool

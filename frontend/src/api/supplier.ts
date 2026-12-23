@@ -455,11 +455,6 @@ export const supplierAPI = {
     return normalizeSupplierPricingRevision(data)
   },
 
-  async requestAccountEdit(id: number, reason: string): Promise<Account> {
-    const { data } = await apiClient.post<Account>(`/supplier/accounts/${id}/edit-request`, { reason })
-    return data
-  },
-
   async usageSummary(): Promise<SupplierUsageSummary> {
     const { data } = await apiClient.get<SupplierUsageSummary>('/supplier/usage/summary')
     return data

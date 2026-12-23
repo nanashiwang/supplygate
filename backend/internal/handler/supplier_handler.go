@@ -299,31 +299,6 @@ func (h *SupplierHandler) WithdrawAccount(c *gin.Context) {
 	response.Success(c, gin.H{"withdrawn": true})
 }
 
-func (h *SupplierHandler) RequestAccountEdit(c *gin.Context) {
-	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok {
-		response.Unauthorized(c, "Unauthorized")
-		return
-	}
-	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || accountID <= 0 {
-		response.BadRequest(c, "invalid account id")
-		return
-	}
-	var req struct {
-		Reason string `json:"reason"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-	account, err := h.supplierService.RequestAccountEdit(c.Request.Context(), subject.UserID, accountID, req.Reason)
-	if response.ErrorFrom(c, err) {
-		return
-	}
-	response.Success(c, dto.AccountFromService(account))
-}
-
 func (h *SupplierHandler) ListPricingRevisions(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
