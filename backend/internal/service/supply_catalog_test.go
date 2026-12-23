@@ -237,6 +237,44 @@ func TestSupplyCatalogSingleSubscriptionRequiresReview(t *testing.T) {
 	require.True(t, in.requireReview)
 }
 
+func TestSupplyCatalogGPTSubscriptionNeedsOwnPublishedRate(t *testing.T) {
+	ctx := t.Context()
+	s, _ := sampleCatalog()
+	api := sampleQuote()
+	api.Channel, api.Model = "OpenAI", "gpt-5-mini"
+	gpt := api
+	gpt.Mode, gpt.Channel, gpt.Discount, gpt.Enabled = SupplyModeSubscription, "GPT", nil, false
+	rev := submitCatalog(t, s, 0, api, gpt)
+	request := SupplierAccountInput{
+		Name: "GPT", Type: AccountTypeAPIKey, Platform: PlatformOpenAI, Authorized: true,
+		ConnectionKind: "api", SupplyMode: gpt.Mode, SupplyChannel: gpt.Channel, CatalogRevision: rev,
+		SupportedModels: []string{gpt.Model}, Credentials: map[string]any{"base_url": gpt.BaseURL, "api_key": "fixture-only"},
+	}
+	require.ErrorIs(t, s.prepareSupplyInput(ctx, 1, &request), ErrSupplyQuoteUnavailable)
+	gpt.Enabled = true
+	draft, err := s.SaveSupplyDraft(ctx, rev, []SupplyQuote{api, gpt})
+	require.NoError(t, err)
+	_, err = s.PublishSupplyCatalog(ctx, draft.Revision)
+	require.Error(t, err, "an API price must never substitute for a missing subscription rate")
+
+	gpt.Discount = floatPtr(0.3725)
+	draft, err = s.SaveSupplyDraft(ctx, draft.Revision, []SupplyQuote{api, gpt})
+	require.NoError(t, err)
+	market, err := s.SupplyMarket(ctx)
+	require.NoError(t, err)
+	require.Len(t, market.Offers, 1)
+	require.Equal(t, api.Discount, market.Offers[0].Discount)
+	published, err := s.PublishSupplyCatalog(ctx, draft.Revision)
+	require.NoError(t, err)
+	request.CatalogRevision = published.PublishedRevision
+	require.NoError(t, s.prepareSupplyInput(ctx, 1, &request))
+	require.True(t, request.requireReview)
+	idx, err := s.settingService.supplyPrices(ctx)
+	require.NoError(t, err)
+	require.Equal(t, api.Discount, idx.findAccountOffer(quotedAccount(api), api.Model).Discount)
+	require.Equal(t, gpt.Discount, idx.findAccountOffer(quotedAccount(gpt), gpt.Model).Discount)
+}
+
 func TestSupplyCatalogBindsModeChannelAndConsent(t *testing.T) {
 	ctx := t.Context()
 	s, _ := sampleCatalog()

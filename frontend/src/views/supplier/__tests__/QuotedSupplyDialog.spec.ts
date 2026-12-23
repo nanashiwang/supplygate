@@ -46,8 +46,10 @@ describe('按渠道接入供给', () => {
     if (mode === 'subscription') {
       expect(wrapper.text().match(/62\.50%/g)).toHaveLength(1)
       expect(wrapper.text()).toContain('market.review')
+      expect(wrapper.text()).toContain('market.openAISubscriptionHint')
     } else {
       expect(wrapper.text().match(/62\.5%/g)).toHaveLength(2)
+      expect(wrapper.text()).not.toContain('market.openAISubscriptionHint')
     }
     const checks = wrapper.findAll('input[type="checkbox"]')
     await wrapper.get('input[type="password"]').setValue('dedicated-fixture')

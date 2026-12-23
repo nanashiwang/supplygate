@@ -131,6 +131,7 @@ export default {
     authorize: 'Authorize with Google',
     key: 'Dedicated subscription API credential',
     keyHint: 'Use only a dedicated API key for this endpoint. Never submit passwords, cookies or login tokens.',
+    openAISubscriptionHint: 'Use a dedicated OpenAI API credential authorized for platform routing and settlement. Never submit ChatGPT passwords, cookies or session tokens.',
     destination: 'Endpoint',
     name: 'Account name',
     models: 'Allowed models',

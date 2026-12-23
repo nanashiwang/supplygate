@@ -26,7 +26,9 @@
           <label v-if="quote.auth === 'key'" class="block">{{ t(quote.mode === 'api' ? 'market.api' : 'market.key') }}
             <input v-model="secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
               class="input mt-1" minlength="8" maxlength="1024" required>
-            <span class="workspace-caption mt-1 block leading-5">{{ t('market.keyHint') }}</span>
+            <span class="workspace-caption mt-1 block leading-5">
+              {{ t(quote.mode === 'subscription' && quote.platform === 'openai' ? 'market.openAISubscriptionHint' : 'market.keyHint') }}
+            </span>
           </label>
           <div>
             <div class="mb-2 flex items-center justify-between">

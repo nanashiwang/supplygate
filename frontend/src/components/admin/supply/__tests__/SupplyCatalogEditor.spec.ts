@@ -17,6 +17,11 @@ const api: SupplyQuote = {
 }
 const subscription: SupplyQuote = { ...api, mode: 'subscription', condition: 'Pro', discount: 0.2381 }
 const draft = { ...subscription, reference_cny: 1.6, reference_unit: 'USD' as const }
+const gpt: SupplyQuote = {
+  ...api, mode: 'subscription', channel: 'GPT', platform: 'openai', model: 'gpt-5-mini',
+  base_url: 'https://api.openai.com/v1', discount: null, issue: '请核对美元折扣', enabled: false
+}
+const openAI = { platform: 'openai' as const, base_url: gpt.base_url, official: true }
 const incomplete = { ...api, channel: 'B', model: '', enabled: false, issue: '待指定模型' }
 const book: SupplyCatalog = {
   revision: 5, published_revision: 5, live: [subscription, api], draft: [incomplete, api, draft],
@@ -44,6 +49,50 @@ afterEach(() => {
 })
 
 describe('管理员定价设置', () => {
+  it('从生效页给新订阅类型定价，比例留空，只勾选已匹配的型号，保存后仍须手动发布', async () => {
+    const other = { ...gpt, model: 'gpt-4o' }
+    const noBase = { ...gpt, base: undefined, model: 'gpt-missing' }
+    const noEndpoint = { ...gpt, model: 'gpt-unknown', base_url: 'https://other.example' }
+    const current = { ...api, channel: gpt.channel, model: gpt.model }
+    const rows = [gpt, other, noBase, noEndpoint]
+    const { wrapper, button, save, publish } = await open({
+      ...book, endpoints: [openAI], live: [current], draft: [current, ...rows]
+    })
+    expect(wrapper.find('table[aria-label="订阅账号"]').exists()).toBe(false)
+    await button('官方 API Key 1').trigger('click')
+    expect(wrapper.text()).not.toContain('设置 GPT 订阅价格')
+    await button('订阅账号 0').trigger('click')
+    await button('设置 GPT 订阅价格').trigger('click')
+    const rate = wrapper.get<HTMLInputElement>('#quote-form input[type=number]')
+    expect(rate.element.value).toBe('')
+    expect(wrapper.get('#quote-form').text()).toContain('2 个型号')
+    expect(wrapper.get<HTMLInputElement>('#quote-form input[type=checkbox]').element.checked).toBe(true)
+    await wrapper.get('#quote-form').trigger('submit')
+    expect(wrapper.find('#quote-form').exists()).toBe(true)
+    await rate.setValue('37.25')
+    await wrapper.get('#quote-form').trigger('submit')
+    expect(button('发布报价').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('tbody').text()).toContain('37.25%')
+    save.mockResolvedValue(book)
+    await button('保存草稿').trigger('click')
+    expect(save).toHaveBeenCalledWith(5, [current, ...rows.map((q, i) => ({
+      ...q, discount: 0.3725, issue: undefined, enabled: i < 2
+    }))])
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  it('在草稿中可以只填比例，不勾选任何型号', async () => {
+    const { wrapper, button, save } = await open({ ...book, endpoints: [openAI], live: [], draft: [gpt] })
+    expect(wrapper.get('tbody').text()).toContain('待定价')
+    await button('编辑').trigger('click')
+    await wrapper.get('#quote-form input[type=number]').setValue('35')
+    await wrapper.get('#quote-form input[type=checkbox]').setValue(false)
+    await wrapper.get('#quote-form').trigger('submit')
+    save.mockResolvedValue(book)
+    await button('保存草稿').trigger('click')
+    expect(save).toHaveBeenCalledWith(5, [expect.objectContaining({ discount: 0.35, enabled: false })])
+  })
+
   it('优先显示生效报价，可切换两种接入方式，查看和取消编辑不写入', async () => {
     const { wrapper, button, save, publish } = await open()
     expect(button('当前生效 2').attributes('aria-pressed')).toBe('true')
@@ -110,6 +159,7 @@ describe('管理员定价设置', () => {
     await wrapper.get('input[type=search]').setValue('model-2')
     await button('编辑').trigger('click')
     expect(wrapper.get('#quote-form').text()).toContain('3 个型号')
+    expect(wrapper.find('#quote-form input[type=checkbox]').exists()).toBe(false)
     await wrapper.get('#quote-form input[type=number]').setValue('61.01')
     await wrapper.get('#quote-form').trigger('submit')
     expect(wrapper.get('tbody').text()).toContain('61.01%')

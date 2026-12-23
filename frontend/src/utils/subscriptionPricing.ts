@@ -11,7 +11,7 @@ export function subscriptionSeries<T extends SupplyQuote>(quotes: T[]) {
     else groups.set(q.channel, [q])
   }
   return Array.from(groups, ([name, models]) => ({
-    name, models, discount: uniformRate(models)
+    name, models, discount: uniformRate(models), unpriced: models.every(q => q.discount == null)
   }))
 }
 

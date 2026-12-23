@@ -5,10 +5,17 @@
         <input v-model.number="percent" class="input mt-1" type="number" min="0.01" max="100" step="0.01" required>
       </label>
       <p v-if="discount" class="font-medium text-emerald-700 dark:text-emerald-400">每消耗 $1.00，结算 {{ priceUSD(discount) }}</p>
-      <p v-if="!initial" class="workspace-caption">当前比例不一致或尚未填写，请为此类型统一设置。</p>
+      <p v-if="models[0].platform === 'openai'" class="workspace-caption">
+        仅限获准供平台调度和结算的专用 API 凭证。个人 ChatGPT 登录仅用于身份验证。
+      </p>
+      <label v-if="eligibleCount" class="flex items-start gap-2">
+        <input v-model="selectEligible" type="checkbox" class="mt-0.5 rounded">
+        同时勾选已匹配接口和基价的 {{ eligibleCount }} 个型号
+      </label>
+      <p v-else-if="!initial" class="workspace-caption">当前比例不一致或尚未填写，请为此类型统一设置。</p>
       <p v-if="models.length === 1 && models[0].reference_cny" class="workspace-caption">表内参考价 {{ models[0].reference_cny }} 元人民币</p>
       <p class="workspace-description">
-        {{ restoring ? '将恢复至草稿，' : '' }}统一调整该类型的 {{ models.length }} 个型号，保留各自的官方基价和启用状态。保存草稿并发布后生效。
+        {{ restoring ? '将恢复至草稿，' : '' }}该比例适用于 {{ models.length }} 个型号，各自的官方基价保持不变。保存草稿并发布后生效。
       </p>
     </form>
     <template #footer>
@@ -24,12 +31,13 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import { priceUSD, type SupplyQuote } from '@/api/supplyCatalog'
 import { uniformRate } from '@/utils/subscriptionPricing'
 
-const props = defineProps<{ models: SupplyQuote[]; restoring: boolean }>()
-const emit = defineEmits<{ close: []; save: [rate: number] }>()
+const props = defineProps<{ models: SupplyQuote[]; restoring: boolean; eligibleCount: number }>()
+const emit = defineEmits<{ close: []; save: [rate: number, selectEligible: boolean] }>()
 const initial = uniformRate(props.models)
+const selectEligible = ref(props.eligibleCount > 0)
 const percent = ref<number | string>(initial ? Number((initial * 100).toFixed(2)) : '')
 const discount = computed(() => Math.round(Number(percent.value) * 100) / 10000)
 function apply() {
-  if (discount.value > 0 && discount.value <= 1) emit('save', discount.value)
+  if (discount.value > 0 && discount.value <= 1) emit('save', discount.value, selectEligible.value)
 }
 </script>

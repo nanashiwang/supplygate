@@ -50,6 +50,11 @@
           </select>
           <input v-model.trim="search" type="search" class="input min-w-0 flex-1 basis-44" aria-label="搜索报价" :placeholder="mode === 'subscription' ? '搜索订阅类型或型号' : '搜索类型、渠道、模型或条件'">
         </div>
+        <div v-if="unpricedShortcuts.length" class="workspace-tools">
+          <span class="workspace-caption">待定价</span>
+          <button v-for="group in unpricedShortcuts" :key="group.name" class="btn btn-secondary btn-sm"
+            :disabled="busy" @click="editRate(group.models)">设置 {{ group.name }} 订阅价格</button>
+        </div>
         <div v-if="!live" class="workspace-tools text-xs">
           <span class="workspace-caption">已勾选 {{ enabled.length }} 条型号明细 · 待补充 {{ unresolved }} 条</span>
           <span v-if="invalidEnabled" class="text-amber-600">已勾选 {{ invalidEnabled }} 条待补充报价，请核对</span>
@@ -67,7 +72,7 @@
               <tr v-for="group in visibleSeries" :key="group.name">
                 <td class="channel font-medium">{{ group.name }}</td>
                 <td class="font-semibold tabular-nums" data-label="结算比例">
-                  {{ group.discount ? subscriptionPercent(group.discount) : '待统一' }}
+                  {{ group.discount ? subscriptionPercent(group.discount) : group.unpriced ? '待定价' : '待统一' }}
                 </td>
                 <td class="tabular-nums" data-label="每消耗 $1">{{ group.discount ? priceUSD(group.discount) : '—' }}</td>
                 <td class="model">
@@ -151,13 +156,13 @@
             </tbody>
           </table>
         </div>
-        <p v-if="!filtered.length && !visibleSeries.length" class="workspace-caption py-8 text-center">
+        <p v-if="!filtered.length && !visibleSeries.length && !unpricedShortcuts.length" class="workspace-caption py-8 text-center">
           {{ rows.length ? '没有符合筛选条件的报价' : live ? '暂无已发布报价' : '新增订阅报价，或导入 API 模型报价' }}
         </p>
         <Pagination v-if="filtered.length > size" v-model:page="page" :page-size="size" :total="filtered.length" :show-page-size-selector="false" />
       </template>
     </div>
-    <SubscriptionRateDialog v-if="rateEdit" :models="rateEdit.models" :restoring="rateEdit.restoring"
+    <SubscriptionRateDialog v-if="rateEdit" :models="rateEdit.models" :restoring="rateEdit.restoring" :eligible-count="rateEdit.eligible.length"
       @close="rateEdit = undefined" @save="applyRate" />
     <QuoteEditor v-if="editing && catalog" :catalog="catalog" :quote="editing.quote" :creating="editing.index < 0"
       @close="editing = undefined" @save="apply" @remove="remove" />
@@ -212,7 +217,7 @@ const notice = ref('')
 const file = ref<HTMLInputElement>()
 const pending = ref<{ rows: SupplyQuote[]; skipped: number }>()
 const editing = ref<{ index: number; quote: SupplyQuote }>()
-const rateEdit = ref<{ models: SupplyQuote[]; restoring: boolean }>()
+const rateEdit = ref<{ models: SupplyQuote[]; restoring: boolean; eligible: SupplyQuote[] }>()
 const publishing = ref(false)
 const mode = ref<SupplyMode | ''>('')
 const channel = ref('')
@@ -237,6 +242,12 @@ function matches(q: SupplyQuote) {
 }
 // A search hit selects the entire series. Filters must never narrow a rate edit.
 const visibleSeries = computed(() => series.value.filter(group => group.models.some(matches)))
+// Keep drafts separate from live prices and offer a shortcut only for new types.
+const unpricedSeries = computed(() => {
+  const published = new Set(subscriptionSeries(catalog.value?.live || []).map(group => group.name.toLowerCase()))
+  return subscriptionSeries(catalog.value?.draft || []).filter(group => group.unpriced && !published.has(group.name.toLowerCase()))
+})
+const unpricedShortcuts = computed(() => live.value ? unpricedSeries.value.filter(group => group.models.some(matches)) : [])
 const filtered = computed(() => rows.value.map((q, index) => ({ q, index })).filter(({ q }) => q.mode === 'api' && matches(q)))
 const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
 const availableOnPage = computed(() => visible.value.filter(({ q }) => !q.enabled && !issue(q)))
@@ -322,19 +333,24 @@ function showDraft(q: SupplyQuote) {
 }
 
 function editRate(models: SupplyQuote[]) {
-  if (!catalog.value) return
-  const draft = catalog.value.draft.filter(q => q.mode === 'subscription' && q.channel === models[0].channel)
-  if (live.value && new Set(draft.map(key)).size !== draft.length) {
+  const book = catalog.value
+  if (!book) return
+  const draft = book.draft.filter(q => q.mode === 'subscription' && q.channel === models[0].channel)
+  const duplicate = new Set(draft.map(key)).size !== draft.length
+  if (live.value && duplicate) {
     showDraft(draft[0])
     error.value = '同一订阅类型的同一型号有多条草稿，请先核对。'
     return
   }
-  rateEdit.value = { models: draft.length ? draft : models, restoring: !draft.length }
+  const firstRate = !duplicate && draft.every(q => !q.enabled) && unpricedSeries.value.some(group => group.name === models[0].channel)
+  const eligible = firstRate ? draft.filter(q => q.model && (q.manual || q.base) && q.base_url &&
+    (q.auth === 'project' ? book.project_ready : book.endpoints.some(ep => ep.platform === q.platform && ep.base_url === q.base_url))) : []
+  rateEdit.value = { models: draft.length ? draft : models, restoring: !draft.length, eligible }
 }
 
-function applyRate(discount: number) {
+function applyRate(discount: number, selectEligible: boolean) {
   if (!catalog.value || !rateEdit.value) return
-  const { models, restoring } = rateEdit.value
+  const { models, restoring, eligible } = rateEdit.value
   // Never mutate live rows, including when restoring a removed series.
   if (restoring) {
     catalog.value.draft.unshift(...models.map(q => ({ ...q, discount })))
@@ -342,6 +358,9 @@ function applyRate(discount: number) {
     for (const q of models) {
       if (!q.discount) delete q.issue
       q.discount = discount
+    }
+    if (selectEligible) {
+      for (const q of eligible) q.enabled = true
     }
   }
   rateEdit.value = undefined

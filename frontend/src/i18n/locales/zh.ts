@@ -131,6 +131,7 @@ export default {
     authorize: '前往 Google 授权',
     key: '订阅专用 API 凭证',
     keyHint: '只填写该接口的专用 API 密钥。请勿提交登录密码、Cookie 或个人会话令牌。',
+    openAISubscriptionHint: '仅填写获准供平台调度和结算的 OpenAI 专用 API 凭证。请勿提交 ChatGPT 密码、Cookie 或个人会话令牌。',
     destination: '调用地址',
     name: '账号备注',
     models: '可调用模型',
