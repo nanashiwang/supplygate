@@ -83,7 +83,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Activity, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database,
-  KeyRound, Layers, ListChecks, MessageSquareText, Radio, ReceiptText, Server,
+  KeyRound, Layers, ListChecks, MessageSquareText, ReceiptText, Server,
   Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -136,7 +136,6 @@ const expandedGroups = ref<Set<string>>(new Set())
 // Public-settings flags go through the registry in utils/featureFlags.ts,
 // which handles the opt-in vs opt-out fallback when settings haven't loaded
 // yet. Admin-only flags (not in public settings) stay inline below.
-const flagChannelMonitor = makeSidebarFlag(FeatureFlags.channelMonitor)
 const flagRiskControl = makeSidebarFlag(FeatureFlags.riskControl)
 const flagOpsMonitoring = () => adminSettingsStore.opsMonitoringEnabled
 const flagAdminPayment = () => adminSettingsStore.paymentEnabled
@@ -173,7 +172,6 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartColumn, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersRound, hideInSimpleMode: true },
-    { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: Radio, featureFlag: flagChannelMonitor, hideInSimpleMode: true },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: Database },
     { path: '/admin/supplier-settlements', label: t('workspace.settlements'), icon: CreditCard, hideInSimpleMode: true },
     { path: '/admin/tickets', label: t('workspace.tickets'), icon: MessageSquareText },
@@ -273,7 +271,7 @@ const sections = computed(() => {
       '/admin/pricing', '/admin/suppliers', '/admin/users', '/admin/tickets'
     ]),
     section(t('workspace.capacityGroup'), [
-      '/keys', '/admin/accounts', '/admin/channels/monitor', '/admin/usage',
+      '/keys', '/admin/accounts', '/admin/usage',
       '/admin/platform-stats', '/admin/ops', '/admin/proxies'
     ]),
     section(t('workspace.billingGroup'), [

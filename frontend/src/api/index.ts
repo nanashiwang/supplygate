@@ -19,7 +19,6 @@ export { userGroupsAPI } from './groups'
 export { userChannelsAPI } from './channels'
 export { totpAPI } from './totp'
 export { default as announcementsAPI } from './announcements'
-export { channelMonitorUserAPI } from './channelMonitor'
 export { supplierAPI } from './supplier'
 export type { SupplierProfile, SupplierProfileInput, SupplierAccountInput, SupplierUsageSummary, SupplierStatus, SupplierSettlementStatement, SupplierSettlementStatus } from './supplier'
 

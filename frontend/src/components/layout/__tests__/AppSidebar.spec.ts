@@ -70,14 +70,17 @@ describe('管理员导航', () => {
     sidebar.unmount()
   })
 
-  it('在运营菜单直接提供定价设置，网关配置移出侧栏，保留渠道监控', () => {
-    const admin = componentSource.split('const adminNavItems =')[1]
-    expect(admin).toContain("path: '/admin/pricing', label: t('workspace.pricing')")
-    expect(admin).toContain("'/admin/pricing', '/admin/suppliers'")
-    expect(admin).not.toContain("'/admin/groups'")
-    expect(admin).not.toContain("'/admin/channels'")
-    expect(admin).not.toContain("'/admin/channels/pricing'")
-    expect(admin).toContain("path: '/admin/channels/monitor'")
+  it('保留运营监控和定价设置，侧栏不显示渠道监控或网关配置', async () => {
+    const sidebar = await renderSidebar('admin')
+    const links = sidebar.findAll('nav a').map(link => link.attributes('href'))
+    expect(sidebar.get('a[href="/admin/pricing"]').text()).toBe('定价设置')
+    expect(links.indexOf('/admin/suppliers')).toBe(links.indexOf('/admin/pricing') + 1)
+    expect(links).toContain('/admin/ops')
+    expect(links).not.toContain('/admin/groups')
+    expect(links).not.toContain('/admin/channels')
+    expect(links).not.toContain('/admin/channels/pricing')
+    expect(links).not.toContain('/admin/channels/monitor')
+    sidebar.unmount()
   })
 })
 

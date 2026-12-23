@@ -406,6 +406,7 @@ function mountView() {
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
+        RouterLink: true,
         Select: SelectStub,
         Toggle: ToggleStub,
         Icon: true,
@@ -452,7 +453,7 @@ async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
   await flushPromises();
 }
 
-describe("admin SettingsView payment visible method controls", () => {
+describe("admin SettingsView payment and feature controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
@@ -529,6 +530,26 @@ describe("admin SettingsView payment visible method controls", () => {
     });
     fetchPublicSettings.mockResolvedValue(undefined);
     adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it("ignores retired channel checks while preserving available channels", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      channel_monitor_enabled: true,
+      channel_monitor_default_interval_seconds: 120,
+      available_channels_enabled: true,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("admin.settings.features.channelMonitor");
+    expect(wrapper.text()).toContain("admin.settings.features.availableChannels.title");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const saved = updateSettings.mock.calls[0][0];
+    expect(saved).not.toHaveProperty("channel_monitor_enabled");
+    expect(saved).not.toHaveProperty("channel_monitor_default_interval_seconds");
+    expect(saved.available_channels_enabled).toBe(true);
   });
 
   it("does not render legacy visible payment method controls", async () => {

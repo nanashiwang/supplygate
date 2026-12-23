@@ -71,6 +71,14 @@ describe('supplier routes', () => {
     }
   })
 
+  it('removes channel monitoring pages and preserves admin operations monitoring', async () => {
+    const { default: router } = await import('@/router')
+    const paths = router.getRoutes().map(record => record.path)
+    expect(paths).not.toContain('/admin/channels/monitor')
+    expect(paths).not.toContain('/monitor')
+    expect(router.resolve('/admin/ops').meta.requiresAdmin).toBe(true)
+  })
+
   it('reserves supply pricing and the original gateway tools for signed-in admins', async () => {
     const { default: router } = await import('@/router')
     for (const path of ['/admin/pricing', '/admin/suppliers?tab=pricing', '/admin/groups', '/admin/channels/pricing']) {
