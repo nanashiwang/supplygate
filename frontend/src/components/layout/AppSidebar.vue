@@ -141,8 +141,12 @@ const flagRiskControl = makeSidebarFlag(FeatureFlags.riskControl)
 const flagOpsMonitoring = () => adminSettingsStore.opsMonitoringEnabled
 const flagAdminPayment = () => adminSettingsStore.paymentEnabled
 
+const platformUsageItem = computed<NavItem>(() => ({
+  path: '/platform-usage', label: t('platformUsage.title'), icon: ChartNoAxesCombined
+}))
+
 const supplierNavItems = computed((): NavItem[] => [
-  { path: '/platform-usage', label: t('platformUsage.title'), icon: ChartNoAxesCombined },
+  platformUsageItem.value,
   { path: '/supplier/dashboard', label: t('monitor.title'), icon: Activity },
   { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
   { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
@@ -161,6 +165,7 @@ const customMenuItemsForAdmin = computed(() => {
 const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('workspace.operations'), icon: Activity },
+    platformUsageItem.value,
     { path: '/admin/provider-usage', label: t('workspace.providerUsage'), icon: ChartColumn },
     { path: '/admin/platform-stats', label: t('workspace.platformStats'), icon: Layers },
     { path: '/admin/pricing', label: t('workspace.pricing'), icon: Tag },
@@ -264,7 +269,8 @@ const sections = computed(() => {
   }
   return [
     section(t('workspace.opsGroup'), [
-      '/admin/dashboard', '/admin/provider-usage', '/admin/pricing', '/admin/suppliers', '/admin/users', '/admin/tickets'
+      '/admin/dashboard', platformUsageItem.value.path, '/admin/provider-usage',
+      '/admin/pricing', '/admin/suppliers', '/admin/users', '/admin/tickets'
     ]),
     section(t('workspace.capacityGroup'), [
       '/keys', '/admin/accounts', '/admin/channels/monitor', '/admin/usage',
