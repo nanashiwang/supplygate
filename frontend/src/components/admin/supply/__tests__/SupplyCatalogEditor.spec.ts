@@ -49,6 +49,19 @@ afterEach(() => {
 })
 
 describe('管理员定价设置', () => {
+  it('新增订阅报价时只建议草稿中实际存在的类型，Claude 的所有型号沿用一个比例', async () => {
+    const claude: SupplyQuote = { ...subscription, platform: 'anthropic', channel: 'Claude', discount: 0.6101 }
+    const rows = [claude, { ...claude, model: 'model-2' }, gpt, api]
+    const { wrapper, button } = await open({ ...book, draft: rows, live: [claude, api] })
+    await button('订阅账号 1').trigger('click')
+    await button('新增报价').trigger('click')
+    const input = wrapper.get('input[list="subscription-types"]')
+    expect(input.attributes('placeholder')).toBe('选择已有类型或输入新类型')
+    expect(wrapper.findAll('#subscription-types option').map(o => o.attributes('value'))).toEqual(['Claude', 'GPT'])
+    await input.setValue('Claude')
+    expect(wrapper.get('#quote-form').text()).toContain('沿用 Claude 统一比例 61.01%')
+  })
+
   it('从生效页给新订阅类型定价，比例留空，只勾选已匹配的型号，保存后仍须手动发布', async () => {
     const other = { ...gpt, model: 'gpt-4o' }
     const noBase = { ...gpt, base: undefined, model: 'gpt-missing' }

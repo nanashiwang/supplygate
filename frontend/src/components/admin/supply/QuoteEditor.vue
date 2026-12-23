@@ -9,7 +9,8 @@
           </select>
         </label>
         <label v-if="row.mode === 'subscription'">订阅类型
-          <input v-model.trim="row.channel" list="subscription-types" maxlength="64" class="input mt-1" placeholder="例如 Claude Code" required>
+          <input v-model.trim="row.channel" list="subscription-types" maxlength="64" class="input mt-1"
+            :placeholder="series.length ? '选择已有类型或输入新类型' : '输入订阅类型'" required>
           <datalist id="subscription-types"><option v-for="s in series" :key="s.name" :value="s.name" /></datalist>
         </label>
         <label v-else>API 渠道
