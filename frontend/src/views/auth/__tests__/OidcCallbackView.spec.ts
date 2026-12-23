@@ -313,9 +313,7 @@ describe('OidcCallbackView', () => {
 
     expect(showSuccess).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
-    expect((wrapper.get('[data-testid="oidc-bind-login-email"]').element as HTMLInputElement).value).toBe(
-      'existing@example.com'
-    )
+    expect((wrapper.get('[data-testid="oidc-bind-login-username"]').element as HTMLInputElement).value).toBe('')
   })
 
   it('persists a pending auth session when the oauth flow still needs account creation', async () => {
@@ -520,9 +518,7 @@ describe('OidcCallbackView', () => {
     await wrapper.get('[data-testid="oidc-create-account-submit"]').trigger('click')
     await flushPromises()
 
-    expect((wrapper.get('[data-testid="oidc-bind-login-email"]').element as HTMLInputElement).value).toBe(
-      'existing@example.com'
-    )
+    expect((wrapper.get('[data-testid="oidc-bind-login-username"]').element as HTMLInputElement).value).toBe('')
   })
 
   it('shows create-account failures through toast without inline error text', async () => {
@@ -620,13 +616,13 @@ describe('OidcCallbackView', () => {
     const checkboxes = wrapper.findAll('input[type="checkbox"]')
     expect(checkboxes).toHaveLength(2)
     await checkboxes[0].setValue(false)
-    await wrapper.get('[data-testid="oidc-bind-login-email"]').setValue('existing@example.com')
+    await wrapper.get('[data-testid="oidc-bind-login-username"]').setValue('existing-user')
     await wrapper.get('[data-testid="oidc-bind-login-password"]').setValue('secret-password')
     await wrapper.get('[data-testid="oidc-bind-login-submit"]').trigger('click')
     await flushPromises()
 
     expect(apiClientPost).toHaveBeenCalledWith('/auth/oauth/pending/bind-login', {
-      email: 'existing@example.com',
+      username: 'existing-user',
       password: 'secret-password',
       adopt_display_name: false,
       adopt_avatar: true
@@ -669,6 +665,7 @@ describe('OidcCallbackView', () => {
 
     await flushPromises()
 
+    await wrapper.get('[data-testid="oidc-bind-login-username"]').setValue('existing-user')
     await wrapper.get('[data-testid="oidc-bind-login-password"]').setValue('secret-password')
     await wrapper.get('[data-testid="oidc-bind-login-submit"]').trigger('click')
     await flushPromises()

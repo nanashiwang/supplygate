@@ -4,12 +4,12 @@ package setup
 import (
 	"bufio"
 	"fmt"
-	"net/mail"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"golang.org/x/term"
 )
 
@@ -27,11 +27,6 @@ func cliValidateDBName(name string) bool {
 func cliValidateUsername(name string) bool {
 	validName := regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 	return validName.MatchString(name) && len(name) <= 63
-}
-
-func cliValidateEmail(email string) bool {
-	_, err := mail.ParseAddress(email)
-	return err == nil && len(email) <= 254
 }
 
 func cliValidatePort(port int) bool {
@@ -164,11 +159,11 @@ func RunCLI() error {
 	fmt.Println("── Admin Account ──")
 
 	for {
-		cfg.Admin.Email = promptString(reader, "Admin Email", "admin@example.com")
-		if cliValidateEmail(cfg.Admin.Email) {
+		cfg.Admin.Username = promptString(reader, "Admin account", "admin")
+		if _, err := service.NormalizeLoginName(cfg.Admin.Username); err == nil {
 			break
 		}
-		fmt.Println("  Invalid email format.")
+		fmt.Println("  Invalid account name.")
 	}
 
 	for {
@@ -208,7 +203,7 @@ func RunCLI() error {
 	fmt.Printf("Database: %s@%s:%d/%s\n", cfg.Database.User, cfg.Database.Host, cfg.Database.Port, cfg.Database.DBName)
 	fmt.Printf("Redis: %s:%d\n", cfg.Redis.Host, cfg.Redis.Port)
 	fmt.Printf("Redis TLS: %s\n", map[bool]string{true: "enabled", false: "disabled"}[cfg.Redis.EnableTLS])
-	fmt.Printf("Admin: %s\n", cfg.Admin.Email)
+	fmt.Printf("Admin: %s\n", cfg.Admin.Username)
 	fmt.Printf("Server: :%d\n", cfg.Server.Port)
 	fmt.Println()
 

@@ -75,6 +75,11 @@ func Email(v string) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldEmail, v))
 }
 
+// LoginName applies equality check predicate on the "login_name" field. It's identical to LoginNameEQ.
+func LoginName(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldLoginName, v))
+}
+
 // PasswordHash applies equality check predicate on the "password_hash" field. It's identical to PasswordHashEQ.
 func PasswordHash(v string) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldPasswordHash, v))
@@ -363,6 +368,71 @@ func EmailEqualFold(v string) predicate.User {
 // EmailContainsFold applies the ContainsFold predicate on the "email" field.
 func EmailContainsFold(v string) predicate.User {
 	return predicate.User(sql.FieldContainsFold(FieldEmail, v))
+}
+
+// LoginNameEQ applies the EQ predicate on the "login_name" field.
+func LoginNameEQ(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldLoginName, v))
+}
+
+// LoginNameNEQ applies the NEQ predicate on the "login_name" field.
+func LoginNameNEQ(v string) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldLoginName, v))
+}
+
+// LoginNameIn applies the In predicate on the "login_name" field.
+func LoginNameIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldIn(FieldLoginName, vs...))
+}
+
+// LoginNameNotIn applies the NotIn predicate on the "login_name" field.
+func LoginNameNotIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldNotIn(FieldLoginName, vs...))
+}
+
+// LoginNameGT applies the GT predicate on the "login_name" field.
+func LoginNameGT(v string) predicate.User {
+	return predicate.User(sql.FieldGT(FieldLoginName, v))
+}
+
+// LoginNameGTE applies the GTE predicate on the "login_name" field.
+func LoginNameGTE(v string) predicate.User {
+	return predicate.User(sql.FieldGTE(FieldLoginName, v))
+}
+
+// LoginNameLT applies the LT predicate on the "login_name" field.
+func LoginNameLT(v string) predicate.User {
+	return predicate.User(sql.FieldLT(FieldLoginName, v))
+}
+
+// LoginNameLTE applies the LTE predicate on the "login_name" field.
+func LoginNameLTE(v string) predicate.User {
+	return predicate.User(sql.FieldLTE(FieldLoginName, v))
+}
+
+// LoginNameContains applies the Contains predicate on the "login_name" field.
+func LoginNameContains(v string) predicate.User {
+	return predicate.User(sql.FieldContains(FieldLoginName, v))
+}
+
+// LoginNameHasPrefix applies the HasPrefix predicate on the "login_name" field.
+func LoginNameHasPrefix(v string) predicate.User {
+	return predicate.User(sql.FieldHasPrefix(FieldLoginName, v))
+}
+
+// LoginNameHasSuffix applies the HasSuffix predicate on the "login_name" field.
+func LoginNameHasSuffix(v string) predicate.User {
+	return predicate.User(sql.FieldHasSuffix(FieldLoginName, v))
+}
+
+// LoginNameEqualFold applies the EqualFold predicate on the "login_name" field.
+func LoginNameEqualFold(v string) predicate.User {
+	return predicate.User(sql.FieldEqualFold(FieldLoginName, v))
+}
+
+// LoginNameContainsFold applies the ContainsFold predicate on the "login_name" field.
+func LoginNameContainsFold(v string) predicate.User {
+	return predicate.User(sql.FieldContainsFold(FieldLoginName, v))
 }
 
 // PasswordHashEQ applies the EQ predicate on the "password_hash" field.

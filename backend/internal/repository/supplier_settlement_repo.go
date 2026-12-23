@@ -19,7 +19,7 @@ const supplierSettlementStatementColumns = `
 	s.request_count, s.input_tokens, s.output_tokens, s.total_tokens,
 	s.created_by, s.confirmed_by, s.confirmed_at, s.paid_by, s.paid_at, s.voided_by, s.voided_at,
 	s.created_at, s.updated_at, s.payout_requested_at, s.received_at,
-	sp.user_id, sp.company_name, sp.contact_email, u.email,
+	sp.user_id, sp.company_name, sp.contact_email, u.email, u.login_name,
 	p.id, p.statement_id, p.supplier_id, p.paid_amount, p.paid_at, p.payment_reference, p.payment_note, p.created_by, p.created_at
 `
 
@@ -372,7 +372,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 	var item service.SupplierSettlementStatement
 	var supplierUserID int64
 	var supplierCompany, supplierContactEmail sql.NullString
-	var supplierUserEmail sql.NullString
+	var supplierUserEmail, supplierLoginName sql.NullString
 	var confirmedBy, paidBy, voidedBy sql.NullInt64
 	var confirmedAt, paidAt, voidedAt sql.NullTime
 	var paymentID, paymentStatementID, paymentSupplierID, paymentCreatedBy sql.NullInt64
@@ -408,6 +408,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 		&supplierCompany,
 		&supplierContactEmail,
 		&supplierUserEmail,
+		&supplierLoginName,
 		&paymentID,
 		&paymentStatementID,
 		&paymentSupplierID,
@@ -433,7 +434,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 		ContactEmail: supplierContactEmail.String,
 	}
 	if supplierUserEmail.Valid {
-		item.Supplier.User = &service.User{Email: supplierUserEmail.String}
+		item.Supplier.User = &service.User{ID: supplierUserID, LoginName: supplierLoginName.String, Email: supplierUserEmail.String}
 	}
 	if paymentID.Valid {
 		item.Payment = &service.SupplierSettlementPayment{

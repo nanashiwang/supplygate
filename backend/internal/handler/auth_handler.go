@@ -44,21 +44,14 @@ func NewAuthHandler(cfg *config.Config, authService *service.AuthService, userSe
 
 // RegisterRequest represents the registration request payload
 type RegisterRequest struct {
-	Email           string                       `json:"email" binding:"required,email"`
+	Username        string                       `json:"username" binding:"required"`
 	Password        string                       `json:"password" binding:"required,min=6"`
-	VerifyCode      string                       `json:"verify_code"`
 	TurnstileToken  string                       `json:"turnstile_token"`
 	PromoCode       string                       `json:"promo_code"`      // 注册优惠码
 	InvitationCode  string                       `json:"invitation_code"` // 邀请码
 	AffCode         string                       `json:"aff_code"`        // 邀请返利码
 	AccountType     string                       `json:"account_type"`
 	SupplierProfile service.SupplierProfileInput `json:"supplier_profile"`
-}
-
-// SendVerifyCodeRequest 发送验证码请求
-type SendVerifyCodeRequest struct {
-	Email          string `json:"email" binding:"required,email"`
-	TurnstileToken string `json:"turnstile_token"`
 }
 
 // SendVerifyCodeResponse 发送验证码响应
@@ -69,7 +62,7 @@ type SendVerifyCodeResponse struct {
 
 // LoginRequest represents the login request payload
 type LoginRequest struct {
-	Email          string `json:"email" binding:"required,email"`
+	Username       string `json:"username" binding:"required"`
 	Password       string `json:"password" binding:"required"`
 	TurnstileToken string `json:"turnstile_token"`
 }
@@ -167,17 +160,16 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	// Turnstile 验证（邮箱验证码注册场景避免重复校验一次性 token）
-	if err := h.authService.VerifyTurnstileForRegister(c.Request.Context(), req.TurnstileToken, ip.GetClientIP(c), req.VerifyCode); err != nil {
+	// Local registration always verifies its own challenge.
+	if err := h.authService.VerifyTurnstile(c.Request.Context(), req.TurnstileToken, ip.GetClientIP(c)); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	_, user, err := h.authService.RegisterWithVerification(
+	_, user, err := h.authService.RegisterAccount(
 		c.Request.Context(),
-		req.Email,
+		req.Username,
 		req.Password,
-		req.VerifyCode,
 		req.PromoCode,
 		req.InvitationCode,
 		req.AffCode,
@@ -219,33 +211,6 @@ func (h *AuthHandler) applySupplierSignupProfile(ctx context.Context, user *serv
 	return nil
 }
 
-// SendVerifyCode 发送邮箱验证码
-// POST /api/v1/auth/send-verify-code
-func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
-	var req SendVerifyCodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "Invalid request: "+err.Error())
-		return
-	}
-
-	// Turnstile 验证
-	if err := h.authService.VerifyTurnstile(c.Request.Context(), req.TurnstileToken, ip.GetClientIP(c)); err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	result, err := h.authService.SendVerifyCodeAsync(c.Request.Context(), req.Email)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	response.Success(c, SendVerifyCodeResponse{
-		Message:   "Verification code sent successfully",
-		Countdown: result.Countdown,
-	})
-}
-
 // Login handles user login
 // POST /api/v1/auth/login
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -261,12 +226,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	token, user, err := h.authService.Login(c.Request.Context(), req.Email, req.Password)
+	user, err := h.authService.ValidatePasswordCredentials(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	_ = token // token 由 authService.Login 返回但此处由 respondWithTokenPair 重新生成
 
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
 		response.ErrorFrom(c, err)

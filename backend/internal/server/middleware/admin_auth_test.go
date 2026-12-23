@@ -138,6 +138,10 @@ func (s *stubUserRepo) GetByID(ctx context.Context, id int64) (*service.User, er
 	return s.getByID(ctx, id)
 }
 
+func (s *stubUserRepo) GetByLoginName(context.Context, string) (*service.User, error) {
+	panic("unexpected GetByLoginName call")
+}
+
 func (s *stubUserRepo) GetByEmail(ctx context.Context, email string) (*service.User, error) {
 	panic("unexpected GetByEmail call")
 }

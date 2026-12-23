@@ -17,10 +17,11 @@ const supplyTokensSQL = "input_tokens::bigint + output_tokens + cache_creation_t
 // Only the supplier snapshot in the usage log owns historical usage.
 const supplyReportSQL = `
 WITH providers AS (
- SELECT s.id supplier_id, s.user_id, u.username, u.email, s.company_name company
+ SELECT s.id supplier_id, s.user_id, u.login_name, u.username, u.email, s.company_name company
  FROM supplier_profiles s JOIN users u ON u.id=s.user_id
  WHERE ($1::bigint=0 OR s.user_id=$1) AND (
-    $2::text='' OR s.user_id::text=$2 OR strpos(lower(u.username),lower($2))>0
+    $2::text='' OR s.user_id::text=$2 OR strpos(lower(u.login_name),lower($2))>0
+    OR strpos(lower(u.username),lower($2))>0
     OR strpos(lower(u.email),lower($2))>0 OR strpos(lower(s.company_name),lower($2))>0
  )
 ), inventory AS (

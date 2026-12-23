@@ -70,7 +70,7 @@ export default {
     account: '账号',
     withdrawn: '已撤回',
     action: '操作',
-    search: '搜索用户名、邮箱或用户 ID',
+    search: '搜索账号、昵称或用户 ID',
     clear: '清除筛选',
     all: '全部用户',
     matches: '共 {n} 位用户',
@@ -832,7 +832,7 @@ export default {
       description: '检查您的配置并完成安装',
       database: '数据库',
       redis: 'Redis',
-      adminEmail: '管理员邮箱'
+      adminAccount: '管理员账号'
     },
     status: {
       testing: '测试中...',
@@ -990,7 +990,7 @@ export default {
   // Auth
   auth: {
     welcomeBack: '欢迎回来',
-    signInToAccount: '登录您的账户以继续',
+    signInToAccount: '使用账号和密码登录',
     signIn: '登录',
     signingIn: '登录中...',
     createAccount: '创建账户',
@@ -1002,6 +1002,10 @@ export default {
     dontHaveAccount: '还没有账户？',
     alreadyHaveAccount: '已有账户？',
     registrationDisabled: '注册功能暂时关闭，请联系管理员。',
+    accountLabel: '账号',
+    accountPlaceholder: '请输入账号',
+    createAccountPlaceholder: '设置登录账号',
+    invalidAccount: '账号需以汉字、字母或数字开头，可包含点、下划线和短横线，最多 100 个字符',
     emailLabel: '邮箱',
     emailPlaceholder: '请输入邮箱',
     passwordLabel: '密码',
@@ -1014,6 +1018,9 @@ export default {
     passwordMinLength: '密码至少需要 6 个字符',
     loginFailed: '登录失败，请检查您的凭据后重试。',
     errors: {
+      INVALID_CREDENTIALS: '账号或密码错误',
+      LOGIN_NAME_EXISTS: '这个账号已被使用，请换一个',
+      INVALID_LOGIN_NAME: '账号格式不正确',
       USER_NOT_ACTIVE: '账号已被禁用',
     },
     registrationFailed: '注册失败，请重试。',
@@ -1783,17 +1790,17 @@ export default {
     administrator: '管理员',
     supplier: '供应商',
     user: '用户',
-    username: '用户名',
+    username: '昵称',
     email: '邮箱',
     status: '状态',
     role: '角色',
-    enterUsername: '输入用户名',
+    enterUsername: '输入昵称',
     editProfile: '编辑个人资料',
     updateProfile: '更新资料',
     updating: '更新中...',
     updateSuccess: '资料更新成功',
     updateFailed: '资料更新失败',
-    usernameRequired: '用户名不能为空',
+    usernameRequired: '昵称不能为空',
     changePassword: '修改密码',
     currentPassword: '当前密码',
     newPassword: '新密码',
@@ -2362,8 +2369,8 @@ export default {
       editUser: '编辑用户',
       deleteUser: '删除用户',
       deleteConfirmMessage: "确定要删除用户 '{email}' 吗？此操作无法撤销。",
-      searchPlaceholder: '邮箱/用户名/备注/API Key 模糊搜索...',
-      searchUsers: '邮箱/用户名/备注/API Key 模糊搜索',
+      searchPlaceholder: '搜索账号、昵称或备注...',
+      searchUsers: '搜索账号、昵称或备注',
       roleFilter: '角色筛选',
       allRoles: '全部角色',
       allStatus: '全部状态',
@@ -5985,11 +5992,11 @@ export default {
         description: '控制用户注册和验证',
         enableRegistration: '开放注册',
         enableRegistrationHint: '允许新用户注册',
-        emailVerification: '邮箱验证',
-        emailVerificationHint: '新用户注册时需要验证邮箱',
+        emailVerification: '邮箱验证服务',
+        emailVerificationHint: '用于已绑定邮箱的验证和找回密码。账号注册和登录无需邮箱。',
         emailSuffixWhitelist: '邮箱域名白名单',
         emailSuffixWhitelistHint:
-          "仅允许使用指定域名的邮箱注册账号（例如 {'@'}qq.com, {'@'}gmail.com）",
+          "仅用于需要邮箱的第三方注册流程，不影响账号密码注册。",
         emailSuffixWhitelistPlaceholder: 'example.com',
         emailSuffixWhitelistInputHint: '留空则不限制',
         promoCode: '优惠码',
@@ -6742,8 +6749,8 @@ export default {
         enabledHint: '以下默认值会在该来源注册新用户时发放；首次绑定时授权仅作用于已有账号绑定该来源。',
         sources: {
           email: {
-            title: '邮箱注册',
-            description: '适用于邮箱密码注册的新用户默认配额。'
+            title: '账号注册',
+            description: '适用于使用账号和密码注册的新用户。'
           },
           linuxdo: {
             title: 'Linux DO 登录',

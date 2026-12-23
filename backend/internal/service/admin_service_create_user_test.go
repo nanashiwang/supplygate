@@ -30,6 +30,7 @@ func TestAdminService_CreateUser_Success(t *testing.T) {
 	require.Equal(t, int64(10), user.ID)
 	require.Equal(t, input.Email, user.Email)
 	require.Equal(t, input.Username, user.Username)
+	require.Equal(t, input.Username, user.LoginName)
 	require.Equal(t, input.Notes, user.Notes)
 	require.Equal(t, input.Balance, user.Balance)
 	require.Zero(t, user.Concurrency, "ordinary users have no caller limit")
@@ -59,6 +60,7 @@ func TestAdminService_CreateUser_EmailExists(t *testing.T) {
 	svc := &adminServiceImpl{userRepo: repo}
 
 	_, err := svc.CreateUser(context.Background(), &CreateUserInput{
+		Username: "dup",
 		Email:    "dup@test.com",
 		Password: "password",
 	})
@@ -72,6 +74,7 @@ func TestAdminService_CreateUser_CreateError(t *testing.T) {
 	svc := &adminServiceImpl{userRepo: repo}
 
 	_, err := svc.CreateUser(context.Background(), &CreateUserInput{
+		Username: "user",
 		Email:    "user@test.com",
 		Password: "password",
 	})
@@ -98,6 +101,7 @@ func TestAdminService_CreateUser_AssignsDefaultSubscriptions(t *testing.T) {
 	}
 
 	_, err := svc.CreateUser(context.Background(), &CreateUserInput{
+		Username: "new-user",
 		Email:    "new-user@test.com",
 		Password: "password",
 	})
@@ -106,4 +110,31 @@ func TestAdminService_CreateUser_AssignsDefaultSubscriptions(t *testing.T) {
 	require.Equal(t, int64(21), assigner.calls[0].UserID)
 	require.Equal(t, int64(5), assigner.calls[0].GroupID)
 	require.Equal(t, 30, assigner.calls[0].ValidityDays)
+}
+
+func TestAdminUserLoginNameIndependentOfNicknameAndEmail(t *testing.T) {
+	repo := &userRepoStub{nextID: 7}
+	svc := &adminServiceImpl{userRepo: repo}
+	user, err := svc.CreateUser(t.Context(), &CreateUserInput{Username: "  Owner_1  ", Password: "password"})
+	require.NoError(t, err)
+	require.Empty(t, user.Email)
+	require.Equal(t, "Owner_1", user.LoginName)
+	require.Equal(t, "account", user.SignupSource)
+
+	nickname := "新昵称"
+	user, err = svc.UpdateUser(t.Context(), user.ID, &UpdateUserInput{Username: &nickname})
+	require.NoError(t, err)
+	require.Equal(t, "Owner_1", user.LoginName)
+	name := " Owner_2 "
+	user, err = svc.UpdateUser(t.Context(), user.ID, &UpdateUserInput{LoginName: &name})
+	require.NoError(t, err)
+	require.Equal(t, "Owner_2", user.LoginName)
+	require.Equal(t, nickname, user.Username)
+	require.True(t, user.CheckPassword("password"))
+	for _, invalid := range []string{"", " ", "with space", "user@example.net"} {
+		_, err := svc.UpdateUser(t.Context(), user.ID, &UpdateUserInput{LoginName: &invalid})
+		require.ErrorIs(t, err, ErrInvalidLoginName)
+		_, err = svc.CreateUser(t.Context(), &CreateUserInput{Username: invalid, Password: "password"})
+		require.ErrorIs(t, err, ErrInvalidLoginName)
+	}
 }

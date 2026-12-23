@@ -11,7 +11,7 @@ Login page for existing users to authenticate.
 **Features:**
 
 - Username and password inputs with validation
-- Remember me checkbox for persistent sessions
+- Existing two-factor challenges stay in place
 - Form validation with real-time error display
 - Loading state during authentication
 - Error message display for failed login attempts
@@ -38,15 +38,16 @@ import { LoginView } from '@/views/auth'
 
 **Validation Rules:**
 
-- Username: Required, minimum 3 characters
-- Password: Required, minimum 6 characters
+- Enter a local account name and a password of at least 6 characters.
+- The request sends `username` and `password` to `/api/v1/auth/login`.
+- User records expose the stable account name in `login_name`. Editing the `username` nickname does not affect login.
 
 **Behavior:**
 
 - Calls `authStore.login()` with credentials
 - Shows success toast on successful login
 - Shows error toast and inline error message on failure
-- Redirects to `/dashboard` or intended route from query parameter
+- Opens the intended route or the dashboard for the user’s role
 - Redirects authenticated users away from login page
 
 ### RegisterView.vue
@@ -55,11 +56,9 @@ Registration page for new users to create accounts.
 
 **Features:**
 
-- Username, email, password, and confirm password inputs
-- Comprehensive form validation
-- Password strength requirements (8+ characters, letters + numbers)
-- Email format validation with regex
-- Password match validation
+- Account name and password inputs
+- Name validation shared with the login and admin forms
+- Local registration works without an email address or email verification code
 - Loading state during registration
 - Error message display for failed registration
 - Redirect to dashboard on success
@@ -85,27 +84,16 @@ import { RegisterView } from '@/views/auth'
 
 **Validation Rules:**
 
-- Username:
-  - Required
-  - 3-50 characters
-  - Only letters, numbers, underscores, and hyphens
-- Email:
-  - Required
-  - Valid email format (RFC 5322 regex)
-- Password:
-  - Required
-  - Minimum 8 characters
-  - Must contain at least one letter and one number
-- Confirm Password:
-  - Required
-  - Must match password
+- Choose a name of 1–100 characters. Start with an ASCII letter, digit or Chinese character. Subsequent characters can also include dots, underscores and hyphens.
+- The server trims the name and compares it case-insensitively.
+- Enter a password of at least 6 characters. The form preserves spaces.
 
 **Behavior:**
 
 - Calls `authStore.register()` with user data
 - Shows success toast on successful registration
 - Shows error toast and inline error message on failure
-- Redirects to `/dashboard` after successful registration
+- Opens `/supplier/dashboard` after successful registration
 - Redirects authenticated users away from register page
 
 ## Architecture
@@ -213,7 +201,7 @@ await handleLogin()
 // - authStore.login() called
 // - Token and user stored
 // - Success toast shown
-// - Redirected to /dashboard
+// - Redirected to the dashboard for the user’s role
 
 // On error:
 // - Error message displayed
@@ -226,9 +214,7 @@ await handleLogin()
 ```typescript
 // User enters registration data
 formData.username = 'jane_smith'
-formData.email = 'jane@example.com'
 formData.password = 'SecurePass123'
-formData.confirmPassword = 'SecurePass123'
 
 // Submit form
 await handleRegister()
@@ -237,7 +223,7 @@ await handleRegister()
 // - authStore.register() called
 // - Token and user stored
 // - Success toast shown
-// - Redirected to /dashboard
+// - Redirected to /supplier/dashboard
 
 // On error:
 // - Error message displayed
@@ -251,10 +237,8 @@ await handleRegister()
 
 ```typescript
 // Validation errors
-errors.username = 'Username must be at least 3 characters'
-errors.email = 'Please enter a valid email address'
-errors.password = 'Password must be at least 8 characters with letters and numbers'
-errors.confirmPassword = 'Passwords do not match'
+errors.username = 'Enter your account name'
+errors.password = 'Password must be at least 6 characters'
 ```
 
 ### Server-side Errors
@@ -314,7 +298,6 @@ Potential improvements:
 - OAuth/SSO integration (Google, GitHub)
 - Two-factor authentication (2FA)
 - Password strength meter
-- Email verification flow
 - Forgot password functionality
 - Social login buttons
 - CAPTCHA integration

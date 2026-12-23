@@ -52,6 +52,10 @@ func (s *emailSyncRepoStub) GetByID(_ context.Context, _ int64) (*User, error) {
 	return &cloned, nil
 }
 
+func (s *emailSyncRepoStub) GetByLoginName(context.Context, string) (*User, error) {
+	panic("unexpected GetByLoginName call")
+}
+
 func (s *emailSyncRepoStub) GetByEmail(_ context.Context, _ string) (*User, error) {
 	return nil, ErrUserNotFound
 }
@@ -113,8 +117,12 @@ func (s *emailSyncRepoStub) RemoveGroupFromAllowedGroups(context.Context, int64)
 	return 0, nil
 }
 
-func (s *emailSyncRepoStub) BatchSetConcurrency(context.Context, []int64, int) (int, error) { return 0, nil }
-func (s *emailSyncRepoStub) BatchAddConcurrency(context.Context, []int64, int) (int, error) { return 0, nil }
+func (s *emailSyncRepoStub) BatchSetConcurrency(context.Context, []int64, int) (int, error) {
+	return 0, nil
+}
+func (s *emailSyncRepoStub) BatchAddConcurrency(context.Context, []int64, int) (int, error) {
+	return 0, nil
+}
 
 func (s *emailSyncRepoStub) AddGroupToAllowedGroups(context.Context, int64, int64) error { return nil }
 
@@ -156,6 +164,7 @@ func TestAdminService_CreateUser_DoesNotReturnPartialSuccessFromEmailIdentityRes
 	svc := &adminServiceImpl{userRepo: repo}
 
 	user, err := svc.CreateUser(context.Background(), &CreateUserInput{
+		Username: "admin-created",
 		Email:    "admin-created@example.com",
 		Password: "strong-pass",
 	})

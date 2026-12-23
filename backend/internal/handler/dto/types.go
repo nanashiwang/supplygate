@@ -9,6 +9,7 @@ import (
 
 type User struct {
 	ID                int64      `json:"id"`
+	LoginName         string     `json:"login_name,omitempty"`
 	Email             string     `json:"email"`
 	Username          string     `json:"username"`
 	Role              string     `json:"role"`

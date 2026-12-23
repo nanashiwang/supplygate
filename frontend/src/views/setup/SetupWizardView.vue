@@ -303,12 +303,16 @@
           </div>
 
           <div>
-            <label class="input-label">{{ t('setup.admin.email') }}</label>
+            <label class="input-label">{{ t('auth.accountLabel') }}</label>
             <input
-              v-model="formData.admin.email"
-              type="email"
+              v-model="formData.admin.username"
+              type="text"
+              autocomplete="username"
+              maxlength="100"
+              autocapitalize="none"
+              spellcheck="false"
               class="input"
-              placeholder="admin@example.com"
+              placeholder="admin"
             />
           </div>
 
@@ -373,9 +377,9 @@
 
             <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-700">
               <h3 class="mb-2 text-sm font-medium text-gray-500 dark:text-dark-400">
-                {{ t('setup.ready.adminEmail') }}
+                {{ t('setup.ready.adminAccount') }}
               </h3>
-              <p class="text-gray-900 dark:text-white">{{ formData.admin.email }}</p>
+              <p class="text-gray-900 dark:text-white">{{ formData.admin.username }}</p>
             </div>
           </div>
         </div>
@@ -490,6 +494,7 @@
 </template>
 
 <script setup lang="ts">
+import { validLoginName } from '@/utils/loginName'
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { testDatabase, testRedis, install, type InstallRequest } from '@/api/setup'
@@ -546,7 +551,7 @@ const formData = reactive<InstallRequest>({
     enable_tls: false
   },
   admin: {
-    email: '',
+    username: 'admin',
     password: ''
   },
   server: {
@@ -564,7 +569,7 @@ const canProceed = computed(() => {
       return redisConnected.value
     case 2:
       return (
-        formData.admin.email &&
+        validLoginName(formData.admin.username) &&
         formData.admin.password.length >= 8 &&
         formData.admin.password === confirmPassword.value
       )

@@ -163,7 +163,7 @@ func TestUserCreationIgnoresRetiredConcurrencyField(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(
-		`{"email":"provider@example.test","password":"sample-pass","concurrency":"unused"}`,
+		`{"username":"provider","password":"sample-pass","concurrency":"unused"}`,
 	))
 	handler.Create(c)
 	require.Equal(t, http.StatusOK, w.Code)

@@ -110,7 +110,7 @@
               v-model.trim="accountSearch"
               type="search"
               class="input w-48"
-              placeholder="搜索账号名 / 邮箱"
+              placeholder="搜索上游账号名或编号"
               @keyup.enter="loadAccounts"
             />
             <select v-model="accountMode" class="input w-36" aria-label="接入模式">
@@ -218,7 +218,7 @@
                     {{ account.supplier?.user?.username || account.supplier?.company_name || `用户 #${account.supplier_id || '-'}` }}
                   </div>
                   <div class="text-xs text-gray-500 dark:text-dark-400">
-                    {{ account.supplier?.user?.email || '-' }}
+                    {{ account.supplier?.user?.login_name || account.supplier?.user?.email || '-' }}
                   </div>
                   <RouterLink
                     v-if="account.supplier?.user_id"
@@ -385,7 +385,7 @@
           <thead class="bg-gray-50 dark:bg-dark-700/50">
             <tr>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">供号主体</th>
-              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">账号邮箱</th>
+              <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">登录账号</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">状态</th>
               <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">备注</th>
               <th class="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">操作</th>
@@ -397,7 +397,7 @@
                 <div class="font-medium">{{ profile.company_name }}</div>
                 <div class="text-xs text-gray-500">{{ profile.contact_name }} {{ profile.contact_email }}</div>
               </td>
-              <td class="px-4 py-3 text-sm text-gray-600 dark:text-dark-300">{{ profile.user?.email || profile.user_id }}</td>
+              <td class="px-4 py-3 text-sm text-gray-600 dark:text-dark-300">{{ profile.user?.login_name || profile.user?.email || profile.user_id }}</td>
               <td class="px-4 py-3 text-sm">{{ profileStatusLabel(profile.status) }}</td>
               <td class="px-4 py-3 text-sm text-gray-600 dark:text-dark-300">{{ profile.review_note || '-' }}</td>
               <td class="px-4 py-3 align-top text-right text-sm">
@@ -470,7 +470,7 @@
           <div>
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">供号用户</div>
             <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.user?.username || selectedAccount.supplier?.company_name || '-' }}</div>
-            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.email || '-' }}</div>
+            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.login_name || selectedAccount.supplier?.user?.email || '-' }}</div>
             <RouterLink
               v-if="selectedAccount.supplier?.user_id"
               class="mt-1.5 inline-block text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"

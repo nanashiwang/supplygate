@@ -247,6 +247,7 @@ func install(c *gin.Context) {
 		return
 	}
 
+	req.Admin.Username = strings.TrimSpace(req.Admin.Username)
 	req.Admin.Email = strings.TrimSpace(req.Admin.Email)
 	req.Database.Host = strings.TrimSpace(req.Database.Host)
 	req.Database.User = strings.TrimSpace(req.Database.User)
@@ -287,7 +288,15 @@ func install(c *gin.Context) {
 	}
 
 	// Admin validation
-	if !validateEmail(req.Admin.Email) {
+	if req.Admin.Username == "" && req.Admin.Email == "" {
+		response.Error(c, http.StatusBadRequest, "Admin account name is required")
+		return
+	}
+	if _, err := req.Admin.loginName(); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid admin account name")
+		return
+	}
+	if req.Admin.Email != "" && !validateEmail(req.Admin.Email) {
 		response.Error(c, http.StatusBadRequest, "Invalid admin email format")
 		return
 	}

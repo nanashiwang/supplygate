@@ -141,33 +141,43 @@ CREATE TABLE IF NOT EXISTS user_provider_default_grants (
 	return svc, repo, client
 }
 
-func TestAuthServiceRegisterDualWritesEmailIdentity(t *testing.T) {
-	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
+func TestAuthServiceRegisterWithoutEmailAndLoginByAccountOnly(t *testing.T) {
+	svc, repo, client := newAuthServiceWithEnt(t, map[string]string{
 		service.SettingKeyRegistrationEnabled: "true",
+		service.SettingKeyEmailVerifyEnabled:  "true",
 	}, nil)
 	ctx := context.Background()
-
-	token, user, err := svc.Register(ctx, "user@example.com", "password")
+	token, user, err := svc.Register(ctx, " StarPool-用户 ", "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
-	require.NotNil(t, user)
-
-	storedUser, err := client.User.Get(ctx, user.ID)
+	stored, err := client.User.Get(ctx, user.ID)
 	require.NoError(t, err)
-	require.Equal(t, "email", storedUser.SignupSource)
-	require.NotNil(t, storedUser.LastLoginAt)
-	require.NotNil(t, storedUser.LastActiveAt)
+	require.Equal(t, "account", stored.SignupSource)
+	require.Empty(t, stored.Email)
+	require.Equal(t, "StarPool-用户", stored.LoginName)
+	require.NotNil(t, stored.LastLoginAt)
+	require.NotNil(t, stored.LastActiveAt)
 
-	identity, err := client.AuthIdentity.Query().
-		Where(
-			authidentity.ProviderTypeEQ("email"),
-			authidentity.ProviderKeyEQ("email"),
-			authidentity.ProviderSubjectEQ("user@example.com"),
-		).
-		Only(ctx)
+	user.Username = "new-nickname"
+	require.NoError(t, repo.Update(ctx, user))
+	token, signedIn, err := svc.Login(ctx, " starpool-用户 ", "password")
 	require.NoError(t, err)
-	require.Equal(t, user.ID, identity.UserID)
-	require.NotNil(t, identity.VerifiedAt)
+	require.NotEmpty(t, token)
+	require.Equal(t, user.ID, signedIn.ID)
+	svc.RecordSuccessfulLogin(ctx, user.ID)
+	count, err := client.AuthIdentity.Query().Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	for _, name := range []string{"new-nickname", "stranger", "account@example.com", ""} {
+		_, _, err = svc.Login(ctx, name, "password")
+		require.ErrorIs(t, err, service.ErrInvalidCredentials)
+	}
+	_, _, err = svc.Login(ctx, user.LoginName, "incorrect")
+	require.ErrorIs(t, err, service.ErrInvalidCredentials)
+	user.Status = "disabled"
+	require.NoError(t, repo.Update(ctx, user))
+	_, _, err = svc.Login(ctx, user.LoginName, "password")
+	require.ErrorIs(t, err, service.ErrUserNotActive)
 }
 
 func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testing.T) {
@@ -179,6 +189,7 @@ func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testi
 	passwordHash, err := svc.HashPassword("password")
 	require.NoError(t, err)
 	user, err := client.User.Create().
+		SetLoginName("login").
 		SetEmail("login@example.com").
 		SetPasswordHash(passwordHash).
 		SetRole(service.RoleUser).
@@ -195,7 +206,9 @@ func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testi
 		Save(ctx)
 	require.NoError(t, err)
 
-	token, gotUser, err := svc.Login(ctx, user.Email, "password")
+	_, _, err = svc.Login(ctx, user.Email, "password")
+	require.ErrorIs(t, err, service.ErrInvalidCredentials)
+	token, gotUser, err := svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -273,6 +286,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegac
 	passwordHash, err := svc.HashPassword("password")
 	require.NoError(t, err)
 	user, err := client.User.Create().
+		SetLoginName("legacy").
 		SetEmail("legacy@example.com").
 		SetUsername("legacy-user").
 		SetPasswordHash(passwordHash).
@@ -283,7 +297,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegac
 		Save(ctx)
 	require.NoError(t, err)
 
-	token, gotUser, err := svc.Login(ctx, user.Email, "password")
+	token, gotUser, err := svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -306,7 +320,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegac
 	require.Equal(t, 1, identityCount)
 	require.Equal(t, 0, countProviderGrantRecords(t, client, user.ID, "email", "first_bind"))
 
-	token, gotUser, err = svc.Login(ctx, user.Email, "password")
+	token, gotUser, err = svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -334,6 +348,7 @@ func TestAuthServiceLogin_DoesNotApplyMergedEmailFirstBindDefaultsWhenBackfillin
 	passwordHash, err := svc.HashPassword("password")
 	require.NoError(t, err)
 	user, err := client.User.Create().
+		SetLoginName("merged-first-bind").
 		SetEmail("merged-first-bind@example.com").
 		SetUsername("merged-user").
 		SetPasswordHash(passwordHash).
@@ -344,7 +359,7 @@ func TestAuthServiceLogin_DoesNotApplyMergedEmailFirstBindDefaultsWhenBackfillin
 		Save(ctx)
 	require.NoError(t, err)
 
-	token, gotUser, err := svc.Login(ctx, user.Email, "password")
+	token, gotUser, err := svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -372,6 +387,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenIdentityAlreadyE
 	passwordHash, err := svc.HashPassword("password")
 	require.NoError(t, err)
 	user, err := client.User.Create().
+		SetLoginName("bound").
 		SetEmail("bound@example.com").
 		SetUsername("bound-user").
 		SetPasswordHash(passwordHash).
@@ -391,7 +407,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenIdentityAlreadyE
 		Save(ctx)
 	require.NoError(t, err)
 
-	token, gotUser, err := svc.Login(ctx, user.Email, "password")
+	token, gotUser, err := svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -419,6 +435,7 @@ func TestAuthServiceLogin_DoesNotRetryEmailFirstBindDefaultsForBackfilledEmailId
 	passwordHash, err := svc.HashPassword("password")
 	require.NoError(t, err)
 	user, err := client.User.Create().
+		SetLoginName("retry-first-bind").
 		SetEmail("retry-first-bind@example.com").
 		SetUsername("retry-user").
 		SetPasswordHash(passwordHash).
@@ -429,7 +446,7 @@ func TestAuthServiceLogin_DoesNotRetryEmailFirstBindDefaultsForBackfilledEmailId
 		Save(ctx)
 	require.NoError(t, err)
 
-	token, gotUser, err := svc.Login(ctx, user.Email, "password")
+	token, gotUser, err := svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)
@@ -442,7 +459,7 @@ func TestAuthServiceLogin_DoesNotRetryEmailFirstBindDefaultsForBackfilledEmailId
 	require.Empty(t, assigner.calls)
 	require.Equal(t, 0, countProviderGrantRecords(t, client, user.ID, "email", "first_bind"))
 
-	token, gotUser, err = svc.Login(ctx, user.Email, "password")
+	token, gotUser, err = svc.Login(ctx, user.LoginName, "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, gotUser)

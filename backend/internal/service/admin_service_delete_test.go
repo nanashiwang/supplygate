@@ -54,6 +54,16 @@ func (s *userRepoStub) GetByID(ctx context.Context, id int64) (*User, error) {
 	return s.user, nil
 }
 
+func (s *userRepoStub) GetByLoginName(ctx context.Context, name string) (*User, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	if s.user != nil && s.user.LoginName == name {
+		return s.user, nil
+	}
+	return nil, ErrUserNotFound
+}
+
 func (s *userRepoStub) GetByEmail(ctx context.Context, email string) (*User, error) {
 	if s.getByEmailErr != nil {
 		return nil, s.getByEmailErr

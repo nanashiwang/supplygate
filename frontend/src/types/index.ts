@@ -93,6 +93,7 @@ export interface UserProfileSourceContext {
 export interface User {
   id: number
   username: string
+  login_name?: string
   email: string
   avatar_url?: string | null
   avatar_source?: string | UserProfileSourceContext | null
@@ -140,15 +141,14 @@ export interface AdminUser extends User {
 }
 
 export interface LoginRequest {
-  email: string
+  username: string
   password: string
   turnstile_token?: string
 }
 
 export interface RegisterRequest {
-  email: string
+  username: string
   password: string
-  verify_code?: string
   turnstile_token?: string
   promo_code?: string
   invitation_code?: string
@@ -887,6 +887,7 @@ export interface Account {
     account_submission_enabled?: boolean
     user?: {
       id: number
+      login_name?: string
       email: string
       username: string
       role: string
@@ -1534,6 +1535,7 @@ export interface ApiKeyUsageTrendPoint {
 // ==================== Admin User Management ====================
 
 export interface UpdateUserRequest {
+  login_name?: string
   email?: string
   password?: string
   username?: string

@@ -125,6 +125,7 @@ type CreateUserInput struct {
 }
 
 type UpdateUserInput struct {
+	LoginName     *string
 	Email         string
 	Password      string
 	Username      *string
@@ -661,9 +662,15 @@ func (s *adminServiceImpl) GetUser(ctx context.Context, id int64) (*User, error)
 }
 
 func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInput) (*User, error) {
+	name, err := NormalizeLoginName(input.Username)
+	if err != nil {
+		return nil, err
+	}
 	user := &User{
+		LoginName:     name,
 		Email:         input.Email,
-		Username:      input.Username,
+		Username:      name,
+		SignupSource:  "account",
 		Notes:         input.Notes,
 		Role:          RoleUser, // Always create as regular user, never admin
 		Balance:       input.Balance,
@@ -723,6 +730,16 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	oldRole := user.Role
 	oldRPMLimit := user.RPMLimit
 
+	if input.LoginName != nil {
+		name, err := NormalizeLoginName(*input.LoginName)
+		if err != nil {
+			return nil, err
+		}
+		if user.Username == user.LoginName {
+			user.Username = name
+		}
+		user.LoginName = name
+	}
 	if input.Email != "" {
 		user.Email = input.Email
 	}

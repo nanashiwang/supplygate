@@ -261,7 +261,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * User login
-   * @param credentials - Login credentials (email and password)
+   * @param credentials - Login credentials (account name and password)
    * @returns Promise resolving to the login response (may require 2FA)
    * @throws Error if login fails
    */
@@ -342,7 +342,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * User registration
-   * @param userData - Registration data (username, email, password)
+   * @param userData - Registration data (account name, password)
    * @returns Promise resolving to the newly registered and authenticated user
    * @throws Error if registration fails
    */

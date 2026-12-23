@@ -16,18 +16,18 @@ This document provides practical examples of how to use the authentication views
 // 1. Navigate to /login
 // 2. Enter username: "john_doe"
 // 3. Enter password: "MySecurePass123"
-// 4. Optionally check "Remember me"
-// 5. Click "Sign In"
+// 4. Click "Sign In"
+// 5. Complete two-factor verification if prompted.
 
 // What happens:
 // - Form validation runs (client-side)
 // - If valid, authStore.login() is called
-// - API request to POST /api/auth/login
+// - API request to POST /api/v1/auth/login
 // - On success:
 //   - Token stored in localStorage
 //   - User data stored in state
 //   - Success toast: "Login successful! Welcome back."
-//   - Redirect to /dashboard (or intended route)
+//   - Redirect to the intended route or role dashboard
 // - On error:
 //   - Error message displayed inline
 //   - Error toast shown
@@ -45,24 +45,20 @@ This document provides practical examples of how to use the authentication views
 // User interactions:
 // 1. Navigate to /register
 // 2. Enter username: "jane_smith"
-// 3. Enter email: "jane@example.com"
-// 4. Enter password: "SecurePass123"
-// 5. Enter confirm password: "SecurePass123"
-// 6. Click "Create Account"
+// 3. Enter the password "SecurePass123"
+// 4. Click "Create Account"
 
 // What happens:
 // - Form validation runs (client-side)
-//   - Username: 3-50 chars, alphanumeric + _ -
-//   - Email: Valid format
-//   - Password: 8+ chars, letters + numbers
-//   - Passwords match
+//   - Validate the login name with validLoginName.
+//   - Require at least 6 password characters.
 // - If valid, authStore.register() is called
-// - API request to POST /api/auth/register
+// - API request to POST /api/v1/auth/register
 // - On success:
 //   - Token stored in localStorage
 //   - User data stored in state
 //   - Success toast: "Account created successfully! Welcome to Sub2API."
-//   - Redirect to /dashboard
+//   - Redirect to /supplier/dashboard
 // - On error:
 //   - Error message displayed inline
 //   - Error toast shown
@@ -170,7 +166,6 @@ async function register() {
   try {
     await authStore.register({
       username: 'jane_smith',
-      email: 'jane@example.com',
       password: 'SecurePass123'
     })
 
@@ -184,37 +179,18 @@ async function register() {
 
 ## Validation Examples
 
-### Login Validation
+### Login and registration
+
+The server trims account names and compares them case-insensitively. Enter the password exactly as registered. Contact email and display name changes do not change the login name.
 
 ```typescript
-// Valid inputs
-✅ Username: "john_doe" (3+ chars)
-✅ Password: "SecurePass123" (6+ chars)
+import { validLoginName } from '@/utils/loginName'
 
-// Invalid inputs
-❌ Username: "jo" → Error: "Username must be at least 3 characters"
-❌ Password: "12345" → Error: "Password must be at least 6 characters"
-❌ Username: "" → Error: "Username is required"
-❌ Password: "" → Error: "Password is required"
-```
-
-### Registration Validation
-
-```typescript
-// Valid inputs
-✅ Username: "jane_smith" (3-50 chars, alphanumeric + _ -)
-✅ Email: "jane@example.com" (valid format)
-✅ Password: "SecurePass123" (8+ chars, letters + numbers)
-✅ Confirm: "SecurePass123" (matches password)
-
-// Invalid inputs
-❌ Username: "ja" → Error: "Username must be at least 3 characters"
-❌ Username: "jane@smith" → Error: "Username can only contain letters, numbers, underscores, and hyphens"
-❌ Email: "invalid-email" → Error: "Please enter a valid email address"
-❌ Password: "short" → Error: "Password must be at least 8 characters with letters and numbers"
-❌ Password: "12345678" → Error: "Password must be at least 8 characters with letters and numbers" (no letters)
-❌ Password: "password" → Error: "Password must be at least 8 characters with letters and numbers" (no numbers)
-❌ Confirm: "DifferentPass" → Error: "Passwords do not match"
+validLoginName('用户_A.1') // true
+validLoginName('jane_smith') // true
+validLoginName('jane@example.com') // false
+validLoginName('-test') // false
+validLoginName('') // false
 ```
 
 ## Error Handling Examples
@@ -259,10 +235,8 @@ async function register() {
 ```typescript
 // Multiple validation errors displayed simultaneously
 errors = {
-  username: 'Username must be at least 3 characters',
-  email: 'Please enter a valid email address',
-  password: 'Password must be at least 8 characters with letters and numbers',
-  confirmPassword: 'Passwords do not match'
+  username: 'Enter your account name',
+  password: 'Password must be at least 6 characters'
 }
 
 // Each error appears below its respective input field with red styling
@@ -324,34 +298,27 @@ test('user can register successfully', async ({ page }) => {
   await page.goto('/register')
 
   // Fill in registration form
-  await page.fill('#username', 'new_user')
-  await page.fill('#email', 'new_user@example.com')
+  await expect(page.locator('input[type=email]')).toHaveCount(0)
+  await page.fill('#username', 'user_' + Date.now())
   await page.fill('#password', 'SecurePass123')
-  await page.fill('#confirmPassword', 'SecurePass123')
 
   // Submit form
   await page.click('button[type="submit"]')
 
   // Wait for redirect to dashboard
-  await page.waitForURL('/dashboard')
-
-  // Verify success toast appears
-  await expect(page.locator('.toast-success')).toBeVisible()
-  await expect(page.locator('.toast-success')).toContainText('Account created successfully')
+  await expect(page).toHaveURL(/\/supplier\/dashboard$/)
 })
 
 test('shows validation errors for invalid inputs', async ({ page }) => {
   await page.goto('/register')
 
-  // Enter mismatched passwords
+  await page.fill('#username', 'invalid@example.com')
   await page.fill('#password', 'SecurePass123')
-  await page.fill('#confirmPassword', 'DifferentPass')
 
   // Submit form
   await page.click('button[type="submit"]')
 
-  // Verify error message
-  await expect(page.locator('text=Passwords do not match')).toBeVisible()
+  await expect(page.locator('#username')).toHaveClass(/input-error/)
 })
 ```
 
@@ -440,7 +407,6 @@ async function handleRegister(): Promise<void> {
   try {
     await authStore.register({
       username: formData.username,
-      email: formData.email,
       password: formData.password
     })
 
@@ -452,7 +418,7 @@ async function handleRegister(): Promise<void> {
     // Custom error handling based on status code
     if (err.response?.status === 409) {
       errorMessage.value =
-        'This username or email is already registered. Please use a different one.'
+        'This account name is already taken. Choose another one.'
     } else if (err.response?.status === 422) {
       errorMessage.value = 'Invalid input. Please check your information and try again.'
     } else if (err.response?.status === 500) {
@@ -474,7 +440,7 @@ async function handleRegister(): Promise<void> {
 // Tab order:
 // 1. Username input
 // 2. Password input
-// 3. Remember me checkbox (login) / Confirm password (register)
+// 3. Password visibility toggle
 // 4. Submit button
 // 5. Footer link (register/login)
 
@@ -588,7 +554,6 @@ async function handleLogin(): Promise<void> {
     // Reset form
     formData.username = '';
     formData.password = '';
-    formData.remember = false;
 
     // Clear errors
     errors.username = '';

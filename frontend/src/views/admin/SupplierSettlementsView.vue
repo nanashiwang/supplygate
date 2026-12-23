@@ -13,7 +13,7 @@
         <div class="workspace-tools">
           <button class="btn btn-secondary select-provider" :disabled="resolving" @click="pick = true">
             <UserRound />
-            <span v-if="selected" class="truncate">{{ providerName(selected) }} · {{ selected.email }}</span>
+            <span v-if="selected" class="truncate">{{ providerName(selected) }} · #{{ selected.user_id }}</span>
             <span v-else-if="invalidProvider">请重新选择用户</span>
             <span v-else>{{ resolving ? '正在读取用户…' : '全部供给用户' }}</span>
             <ChevronDown />
@@ -64,7 +64,7 @@
             <div class="row">
               <div class="min-w-0">
                 <strong class="block truncate">{{ item.supplier?.company_name || '供给方 #' + item.supplier_id }}</strong>
-                <span class="workspace-caption block truncate">{{ item.supplier?.user?.email || item.supplier?.contact_email }}</span>
+                <span class="workspace-caption block truncate">{{ item.supplier?.user?.login_name || item.supplier?.user?.email || item.supplier?.contact_email }}</span>
               </div>
               <div>
                 <span class="workspace-caption">请求 / Tokens</span>

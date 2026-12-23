@@ -242,11 +242,14 @@
             </div>
             <div v-else class="space-y-3">
               <input
-                v-model="bindLoginEmail"
-                data-testid="wechat-bind-login-email"
-                type="email"
+                v-model="bindLoginName"
+                data-testid="wechat-bind-login-username"
+                type="text"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
                 class="input w-full"
-                :placeholder="t('auth.emailPlaceholder')"
+                :placeholder="t('auth.accountPlaceholder')"
                 :disabled="isSubmitting"
                 @keyup.enter="handleBindLogin"
               />
@@ -254,6 +257,7 @@
                 v-model="bindLoginPassword"
                 data-testid="wechat-bind-login-password"
                 type="password"
+                autocomplete="current-password"
                 class="input w-full"
                 :placeholder="t('auth.passwordPlaceholder')"
                 :disabled="isSubmitting"
@@ -262,7 +266,7 @@
               <button
                 data-testid="wechat-bind-login-submit"
                 class="btn btn-primary w-full"
-                :disabled="isSubmitting || !bindLoginEmail.trim() || !bindLoginPassword"
+                :disabled="isSubmitting || !bindLoginName.trim() || !bindLoginPassword"
                 @click="handleBindLogin"
               >
                 {{ isSubmitting ? t('common.processing') : t('auth.oauthFlow.logInAndBind') }}
@@ -371,7 +375,7 @@ const adoptAvatar = ref(true)
 const needsAdoptionConfirmation = ref(false)
 const pendingAccountAction = ref<'none' | 'choice' | 'create_account' | 'bind_login'>('none')
 const pendingAccountEmail = ref('')
-const bindLoginEmail = ref('')
+const bindLoginName = ref('')
 const bindLoginPassword = ref('')
 const legacyPendingOAuthToken = ref('')
 const accountActionError = ref('')
@@ -730,7 +734,7 @@ function applyPendingAccountAction(completion: PendingWeChatCompletion) {
   }
 
   if (action === 'bind_login') {
-    bindLoginEmail.value = email
+    bindLoginName.value = ''
     bindLoginPassword.value = ''
     return
   }
@@ -763,7 +767,7 @@ function applyTotpChallenge(completion: PendingWeChatCompletion): boolean {
 function switchToBindLoginMode(nextEmail?: string) {
   pendingAccountAction.value = 'bind_login'
   needsChooser.value = false
-  bindLoginEmail.value = bindLoginEmail.value.trim() || nextEmail?.trim() || pendingAccountEmail.value.trim()
+  if (nextEmail) pendingAccountEmail.value = nextEmail.trim()
   bindLoginPassword.value = ''
   accountActionError.value = ''
 }
@@ -771,7 +775,6 @@ function switchToBindLoginMode(nextEmail?: string) {
 function switchToCreateAccountMode() {
   pendingAccountAction.value = 'create_account'
   needsChooser.value = false
-  pendingAccountEmail.value = pendingAccountEmail.value.trim() || bindLoginEmail.value.trim()
   accountActionError.value = ''
 }
 
@@ -938,14 +941,14 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
 
 async function handleBindLogin() {
   accountActionError.value = ''
-  const email = bindLoginEmail.value.trim()
+  const username = bindLoginName.value.trim()
   const password = bindLoginPassword.value
-  if (!email || !password) return
+  if (!username || !password) return
 
   isSubmitting.value = true
   try {
     const { data } = await apiClient.post<PendingWeChatCompletion>('/auth/oauth/pending/bind-login', {
-      email,
+      username,
       password,
       ...serializeAdoptionDecision(currentAdoptionDecision())
     })
@@ -990,7 +993,7 @@ onMounted(async () => {
   if (typeof route.query.email === 'string') {
     const email = route.query.email.trim()
     existingAccountEmail.value = email
-    bindLoginEmail.value = email
+    bindLoginName.value = ''
     pendingAccountEmail.value = email
   }
 

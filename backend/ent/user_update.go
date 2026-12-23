@@ -80,6 +80,20 @@ func (_u *UserUpdate) SetNillableEmail(v *string) *UserUpdate {
 	return _u
 }
 
+// SetLoginName sets the "login_name" field.
+func (_u *UserUpdate) SetLoginName(v string) *UserUpdate {
+	_u.mutation.SetLoginName(v)
+	return _u
+}
+
+// SetNillableLoginName sets the "login_name" field if the given value is not nil.
+func (_u *UserUpdate) SetNillableLoginName(v *string) *UserUpdate {
+	if v != nil {
+		_u.SetLoginName(*v)
+	}
+	return _u
+}
+
 // SetPasswordHash sets the "password_hash" field.
 func (_u *UserUpdate) SetPasswordHash(v string) *UserUpdate {
 	_u.mutation.SetPasswordHash(v)
@@ -922,6 +936,11 @@ func (_u *UserUpdate) check() error {
 			return &ValidationError{Name: "email", err: fmt.Errorf(`ent: validator failed for field "User.email": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.LoginName(); ok {
+		if err := user.LoginNameValidator(v); err != nil {
+			return &ValidationError{Name: "login_name", err: fmt.Errorf(`ent: validator failed for field "User.login_name": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.PasswordHash(); ok {
 		if err := user.PasswordHashValidator(v); err != nil {
 			return &ValidationError{Name: "password_hash", err: fmt.Errorf(`ent: validator failed for field "User.password_hash": %w`, err)}
@@ -973,6 +992,9 @@ func (_u *UserUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Email(); ok {
 		_spec.SetField(user.FieldEmail, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LoginName(); ok {
+		_spec.SetField(user.FieldLoginName, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.PasswordHash(); ok {
 		_spec.SetField(user.FieldPasswordHash, field.TypeString, value)
@@ -1698,6 +1720,20 @@ func (_u *UserUpdateOne) SetEmail(v string) *UserUpdateOne {
 func (_u *UserUpdateOne) SetNillableEmail(v *string) *UserUpdateOne {
 	if v != nil {
 		_u.SetEmail(*v)
+	}
+	return _u
+}
+
+// SetLoginName sets the "login_name" field.
+func (_u *UserUpdateOne) SetLoginName(v string) *UserUpdateOne {
+	_u.mutation.SetLoginName(v)
+	return _u
+}
+
+// SetNillableLoginName sets the "login_name" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillableLoginName(v *string) *UserUpdateOne {
+	if v != nil {
+		_u.SetLoginName(*v)
 	}
 	return _u
 }
@@ -2557,6 +2593,11 @@ func (_u *UserUpdateOne) check() error {
 			return &ValidationError{Name: "email", err: fmt.Errorf(`ent: validator failed for field "User.email": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.LoginName(); ok {
+		if err := user.LoginNameValidator(v); err != nil {
+			return &ValidationError{Name: "login_name", err: fmt.Errorf(`ent: validator failed for field "User.login_name": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.PasswordHash(); ok {
 		if err := user.PasswordHashValidator(v); err != nil {
 			return &ValidationError{Name: "password_hash", err: fmt.Errorf(`ent: validator failed for field "User.password_hash": %w`, err)}
@@ -2625,6 +2666,9 @@ func (_u *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) {
 	}
 	if value, ok := _u.mutation.Email(); ok {
 		_spec.SetField(user.FieldEmail, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LoginName(); ok {
+		_spec.SetField(user.FieldLoginName, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.PasswordHash(); ok {
 		_spec.SetField(user.FieldPasswordHash, field.TypeString, value)

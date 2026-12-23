@@ -24,7 +24,7 @@ const global = {
 }
 
 function edit(role: AdminUser['role'], concurrency?: number) {
-  const user = { id: 17, email: 'provider@example.test', role, concurrency, rpm_limit: 60 } as AdminUser
+  const user = { id: 17, email: '', login_name: 'provider', username: 'Nickname', role, concurrency, rpm_limit: 60 } as AdminUser
   return mount(UserEditModal, { props: { show: true, user }, global })
 }
 
@@ -34,11 +34,14 @@ describe('用户资料与调用设置', () => {
   it('新建普通用户时只保留余额输入，不提交调用限制', async () => {
     const wrapper = mount(UserCreateModal, { props: { show: true }, global })
     expect(wrapper.findAll('input[type=number]')).toHaveLength(1)
-    await wrapper.get('input[type=email]').setValue('provider@example.test')
+    expect(wrapper.find('input[type=email]').exists()).toBe(false)
+    await wrapper.get('#create-account').setValue(' provider ')
+    await wrapper.get('input[autocomplete=new-password]').setValue('secret-123')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(create).toHaveBeenCalledOnce()
-    expect(create.mock.calls[0][0]).toMatchObject({ balance: 0, email: 'provider@example.test' })
+    expect(create.mock.calls[0][0]).toMatchObject({ balance: 0, username: 'provider', password: 'secret-123' })
+    expect(create.mock.calls[0][0]).not.toHaveProperty('email')
     expect(create.mock.calls[0][0]).not.toHaveProperty('concurrency')
     expect(create.mock.calls[0][0]).not.toHaveProperty('rpm_limit')
     wrapper.unmount()
@@ -54,8 +57,22 @@ describe('用户资料与调用设置', () => {
     await flushPromises()
     expect(showError).not.toHaveBeenCalled()
     expect(update).toHaveBeenCalledWith(17, expect.objectContaining({ notes: 'verified' }))
+    expect(update.mock.calls[0][1]).not.toHaveProperty('email')
+    expect(update.mock.calls[0][1]).not.toHaveProperty('login_name')
     expect(update.mock.calls[0][1]).not.toHaveProperty('concurrency')
     expect(update.mock.calls[0][1]).not.toHaveProperty('rpm_limit')
+    wrapper.unmount()
+  })
+
+  it('管理员可修改登录账号，无需邮箱或改写昵称', async () => {
+    const wrapper = edit('user')
+    expect(wrapper.find('input[type=email]').exists()).toBe(false)
+    const input = wrapper.get('#edit-account')
+    expect((input.element as HTMLInputElement).value).toBe('provider')
+    await input.setValue(' account.02 ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith(17, { login_name: 'account.02', notes: '' })
     wrapper.unmount()
   })
 

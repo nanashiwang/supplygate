@@ -160,22 +160,17 @@ import {
   isOAuthLoginCompletion,
   type PendingOAuthSendVerifyCodeResponse,
   sendPendingOAuthVerifyCode,
-  sendVerifyCode,
 } from '@/api/auth'
 import { apiClient } from '@/api/client'
 import type { RegisterRequest } from '@/types'
 import { buildAuthErrorMessage } from '@/utils/authError'
-import {
-  isRegistrationEmailSuffixAllowed,
-  normalizeRegistrationEmailSuffixWhitelist
-} from '@/utils/registrationEmailPolicy'
 import {
   clearAllAffiliateReferralCodes,
   loadAffiliateReferralCode,
   oauthAffiliatePayload
 } from '@/utils/oauthAffiliate'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 // ==================== Router & Stores ====================
 
@@ -214,7 +209,6 @@ type PendingOAuthCreateAccountResponse = {
 const email = ref<string>('')
 const password = ref<string>('')
 const initialTurnstileToken = ref<string>('')
-const promoCode = ref<string>('')
 const invitationCode = ref<string>('')
 const affCode = ref<string>('')
 const accountType = ref<'user' | 'supplier'>('user')
@@ -233,7 +227,6 @@ const hasRegisterData = ref<boolean>(false)
 const turnstileEnabled = ref<boolean>(false)
 const turnstileSiteKey = ref<string>('')
 const siteName = ref<string>(displaySiteName())
-const registrationEmailSuffixWhitelist = ref<string[]>([])
 
 // Turnstile for resend
 const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
@@ -268,7 +261,6 @@ onMounted(async () => {
       email.value = registerData.email || ''
       password.value = registerData.password || ''
       initialTurnstileToken.value = registerData.turnstile_token || ''
-      promoCode.value = registerData.promo_code || ''
       invitationCode.value = registerData.invitation_code || ''
       affCode.value = registerData.aff_code || loadAffiliateReferralCode()
       accountType.value = registerData.account_type === 'supplier' ? 'supplier' : 'user'
@@ -294,15 +286,19 @@ onMounted(async () => {
     pendingRedirect.value = activePendingSession.redirect || ''
   }
 
+  // Old, in-progress email signups cannot be submitted to the local account endpoint.
+  if (!isPendingOAuthFlow()) {
+    sessionStorage.removeItem('register_data')
+    await router.push('/register')
+    return
+  }
+
   // Load public settings
   try {
     const settings = await getPublicSettings()
     turnstileEnabled.value = settings.turnstile_enabled
     turnstileSiteKey.value = settings.turnstile_site_key || ''
     siteName.value = displaySiteName(settings.site_name)
-    registrationEmailSuffixWhitelist.value = normalizeRegistrationEmailSuffixWhitelist(
-      settings.registration_email_suffix_whitelist || []
-    )
   } catch (error) {
     console.error('Failed to load public settings:', error)
   }
@@ -362,10 +358,6 @@ function isPendingOAuthFlow(): boolean {
   return Boolean(pendingProvider.value.trim())
 }
 
-function shouldBypassRegistrationEmailPolicy(): boolean {
-  return isPendingOAuthFlow() || Boolean(pendingAuthToken.value.trim())
-}
-
 function resolvePendingOAuthCallbackRoute(provider: string): string {
   switch (provider.trim().toLowerCase()) {
     case 'linuxdo':
@@ -405,25 +397,14 @@ async function sendCode(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    if (!shouldBypassRegistrationEmailPolicy() && !isRegistrationEmailSuffixAllowed(email.value, registrationEmailSuffixWhitelist.value)) {
-      errorMessage.value = buildEmailSuffixNotAllowedMessage()
-      appStore.showError(errorMessage.value)
-      return
-    }
-
     const requestPayload = {
       email: email.value,
       [pendingAuthTokenField.value]: pendingAuthToken.value || undefined,
       // 优先使用重发时新获取的 token（因为初始 token 可能已被使用）
       turnstile_token: resendTurnstileToken.value || initialTurnstileToken.value || undefined
-    } as Parameters<typeof sendVerifyCode>[0]
-    const response = isPendingOAuthFlow()
-      ? await sendPendingOAuthVerifyCode(requestPayload)
-      : await sendVerifyCode(requestPayload)
-
-    const pendingSendCodeSession = isPendingOAuthFlow()
-      ? getPendingOAuthSendCodeSessionResponse(response as PendingOAuthSendVerifyCodeResponse)
-      : null
+    }
+    const response = await sendPendingOAuthVerifyCode(requestPayload)
+    const pendingSendCodeSession = getPendingOAuthSendCodeSessionResponse(response)
     if (pendingSendCodeSession) {
       sessionStorage.removeItem('register_data')
       persistPendingOAuthSession(
@@ -498,53 +479,33 @@ async function handleVerify(): Promise<void> {
   isLoading.value = true
 
   try {
-    if (!shouldBypassRegistrationEmailPolicy() && !isRegistrationEmailSuffixAllowed(email.value, registrationEmailSuffixWhitelist.value)) {
-      errorMessage.value = buildEmailSuffixNotAllowedMessage()
-      appStore.showError(errorMessage.value)
+    const pendingOAuthPayload = {
+      email: email.value,
+      password: password.value,
+      verify_code: verifyCode.value.trim(),
+      ...(invitationCode.value ? { invitation_code: invitationCode.value } : {}),
+      ...(accountType.value === 'supplier' ? { account_type: 'supplier', supplier_profile: supplierProfile.value } : {}),
+      ...oauthAffiliatePayload(affCode.value || loadAffiliateReferralCode()),
+      ...(pendingAdoptionDecision.value?.adoptDisplayName !== undefined ? { adopt_display_name: pendingAdoptionDecision.value.adoptDisplayName } : {}),
+      ...(pendingAdoptionDecision.value?.adoptAvatar !== undefined ? { adopt_avatar: pendingAdoptionDecision.value.adoptAvatar } : {})
+    }
+    const { data } = await apiClient.post<PendingOAuthCreateAccountResponse>(
+      '/auth/oauth/pending/create-account',
+      pendingOAuthPayload
+    )
+    if (isPendingOAuthSessionResponse(data)) {
+      sessionStorage.removeItem('register_data')
+      persistPendingOAuthSession(data.provider || pendingProvider.value, data.redirect)
+      await router.push(resolvePendingOAuthCallbackRoute(data.provider || pendingProvider.value))
       return
     }
-
-    if (isPendingOAuthFlow()) {
-      const pendingOAuthPayload = {
-        email: email.value,
-        password: password.value,
-        verify_code: verifyCode.value.trim(),
-        ...(invitationCode.value ? { invitation_code: invitationCode.value } : {}),
-        ...(accountType.value === 'supplier' ? { account_type: 'supplier', supplier_profile: supplierProfile.value } : {}),
-        ...oauthAffiliatePayload(affCode.value || loadAffiliateReferralCode()),
-        ...(pendingAdoptionDecision.value?.adoptDisplayName !== undefined ? { adopt_display_name: pendingAdoptionDecision.value.adoptDisplayName } : {}),
-        ...(pendingAdoptionDecision.value?.adoptAvatar !== undefined ? { adopt_avatar: pendingAdoptionDecision.value.adoptAvatar } : {})
-      }
-      const { data } = await apiClient.post<PendingOAuthCreateAccountResponse>(
-        '/auth/oauth/pending/create-account',
-        pendingOAuthPayload
-      )
-      if (isPendingOAuthSessionResponse(data)) {
-        sessionStorage.removeItem('register_data')
-        persistPendingOAuthSession(data.provider || pendingProvider.value, data.redirect)
-        await router.push(resolvePendingOAuthCallbackRoute(data.provider || pendingProvider.value))
-        return
-      }
-      if (!isOAuthLoginCompletion(data)) {
-        throw new Error(t('auth.verifyFailed'))
-      }
-
-      persistOAuthTokenContext(data)
-      await authStore.setToken(data.access_token)
-      authStore.clearPendingAuthSession?.()
-    } else {
-      // Register with verification code
-      await authStore.register({
-        email: email.value,
-        password: password.value,
-        verify_code: verifyCode.value.trim(),
-        turnstile_token: initialTurnstileToken.value || undefined,
-        promo_code: promoCode.value || undefined,
-        invitation_code: invitationCode.value || undefined,
-        ...(accountType.value === 'supplier' ? { account_type: 'supplier' as const, supplier_profile: supplierProfile.value } : {}),
-        ...(affCode.value ? { aff_code: affCode.value } : {})
-      })
+    if (!isOAuthLoginCompletion(data)) {
+      throw new Error(t('auth.verifyFailed'))
     }
+
+    persistOAuthTokenContext(data)
+    await authStore.setToken(data.access_token)
+    authStore.clearPendingAuthSession?.()
 
     // Clear session data
     sessionStorage.removeItem('register_data')
@@ -572,19 +533,6 @@ function handleBack(): void {
 
   // Go back to registration
   router.push('/register')
-}
-
-function buildEmailSuffixNotAllowedMessage(): string {
-  const normalizedWhitelist = normalizeRegistrationEmailSuffixWhitelist(
-    registrationEmailSuffixWhitelist.value
-  )
-  if (normalizedWhitelist.length === 0) {
-    return t('auth.emailSuffixNotAllowed')
-  }
-  const separator = String(locale.value || '').toLowerCase().startsWith('zh') ? '、' : ', '
-  return t('auth.emailSuffixNotAllowedWithAllowed', {
-    suffixes: normalizedWhitelist.join(separator)
-  })
 }
 </script>
 

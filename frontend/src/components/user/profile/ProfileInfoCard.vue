@@ -39,7 +39,10 @@
               </div>
 
               <div class="space-y-1">
-                <p class="truncate text-sm text-gray-600 dark:text-gray-300">
+                <p v-if="user?.login_name" class="truncate text-sm text-gray-600 dark:text-gray-300">
+                  {{ t('auth.accountLabel') }} · {{ user.login_name }}
+                </p>
+                <p v-else-if="primaryEmailDisplay" class="truncate text-sm text-gray-600 dark:text-gray-300">
                   {{ primaryEmailDisplay }}
                 </p>
                 <div
@@ -232,7 +235,7 @@ function isEmailBound(user: User | null | undefined): boolean {
 }
 
 const avatarUrl = computed(() => props.user?.avatar_url?.trim() || '')
-const displayName = computed(() => props.user?.username?.trim() || props.user?.email?.trim() || t('profile.user'))
+const displayName = computed(() => props.user?.username?.trim() || props.user?.login_name || props.user?.email?.trim() || t('profile.user'))
 const primaryEmailDisplay = computed(() => {
   const email = props.user?.email?.trim() || ''
   if (!email) {

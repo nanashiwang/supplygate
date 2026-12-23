@@ -10,7 +10,7 @@
       <button v-for="row in data.items" :key="row.supplier_id" class="match" @click="emit('pick', row)">
         <span class="min-w-0 text-left">
           <strong class="block truncate">{{ providerName(row) }}</strong>
-          <span class="workspace-caption block truncate">#{{ row.user_id }} · {{ row.email }}</span>
+          <span class="workspace-caption block truncate">#{{ row.user_id }}<template v-if="row.email"> · {{ row.email }}</template></span>
         </span>
         <span class="workspace-caption whitespace-nowrap">{{ row.accounts }} 项资源</span><ChevronRight :size="14" />
       </button>

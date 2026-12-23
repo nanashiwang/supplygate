@@ -111,11 +111,11 @@ export async function getById(id: number): Promise<AdminUser> {
 
 /**
  * Create new user
- * @param userData - User data (email, password, etc.)
+ * @param userData - User data (account name, password, etc.)
  * @returns Created user
  */
 export async function create(userData: {
-  email: string
+  username: string
   password: string
   balance?: number
   allowed_groups?: number[] | null

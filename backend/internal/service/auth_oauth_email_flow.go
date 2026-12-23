@@ -430,36 +430,12 @@ func oauthEmailFlowStringValue(value *string) string {
 	return *value
 }
 
-// ValidatePasswordCredentials checks the local password without completing the
-// login flow. This is used by pending third-party account adoption flows before
-// the external identity has been bound.
-func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, password string) (*User, error) {
-	if s == nil {
-		return nil, ErrServiceUnavailable
-	}
-
-	user, err := s.userRepo.GetByEmail(ctx, strings.TrimSpace(strings.ToLower(email)))
-	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			return nil, ErrInvalidCredentials
-		}
-		return nil, ErrServiceUnavailable
-	}
-	if !user.IsActive() {
-		return nil, ErrUserNotActive
-	}
-	if !s.CheckPassword(password, user.PasswordHash) {
-		return nil, ErrInvalidCredentials
-	}
-	return user, nil
-}
-
 // RecordSuccessfulLogin updates last-login activity after a non-standard login
 // flow finishes with a real session.
 func (s *AuthService) RecordSuccessfulLogin(ctx context.Context, userID int64) {
 	if s != nil && s.userRepo != nil && userID > 0 {
 		user, err := s.userRepo.GetByID(ctx, userID)
-		if err == nil && user != nil && !isReservedEmail(user.Email) {
+		if err == nil && user != nil && strings.TrimSpace(user.Email) != "" && !isReservedEmail(user.Email) {
 			s.backfillEmailIdentityOnSuccessfulLogin(ctx, user)
 		}
 	}

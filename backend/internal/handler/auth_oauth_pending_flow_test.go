@@ -1464,6 +1464,7 @@ func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 	require.NoError(t, err)
 
 	existingUser, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
@@ -1491,7 +1492,7 @@ func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	body := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", body)
@@ -1537,6 +1538,7 @@ func TestBindOIDCOAuthLoginBlocksBackendModeBeforeTokenIssue(t *testing.T) {
 	require.NoError(t, err)
 
 	existingUser, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
@@ -1561,7 +1563,7 @@ func TestBindOIDCOAuthLoginBlocksBackendModeBeforeTokenIssue(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123"}`)
+	body := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", body)
@@ -1597,6 +1599,7 @@ func TestBindOIDCOAuthLoginRejectsInvalidPasswordWithoutConsumingSession(t *test
 	require.NoError(t, err)
 
 	existingUser, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
@@ -1623,7 +1626,7 @@ func TestBindOIDCOAuthLoginRejectsInvalidPasswordWithoutConsumingSession(t *test
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"owner@example.com","password":"wrong-password"}`)
+	body := bytes.NewBufferString(`{"username":"owner-account","password":"wrong-password"}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", body)
@@ -1683,6 +1686,7 @@ func TestBindOIDCOAuthLoginReclaimsIdentityOwnedBySoftDeletedUser(t *testing.T) 
 	newOwnerHash, err := handler.authService.HashPassword("secret-123")
 	require.NoError(t, err)
 	newOwner, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(newOwnerHash).
@@ -1709,7 +1713,7 @@ func TestBindOIDCOAuthLoginReclaimsIdentityOwnedBySoftDeletedUser(t *testing.T) 
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	body := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", body)
@@ -1744,6 +1748,7 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	existingUser, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
@@ -1772,7 +1777,7 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	firstBody := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	firstBody := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	firstRecorder := httptest.NewRecorder()
 	firstGinCtx, _ := gin.CreateTestContext(firstRecorder)
 	firstReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", firstBody)
@@ -1814,7 +1819,7 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	secondBody := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	secondBody := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	secondRecorder := httptest.NewRecorder()
 	secondGinCtx, _ := gin.CreateTestContext(secondRecorder)
 	secondReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", secondBody)
@@ -1884,6 +1889,7 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 	secret := "JBSWY3DPEHPK3PXP"
 
 	existingUser, err := client.User.Create().
+		SetLoginName("owner-account").
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
@@ -1913,7 +1919,7 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
-	body := bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
+	body := bytes.NewBufferString(`{"username":"owner-account","password":"secret-123","adopt_display_name":false,"adopt_avatar":false}`)
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/bind-login", body)
@@ -2643,6 +2649,17 @@ func (r *oauthPendingFlowUserRepo) Create(ctx context.Context, user *service.Use
 
 func (r *oauthPendingFlowUserRepo) GetByID(ctx context.Context, id int64) (*service.User, error) {
 	entity, err := r.client.User.Get(ctx, id)
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return nil, service.ErrUserNotFound
+		}
+		return nil, err
+	}
+	return oauthPendingFlowServiceUser(entity), nil
+}
+
+func (r *oauthPendingFlowUserRepo) GetByLoginName(ctx context.Context, name string) (*service.User, error) {
+	entity, err := r.client.User.Query().Where(dbuser.LoginNameEqualFold(name)).Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
 			return nil, service.ErrUserNotFound

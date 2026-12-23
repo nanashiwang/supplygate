@@ -161,11 +161,14 @@
             </p>
             <div class="space-y-3">
               <input
-                v-model="bindLoginEmail"
-                data-testid="linuxdo-bind-login-email"
-                type="email"
+                v-model="bindLoginName"
+                data-testid="linuxdo-bind-login-username"
+                type="text"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
                 class="input w-full"
-                :placeholder="t('auth.emailPlaceholder')"
+                :placeholder="t('auth.accountPlaceholder')"
                 :disabled="isSubmitting"
                 @keyup.enter="handleBindLogin"
               />
@@ -173,6 +176,7 @@
                 v-model="bindLoginPassword"
                 data-testid="linuxdo-bind-login-password"
                 type="password"
+                autocomplete="current-password"
                 class="input w-full"
                 :placeholder="t('auth.passwordPlaceholder')"
                 :disabled="isSubmitting"
@@ -181,7 +185,7 @@
               <button
                 data-testid="linuxdo-bind-login-submit"
                 class="btn btn-primary w-full"
-                :disabled="isSubmitting || !bindLoginEmail.trim() || !bindLoginPassword"
+                :disabled="isSubmitting || !bindLoginName.trim() || !bindLoginPassword"
                 @click="handleBindLogin"
               >
                 {{ isSubmitting ? t('common.processing') : t('auth.oauthFlow.logInAndBind') }}
@@ -286,7 +290,7 @@ const adoptAvatar = ref(true)
 const needsAdoptionConfirmation = ref(false)
 const pendingAccountAction = ref<'none' | 'choose_account_action' | 'create_account' | 'bind_login'>('none')
 const pendingAccountEmail = ref('')
-const bindLoginEmail = ref('')
+const bindLoginName = ref('')
 const bindLoginPassword = ref('')
 const legacyPendingOAuthToken = ref('')
 const accountActionError = ref('')
@@ -488,7 +492,7 @@ function applyPendingAccountAction(completion: LinuxDoPendingActionResponse) {
   const email = extractPendingAccountEmail(completion)
   if (action === 'choose_account_action') {
     pendingAccountEmail.value = email
-    bindLoginEmail.value = email
+    bindLoginName.value = ''
     bindLoginPassword.value = ''
     canReturnToCreateAccount.value = false
     return
@@ -501,7 +505,7 @@ function applyPendingAccountAction(completion: LinuxDoPendingActionResponse) {
   }
 
   if (action === 'bind_login') {
-    bindLoginEmail.value = email
+    bindLoginName.value = ''
     bindLoginPassword.value = ''
     canReturnToCreateAccount.value = false
     return
@@ -529,7 +533,7 @@ function applyTotpChallenge(completion: LinuxDoPendingActionResponse): boolean {
 
 function switchToBindLoginMode(nextEmail?: string) {
   pendingAccountAction.value = 'bind_login'
-  bindLoginEmail.value = bindLoginEmail.value.trim() || nextEmail?.trim() || pendingAccountEmail.value.trim()
+  if (nextEmail) pendingAccountEmail.value = nextEmail.trim()
   bindLoginPassword.value = ''
   accountActionError.value = ''
   canReturnToCreateAccount.value = true
@@ -537,7 +541,6 @@ function switchToBindLoginMode(nextEmail?: string) {
 
 function switchToCreateAccountMode() {
   pendingAccountAction.value = 'create_account'
-  pendingAccountEmail.value = pendingAccountEmail.value.trim() || bindLoginEmail.value.trim()
   accountActionError.value = ''
 }
 
@@ -704,14 +707,14 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
 
 async function handleBindLogin() {
   accountActionError.value = ''
-  const email = bindLoginEmail.value.trim()
+  const username = bindLoginName.value.trim()
   const password = bindLoginPassword.value
-  if (!email || !password) return
+  if (!username || !password) return
 
   isSubmitting.value = true
   try {
     const { data } = await apiClient.post<LinuxDoPendingActionResponse>('/auth/oauth/pending/bind-login', {
-      email,
+      username,
       password,
       ...serializeAdoptionDecision(currentAdoptionDecision())
     })

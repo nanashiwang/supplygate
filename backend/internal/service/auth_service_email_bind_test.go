@@ -747,6 +747,10 @@ func (s *emailBindUserRepoStub) GetByID(_ context.Context, id int64) (*service.U
 	return cloneEmailBindUser(user), nil
 }
 
+func (s *emailBindUserRepoStub) GetByLoginName(context.Context, string) (*service.User, error) {
+	panic("unexpected GetByLoginName call")
+}
+
 func (s *emailBindUserRepoStub) GetByEmail(_ context.Context, email string) (*service.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

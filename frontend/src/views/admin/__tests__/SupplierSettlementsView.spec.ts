@@ -19,7 +19,7 @@ const stubs = {
   RouterLink: { template: '<a><slot /></a>' }, Pagination: true, LoadingSpinner: true,
   BaseDialog: { template: '<section><slot /><slot name="footer" /></section>' }
 }
-const user = { user_id: 19, supplier_id: 81, username: 'Alice', email: 'demo@example.test' }
+const user = { user_id: 19, supplier_id: 81, login_name: 'alice.19', username: 'Alice', email: '' }
 const invoice = {
   id: 8, supplier_id: 81, period_start: '2026-01-01T00:00:00+08:00',
   status: 'confirmed', request_count: 2, total_tokens: 88, payable_amount: 8.75,
@@ -55,7 +55,7 @@ describe('monthly reconciliation', () => {
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ user_id: 19 }))
     expect(list).toHaveBeenCalledTimes(1)
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ supplier_id: 81, period_month: '2026-01' }))
-    expect(view.text()).toContain(user.email)
+    expect(view.text()).toContain(user.login_name + ' · #19')
     expect(generate).not.toHaveBeenCalled()
     await view.get('.workspace-panel .btn-primary').trigger('click')
     expect(generate).not.toHaveBeenCalled()
@@ -63,6 +63,16 @@ describe('monthly reconciliation', () => {
     await flushPromises()
     expect(generate).toHaveBeenCalledWith({ supplier_id: 81, period_month: '2026-01' })
     expect(list).toHaveBeenCalledTimes(2)
+    view.unmount()
+  })
+
+  it('identifies a supplier by login account even if a contact email exists', async () => {
+    const email = 'demo@example.test'
+    report.mockResolvedValueOnce({ items: [{ ...user, email }], end_date: '2026-02-01', timezone: 'Asia/Shanghai' })
+    const view = mount(SupplierSettlementsView, { global: { stubs } })
+    await flushPromises()
+    expect(view.text()).toContain(user.login_name)
+    expect(view.text()).not.toContain(email)
     view.unmount()
   })
 

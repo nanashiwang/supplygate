@@ -246,9 +246,9 @@
                 v-if="row.supplier?.user_id"
                 :to="{ path: '/admin/provider-usage', query: { user_id: row.supplier.user_id } }"
                 class="max-w-[180px] truncate text-gray-600 hover:text-primary-600 hover:underline dark:text-gray-300"
-                :title="row.supplier?.user?.email || row.supplier?.company_name || `#${row.supplier_id}`"
+                :title="row.supplier?.user?.login_name || row.supplier?.user?.email || row.supplier?.company_name || `#${row.supplier_id}`"
               >
-                {{ row.supplier?.user?.username || row.supplier?.company_name || `#${row.supplier_id}` }}
+                {{ row.supplier?.user?.login_name || row.supplier?.user?.username || row.supplier?.company_name || `#${row.supplier_id}` }}
                 <span v-if="row.supplier?.user?.email" class="text-gray-400">({{ row.supplier.user.email }})</span>
               </RouterLink>
               <span v-else class="text-gray-500">供号方 #{{ row.supplier_id || '-' }}</span>

@@ -1295,6 +1295,10 @@ func (r *stubUserRepo) GetByID(ctx context.Context, id int64) (*service.User, er
 	return &clone, nil
 }
 
+func (r *stubUserRepo) GetByLoginName(context.Context, string) (*service.User, error) {
+	panic("unexpected GetByLoginName call")
+}
+
 func (r *stubUserRepo) GetByEmail(ctx context.Context, email string) (*service.User, error) {
 	for _, user := range r.users {
 		if user.Email == email {

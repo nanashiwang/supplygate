@@ -73,6 +73,7 @@ interface ResourceTotals {
 }
 
 export interface SupplyProvider extends SupplyAmounts, ResourceTotals {
+  login_name?: string
   supplier_id: number
   user_id: number
   username: string

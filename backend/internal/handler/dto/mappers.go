@@ -16,6 +16,7 @@ func UserFromServiceShallow(u *service.User) *User {
 	return &User{
 		ID:                         u.ID,
 		Email:                      u.Email,
+		LoginName:                  u.LoginName,
 		Username:                   u.Username,
 		Role:                       u.Role,
 		HasSupplierAccess:          u.HasSupplierAccess,

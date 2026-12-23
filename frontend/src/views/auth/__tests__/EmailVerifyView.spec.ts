@@ -413,19 +413,9 @@ describe('EmailVerifyView', () => {
     expect(showSuccessMock).not.toHaveBeenCalled()
   })
 
-  it('keeps the normal email registration flow unchanged', async () => {
-    sessionStorage.setItem(
-      'register_data',
-      JSON.stringify({
-        email: 'normal@example.com',
-        password: 'secret-456',
-        promo_code: 'PROMO',
-        invitation_code: 'INVITE',
-      })
-    )
-    registerMock.mockResolvedValue({})
-
-    const wrapper = mount(EmailVerifyView, {
+  it('discards obsolete email signup data and returns to account registration', async () => {
+    sessionStorage.setItem('register_data', JSON.stringify({ email: 'normal@example.com', password: 'secret-456' }))
+    mount(EmailVerifyView, {
       global: {
         stubs: {
           AuthLayout: { template: '<div><slot /><slot name="footer" /></div>' },
@@ -435,21 +425,11 @@ describe('EmailVerifyView', () => {
         },
       },
     })
-
     await flushPromises()
-    await wrapper.get('#code').setValue('654321')
-    await wrapper.get('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(registerMock).toHaveBeenCalledWith({
-      email: 'normal@example.com',
-      password: 'secret-456',
-      verify_code: '654321',
-      turnstile_token: undefined,
-      promo_code: 'PROMO',
-      invitation_code: 'INVITE',
-    })
-    expect(apiClientPostMock).not.toHaveBeenCalled()
-    expect(pushMock).toHaveBeenCalledWith('/dashboard')
+    expect(sessionStorage.getItem('register_data')).toBeNull()
+    expect(sendVerifyCodeMock).not.toHaveBeenCalled()
+    expect(sendPendingOAuthVerifyCodeMock).not.toHaveBeenCalled()
+    expect(registerMock).not.toHaveBeenCalled()
+    expect(pushMock).toHaveBeenCalledWith('/register')
   })
 })

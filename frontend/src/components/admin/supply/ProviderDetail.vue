@@ -2,7 +2,7 @@
   <BaseDialog :show="true" :title="t('supplyOps.details') + ' · ' + providerName(row)" width="extra-wide" @close="emit('close')">
     <div class="space-y-5">
       <div class="flex flex-wrap justify-between gap-2 text-sm">
-        <span class="break-all">#{{ row.user_id }} · {{ row.email }}</span>
+        <span class="break-all">#{{ row.user_id }}<template v-if="row.email"> · {{ row.email }}</template></span>
         <span class="workspace-caption">{{ period.start_date }} – {{ period.end_date }} · {{ period.timezone }}</span>
       </div>
       <div class="money">

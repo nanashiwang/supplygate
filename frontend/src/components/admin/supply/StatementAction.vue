@@ -3,7 +3,7 @@
     <form id="statement-form" class="space-y-4" @submit.prevent="submit">
       <div class="summary">
         <strong>{{ name }}</strong>
-        <p class="workspace-description break-all">{{ email }} · {{ month }}</p>
+        <p class="workspace-description break-all">{{ account }} · {{ month }}</p>
         <p v-if="statement" class="mt-3 text-sm">账单 #{{ statement.id }} · {{ formatCount(statement.request_count) }} 次请求 · {{ formatCount(statement.total_tokens) }} tokens</p>
         <p v-if="statement" class="mt-2 text-sm">跑量 {{ exactUSD(statement.usage_amount) }} · 应付 {{ exactUSD(statement.payable_amount) }}</p>
       </div>
@@ -83,7 +83,8 @@ const emit = defineEmits<{ close: []; done: [] }>()
 const title = computed(() => ({ generate: '生成草稿', confirm: '确认账单', pay: '登记付款', void: '作废账单' })[props.action])
 const name = computed(() => props.statement?.supplier?.company_name ||
   (props.provider ? providerName(props.provider) : '#' + props.statement?.supplier_id))
-const email = computed(() => props.statement?.supplier?.user?.email || props.statement?.supplier?.contact_email || props.provider?.email)
+const account = computed(() => props.statement?.supplier?.user?.login_name || props.provider?.login_name ||
+  props.statement?.supplier?.user?.email || props.statement?.supplier?.contact_email || props.provider?.email)
 const adjustment = ref(props.statement?.adjustment_amount ?? 0)
 const reason = ref(props.statement?.adjustment_reason || '')
 const amount = ref(props.statement?.payable_amount ?? 0)

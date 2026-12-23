@@ -222,7 +222,7 @@ func TestAuthService_Register_Disabled(t *testing.T) {
 		SettingKeyRegistrationEnabled: "false",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
+	_, _, err := service.Register(context.Background(), "user", "password")
 	require.ErrorIs(t, err, ErrRegDisabled)
 }
 
@@ -231,11 +231,11 @@ func TestAuthService_Register_DisabledByDefault(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, nil, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
+	_, _, err := service.Register(context.Background(), "user", "password")
 	require.ErrorIs(t, err, ErrRegDisabled)
 }
 
-func TestAuthService_Register_EmailVerifyEnabledButServiceNotConfigured(t *testing.T) {
+func TestAuthService_OAuth_EmailVerifyEnabledButServiceNotConfigured(t *testing.T) {
 	repo := &userRepoStub{}
 	// 邮件验证开启但 emailCache 为 nil（emailService 未配置）
 	service := newAuthService(repo, map[string]string{
@@ -244,11 +244,11 @@ func TestAuthService_Register_EmailVerifyEnabledButServiceNotConfigured(t *testi
 	}, nil)
 
 	// 应返回服务不可用错误，而不是允许绕过验证
-	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "any-code", "", "", "")
+	err := service.VerifyOAuthEmailCode(context.Background(), "user@test.com", "any-code")
 	require.ErrorIs(t, err, ErrServiceUnavailable)
 }
 
-func TestAuthService_Register_EmailVerifyRequired(t *testing.T) {
+func TestAuthService_OAuth_EmailVerifyRequired(t *testing.T) {
 	repo := &userRepoStub{}
 	cache := &emailCacheStub{} // 配置 emailService
 	service := newAuthService(repo, map[string]string{
@@ -256,11 +256,11 @@ func TestAuthService_Register_EmailVerifyRequired(t *testing.T) {
 		SettingKeyEmailVerifyEnabled:  "true",
 	}, cache)
 
-	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
+	err := service.VerifyOAuthEmailCode(context.Background(), "user@test.com", "")
 	require.ErrorIs(t, err, ErrEmailVerifyRequired)
 }
 
-func TestAuthService_Register_EmailVerifyInvalid(t *testing.T) {
+func TestAuthService_OAuth_EmailVerifyInvalid(t *testing.T) {
 	repo := &userRepoStub{}
 	cache := &emailCacheStub{
 		data: &VerificationCodeData{Code: "expected", Attempts: 0},
@@ -270,49 +270,48 @@ func TestAuthService_Register_EmailVerifyInvalid(t *testing.T) {
 		SettingKeyEmailVerifyEnabled:  "true",
 	}, cache)
 
-	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "wrong", "", "", "")
+	err := service.VerifyOAuthEmailCode(context.Background(), "user@test.com", "wrong")
 	require.ErrorIs(t, err, ErrInvalidVerifyCode)
-	require.ErrorContains(t, err, "verify code")
 }
 
-func TestAuthService_Register_EmailExists(t *testing.T) {
+func TestAuthService_RegisterVerifiedOAuthEmailAccount_EmailExists(t *testing.T) {
 	repo := &userRepoStub{exists: true}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
+	_, _, err := service.RegisterVerifiedOAuthEmailAccount(context.Background(), "user@test.com", "password", "", "google")
 	require.ErrorIs(t, err, ErrEmailExists)
 }
 
-func TestAuthService_Register_CheckEmailError(t *testing.T) {
+func TestAuthService_RegisterVerifiedOAuthEmailAccount_CheckEmailError(t *testing.T) {
 	repo := &userRepoStub{existsErr: errors.New("db down")}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
+	_, _, err := service.RegisterVerifiedOAuthEmailAccount(context.Background(), "user@test.com", "password", "", "google")
 	require.ErrorIs(t, err, ErrServiceUnavailable)
 }
 
-func TestAuthService_Register_ReservedEmail(t *testing.T) {
+func TestAuthService_RegisterVerifiedOAuthEmailAccount_ReservedEmail(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "password")
+	_, _, err := service.RegisterVerifiedOAuthEmailAccount(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "password", "", "google")
 	require.ErrorIs(t, err, ErrEmailReserved)
 }
 
-func TestAuthService_Register_EmailSuffixNotAllowed(t *testing.T) {
+func TestAuthService_EmailPolicy_DisallowedSuffix(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
 		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com","@company.com"]`,
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@other.com", "password")
+	err := service.validateRegistrationEmailPolicy(context.Background(), "user@other.com")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 	appErr := infraerrors.FromError(err)
 	require.Contains(t, appErr.Message, "@example.com")
@@ -322,27 +321,32 @@ func TestAuthService_Register_EmailSuffixNotAllowed(t *testing.T) {
 	require.Equal(t, "@example.com,@company.com", appErr.Metadata["allowed_suffixes"])
 }
 
-func TestAuthService_Register_EmailSuffixAllowed(t *testing.T) {
+func TestAuthService_Register_RequiresNoEmailEvenWithLegacyMailSettings(t *testing.T) {
 	repo := &userRepoStub{nextID: 8}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
 		SettingKeyRegistrationEmailSuffixWhitelist: `["example.com"]`,
+		SettingKeyEmailVerifyEnabled:               "true",
 	}, nil)
 
-	_, user, err := service.Register(context.Background(), "user@example.com", "password")
+	require.NoError(t, service.validateRegistrationEmailPolicy(context.Background(), "user@example.com"))
+	_, user, err := service.Register(context.Background(), "  供号者.01  ", "password")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Equal(t, int64(8), user.ID)
+	require.Empty(t, user.Email)
+	require.Equal(t, "供号者.01", user.LoginName)
+	require.Equal(t, "account", user.SignupSource)
 }
 
-func TestAuthService_SendVerifyCode_EmailSuffixNotAllowed(t *testing.T) {
+func TestAuthService_RegisterVerifiedOAuthEmailAccount_EmailSuffixNotAllowed(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled:              "true",
 		SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com","@company.com"]`,
 	}, nil)
 
-	err := service.SendVerifyCode(context.Background(), "user@other.com")
+	_, _, err := service.RegisterVerifiedOAuthEmailAccount(context.Background(), "user@other.com", "password", "", "google")
 	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
 	appErr := infraerrors.FromError(err)
 	require.Contains(t, appErr.Message, "@example.com")
@@ -356,19 +360,18 @@ func TestAuthService_Register_CreateError(t *testing.T) {
 		SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
+	_, _, err := service.Register(context.Background(), "user", "password")
 	require.ErrorIs(t, err, ErrServiceUnavailable)
 }
 
-func TestAuthService_Register_CreateEmailExistsRace(t *testing.T) {
-	// 模拟竞态条件：ExistsByEmail 返回 false，但 Create 时因唯一约束失败
-	repo := &userRepoStub{createErr: ErrEmailExists}
+func TestAuthService_Register_CreateLoginNameExistsRace(t *testing.T) {
+	repo := &userRepoStub{createErr: ErrLoginNameExists}
 	service := newAuthService(repo, map[string]string{
 		SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
-	_, _, err := service.Register(context.Background(), "user@test.com", "password")
-	require.ErrorIs(t, err, ErrEmailExists)
+	_, _, err := service.Register(context.Background(), "user", "password")
+	require.ErrorIs(t, err, ErrLoginNameExists)
 }
 
 func TestAuthService_Register_Success(t *testing.T) {
@@ -378,12 +381,13 @@ func TestAuthService_Register_Success(t *testing.T) {
 		SettingKeyAuthSourceDefaultEmailGrantOnSignup: "false",
 	}, nil)
 
-	token, user, err := service.Register(context.Background(), "user@test.com", "password")
+	token, user, err := service.Register(context.Background(), "user", "password")
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	require.NotNil(t, user)
 	require.Equal(t, int64(5), user.ID)
-	require.Equal(t, "user@test.com", user.Email)
+	require.Equal(t, "user", user.LoginName)
+	require.Empty(t, user.Email)
 	require.Equal(t, RoleUser, user.Role)
 	require.Equal(t, StatusActive, user.Status)
 	require.Equal(t, 3.5, user.Balance)
@@ -528,7 +532,7 @@ func TestAuthService_Register_AssignsDefaultSubscriptions(t *testing.T) {
 	}, nil)
 	service.defaultSubAssigner = assigner
 
-	_, user, err := service.Register(context.Background(), "default-sub@test.com", "password")
+	_, user, err := service.Register(context.Background(), "default-sub", "password")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Len(t, assigner.calls, 2)
@@ -552,7 +556,7 @@ func TestAuthService_Register_UsesEmailAuthSourceDefaultsWhenGrantEnabled(t *tes
 	}, nil)
 	service.defaultSubAssigner = assigner
 
-	_, user, err := service.Register(context.Background(), "email-defaults@test.com", "password")
+	_, user, err := service.Register(context.Background(), "email-defaults", "password")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Equal(t, 12.5, user.Balance)
@@ -575,7 +579,7 @@ func TestAuthService_Register_GrantOnSignupFalseFallsBackToGlobalDefaults(t *tes
 	}, nil)
 	service.defaultSubAssigner = assigner
 
-	_, user, err := service.Register(context.Background(), "email-global@test.com", "password")
+	_, user, err := service.Register(context.Background(), "email-global", "password")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Equal(t, 3.5, user.Balance)
@@ -598,7 +602,7 @@ func TestAuthService_Register_GrantOnSignupMergesSourceOverridesWithGlobalDefaul
 	}, nil)
 	service.defaultSubAssigner = assigner
 
-	_, user, err := service.Register(context.Background(), "email-merged@test.com", "password")
+	_, user, err := service.Register(context.Background(), "email-merged", "password")
 	require.NoError(t, err)
 	require.NotNil(t, user)
 	require.Equal(t, 9.5, user.Balance)

@@ -87,3 +87,21 @@ func TestWriteConfigFileKeepsDefaultUserConcurrency(t *testing.T) {
 		t.Fatalf("config missing default user concurrency, got:\n%s", string(data))
 	}
 }
+
+func TestAdminLoginName(t *testing.T) {
+	for _, test := range []struct {
+		config AdminConfig
+		want   string
+	}{
+		{AdminConfig{Username: "  StarPool  ", Email: "other@example.com"}, "StarPool"},
+		{AdminConfig{Email: "legacy@example.com"}, "legacy"},
+		{AdminConfig{}, "admin"},
+	} {
+		if got, err := test.config.loginName(); err != nil || got != test.want {
+			t.Errorf("got %q, %v, want %q", got, err, test.want)
+		}
+	}
+	if _, err := (AdminConfig{Username: "not a name"}).loginName(); err == nil {
+		t.Fatal("expected invalid account error")
+	}
+}

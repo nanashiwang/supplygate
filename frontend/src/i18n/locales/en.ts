@@ -70,7 +70,7 @@ export default {
     account: 'Resource',
     withdrawn: 'Removed',
     action: 'Actions',
-    search: 'Search by name, email or user ID',
+    search: 'Search by account, nickname or user ID',
     clear: 'Clear filters',
     all: 'All providers',
     matches: '{n} providers',
@@ -832,7 +832,7 @@ export default {
       description: 'Review your configuration and complete setup',
       database: 'Database',
       redis: 'Redis',
-      adminEmail: 'Admin Email'
+      adminAccount: 'Admin account'
     },
     status: {
       testing: 'Testing...',
@@ -990,7 +990,7 @@ export default {
   // Auth
   auth: {
     welcomeBack: 'Welcome Back',
-    signInToAccount: 'Sign in to your account to continue',
+    signInToAccount: 'Sign in with your account name and password',
     signIn: 'Sign In',
     signingIn: 'Signing in...',
     createAccount: 'Create Account',
@@ -1002,6 +1002,10 @@ export default {
     dontHaveAccount: "Don't have an account?",
     alreadyHaveAccount: 'Already have an account?',
     registrationDisabled: 'Registration is currently disabled. Please contact the administrator.',
+    accountLabel: 'Account',
+    accountPlaceholder: 'Enter your account name',
+    createAccountPlaceholder: 'Choose an account name',
+    invalidAccount: 'Start with a letter, Chinese character or digit. You can also use dots, underscores and hyphens. Maximum 100 characters.',
     emailLabel: 'Email',
     emailPlaceholder: 'Enter your email',
     passwordLabel: 'Password',
@@ -1014,6 +1018,9 @@ export default {
     passwordMinLength: 'Password must be at least 6 characters',
     loginFailed: 'Login failed. Please check your credentials and try again.',
     errors: {
+      INVALID_CREDENTIALS: 'Incorrect account name or password.',
+      LOGIN_NAME_EXISTS: 'This account name is already taken.',
+      INVALID_LOGIN_NAME: 'Invalid account name.',
       USER_NOT_ACTIVE: 'Account has been disabled.',
     },
     registrationFailed: 'Registration failed. Please try again.',
@@ -1778,17 +1785,17 @@ export default {
     administrator: 'Administrator',
     supplier: 'Supplier',
     user: 'User',
-    username: 'Username',
+    username: 'Nickname',
     email: 'Email',
     status: 'Status',
     role: 'Role',
-    enterUsername: 'Enter username',
+    enterUsername: 'Enter nickname',
     editProfile: 'Edit Profile',
     updateProfile: 'Update Profile',
     updating: 'Updating...',
     updateSuccess: 'Profile updated successfully',
     updateFailed: 'Failed to update profile',
-    usernameRequired: 'Username is required',
+    usernameRequired: 'Nickname is required',
     changePassword: 'Change Password',
     currentPassword: 'Current Password',
     newPassword: 'New Password',
@@ -2339,7 +2346,7 @@ export default {
       createUser: 'Create User',
       editUser: 'Edit User',
       deleteUser: 'Delete User',
-      searchUsers: 'Search by email, username, notes, or API key...',
+      searchUsers: 'Search by account, nickname or notes',
       allRoles: 'All Roles',
       allStatus: 'All Status',
       allGroups: 'All Groups',
@@ -5822,10 +5829,10 @@ export default {
         enableRegistration: 'Enable Registration',
         enableRegistrationHint: 'Allow new users to register',
         emailVerification: 'Email Verification',
-        emailVerificationHint: 'Require email verification for new registrations',
+        emailVerificationHint: 'For users with a linked email address. Local account registration and sign-in do not need email.',
         emailSuffixWhitelist: 'Email Domain Whitelist',
         emailSuffixWhitelistHint:
-          "Only email addresses from the specified domains can register (for example, {'@'}qq.com, {'@'}gmail.com)",
+          "Applies to third-party signups that require an email address.",
         emailSuffixWhitelistPlaceholder: 'example.com',
         emailSuffixWhitelistInputHint: 'Leave empty for no restriction',
         promoCode: 'Promo Code',
@@ -6581,8 +6588,8 @@ export default {
         enabledHint: 'These defaults apply when a new user registers through this source. Grant on first bind only applies when an existing user binds this source.',
         sources: {
           email: {
-            title: 'Email signup',
-            description: 'Default quota grants for email-password signups.'
+            title: 'Account signup',
+            description: 'Default grants for local accounts.'
           },
           linuxdo: {
             title: 'Linux DO signup',

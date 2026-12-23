@@ -37,7 +37,7 @@
             <td class="identity">
               <button type="button" class="block max-w-full truncate font-medium hover:underline"
                 :title="providerName(row)" @click="emit('open', row)">{{ providerName(row) }}</button>
-              <small class="truncate" :title="row.email">#{{ row.user_id }} · {{ row.email }}</small>
+              <small class="truncate" :title="row.email">#{{ row.user_id }}<template v-if="row.email"> · {{ row.email }}</template></small>
             </td>
             <td :data-label="t('supplyOps.inventory')">
               <RouterLink :to="{ path: '/admin/suppliers', query: { supplier_id: row.supplier_id } }" class="hover:underline">

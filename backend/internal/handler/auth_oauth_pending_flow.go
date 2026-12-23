@@ -56,7 +56,7 @@ type oauthAdoptionDecisionRequest struct {
 }
 
 type bindPendingOAuthLoginRequest struct {
-	Email            string `json:"email" binding:"required,email"`
+	Username         string `json:"username" binding:"required"`
 	Password         string `json:"password" binding:"required"`
 	AdoptDisplayName *bool  `json:"adopt_display_name,omitempty"`
 	AdoptAvatar      *bool  `json:"adopt_avatar,omitempty"`
@@ -1552,7 +1552,7 @@ func (h *AuthHandler) bindPendingOAuthLogin(c *gin.Context, provider string) {
 		return
 	}
 
-	user, err := h.authService.ValidatePasswordCredentials(c.Request.Context(), strings.TrimSpace(req.Email), req.Password)
+	user, err := h.authService.ValidatePasswordCredentials(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

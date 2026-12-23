@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -138,7 +139,7 @@ func (s *TotpService) GetStatus(ctx context.Context, userID int64) (*TotpStatus,
 }
 
 // InitiateSetup starts the TOTP setup process
-// If email verification is enabled, emailCode is required; otherwise password is required
+// Users without an email verify their current password.
 func (s *TotpService) InitiateSetup(ctx context.Context, userID int64, emailCode, password string) (*TotpSetupResponse, error) {
 	// Check if TOTP feature is enabled globally
 	if !s.settingService.IsTotpEnabled(ctx) {
@@ -156,7 +157,7 @@ func (s *TotpService) InitiateSetup(ctx context.Context, userID int64, emailCode
 	}
 
 	// Verify identity based on email verification setting
-	if s.settingService.IsEmailVerifyEnabled(ctx) {
+	if s.usesEmailVerification(ctx, user) {
 		// Email verification enabled - verify email code
 		if emailCode == "" {
 			return nil, ErrVerifyCodeRequired
@@ -177,7 +178,7 @@ func (s *TotpService) InitiateSetup(ctx context.Context, userID int64, emailCode
 	// Generate a new TOTP key
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      totpIssuer,
-		AccountName: user.Email,
+		AccountName: cmp.Or(user.LoginName, user.Email),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("generate totp key: %w", err)
@@ -290,7 +291,7 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 }
 
 // Disable disables TOTP for a user
-// If email verification is enabled, emailCode is required; otherwise password is required
+// Users without an email verify their current password.
 func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, password string) error {
 	// Get user
 	user, err := s.userRepo.GetByID(ctx, userID)
@@ -303,7 +304,7 @@ func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, pass
 	}
 
 	// Verify identity based on email verification setting
-	if s.settingService.IsEmailVerifyEnabled(ctx) {
+	if s.usesEmailVerification(ctx, user) {
 		// Email verification enabled - verify email code
 		if emailCode == "" {
 			return ErrVerifyCodeRequired
@@ -468,6 +469,9 @@ func (s *TotpService) IsTotpEnabledForUser(ctx context.Context, userID int64) (b
 
 // MaskEmail masks an email address for display
 func MaskEmail(email string) string {
+	if email == "" {
+		return ""
+	}
 	if len(email) < 3 {
 		return "***"
 	}
@@ -508,25 +512,32 @@ type VerificationMethod struct {
 	Method string `json:"method"` // "email" or "password"
 }
 
-// GetVerificationMethod returns the verification method for TOTP operations
-func (s *TotpService) GetVerificationMethod(ctx context.Context) *VerificationMethod {
-	if s.settingService.IsEmailVerifyEnabled(ctx) {
-		return &VerificationMethod{Method: "email"}
+func (s *TotpService) usesEmailVerification(ctx context.Context, user *User) bool {
+	return user.Email != "" && s.settingService.IsEmailVerifyEnabled(ctx)
+}
+
+// GetVerificationMethod uses the same rule as setup and disable.
+func (s *TotpService) GetVerificationMethod(ctx context.Context, userID int64) (*VerificationMethod, error) {
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
-	return &VerificationMethod{Method: "password"}
+	if s.usesEmailVerification(ctx, user) {
+		return &VerificationMethod{Method: "email"}, nil
+	}
+	return &VerificationMethod{Method: "password"}, nil
 }
 
 // SendVerifyCode sends an email verification code for TOTP operations
 func (s *TotpService) SendVerifyCode(ctx context.Context, userID int64) error {
-	// Check if email verification is enabled
-	if !s.settingService.IsEmailVerifyEnabled(ctx) {
-		return infraerrors.BadRequest("EMAIL_VERIFY_NOT_ENABLED", "email verification is not enabled")
-	}
-
 	// Get user email
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("get user: %w", err)
+	}
+
+	if !s.usesEmailVerification(ctx, user) {
+		return infraerrors.BadRequest("EMAIL_VERIFY_NOT_ENABLED", "email verification is not enabled")
 	}
 
 	// Get site name for email

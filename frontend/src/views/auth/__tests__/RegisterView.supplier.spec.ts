@@ -131,7 +131,7 @@ describe('RegisterView supplier signup', () => {
 
     getPublicSettingsMock.mockResolvedValue({
       registration_enabled: true,
-      email_verify_enabled: false,
+      email_verify_enabled: true,
       promo_code_enabled: false,
       invitation_code_enabled: false,
       turnstile_enabled: false,
@@ -151,7 +151,8 @@ describe('RegisterView supplier signup', () => {
   it('shows one registration path without a supplier application', async () => {
     const wrapper = mountRegisterView()
     await flushPromises()
-    expect(wrapper.find('#email').exists()).toBe(true)
+    expect(wrapper.find('input[type=email]').exists()).toBe(false)
+    expect(wrapper.get('#username').attributes('autocomplete')).toBe('username')
     expect(wrapper.find('#password').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('注册类型')
     expect(wrapper.find('[data-testid="register-supplier-company-name"]').exists()).toBe(false)
@@ -161,17 +162,20 @@ describe('RegisterView supplier signup', () => {
     registerMock.mockResolvedValue({})
     const wrapper = mountRegisterView()
     await flushPromises()
-    await wrapper.get('#email').setValue(' supplier@example.com ')
+    await wrapper.get('#username').setValue(' 供应商_01 ')
     await wrapper.get('#password').setValue('secret-123')
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
 
     expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({
-      email: 'supplier@example.com',
+      username: '供应商_01',
       password: 'secret-123',
       account_type: 'user',
     }))
+    expect(registerMock.mock.calls[0][0]).not.toHaveProperty('email')
+    expect(registerMock.mock.calls[0][0]).not.toHaveProperty('verify_code')
     expect(registerMock.mock.calls[0][0]).not.toHaveProperty('supplier_profile')
+    expect(sessionStorage.getItem('register_data')).toBeNull()
     expect(pushMock).toHaveBeenCalledWith('/supplier/dashboard')
   })
 })

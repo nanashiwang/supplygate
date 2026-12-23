@@ -66,26 +66,30 @@
 
       <!-- Registration Form -->
       <form v-else @submit.prevent="handleRegister" class="space-y-5">
-        <!-- Email Input -->
+        <!-- Account name -->
         <div>
-          <label for="email" class="input-label">
-            {{ t('auth.emailLabel') }}
+          <label for="username" class="input-label">
+            {{ t('auth.accountLabel') }}
           </label>
           <div class="relative">
             <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
-              <Icon name="mail" size="md" class="text-gray-400 dark:text-dark-500" />
+              <Icon name="user" size="md" class="text-gray-400 dark:text-dark-500" />
             </div>
             <input
-              id="email"
-              v-model="formData.email"
-              type="email"
+              id="username"
+              name="username"
+              v-model="formData.username"
+              type="text"
+              maxlength="100"
+              autocapitalize="none"
+              spellcheck="false"
               required
               autofocus
-              autocomplete="email"
+              autocomplete="username"
               :disabled="registrationActionDisabled"
               class="input pl-11"
-              :class="{ 'input-error': errors.email }"
-              :placeholder="t('auth.emailPlaceholder')"
+              :class="{ 'input-error': errors.username }"
+              :placeholder="t('auth.createAccountPlaceholder')"
             />
           </div>
         </div>
@@ -101,6 +105,7 @@
             </div>
             <input
               id="password"
+              name="password"
               v-model="formData.password"
               :type="showPassword ? 'text' : 'password'"
               required
@@ -270,13 +275,7 @@
             ></path>
           </svg>
           <Icon v-else name="userPlus" size="md" class="mr-2" />
-          {{
-            isLoading
-              ? t('auth.processing')
-              : emailVerifyEnabled
-                ? t('auth.continue')
-                : t('auth.createAccount')
-          }}
+          {{ isLoading ? t('auth.processing') : t('auth.createAccount') }}
         </button>
 
       </form>
@@ -318,11 +317,8 @@ import {
   validatePromoCode,
   validateInvitationCode
 } from '@/api/auth'
-import { buildAuthErrorMessage } from '@/utils/authError'
-import {
-  isRegistrationEmailSuffixAllowed,
-  normalizeRegistrationEmailSuffixWhitelist
-} from '@/utils/registrationEmailPolicy'
+import { extractI18nErrorMessage } from '@/utils/apiError'
+import { validLoginName } from '@/utils/loginName'
 import {
   clearAffiliateReferralCode,
   loadAffiliateReferralCode,
@@ -330,7 +326,7 @@ import {
 } from '@/utils/oauthAffiliate'
 import type { LoginAgreementDocument } from '@/types'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const LOGIN_AGREEMENT_STORAGE_KEY = 'sub2api_login_agreement_consent'
 
 // ==================== Router & Stores ====================
@@ -353,8 +349,7 @@ const showPassword = ref<boolean>(false)
 
 // Public settings
 const registrationEnabled = ref<boolean>(true)
-const emailVerifyEnabled = ref<boolean>(false)
-const promoCodeEnabled = ref<boolean>(true)
+const promoCodeEnabled = ref<boolean>(false)
 const invitationCodeEnabled = ref<boolean>(false)
 const turnstileEnabled = ref<boolean>(false)
 const turnstileSiteKey = ref<string>('')
@@ -365,7 +360,6 @@ const oidcOAuthEnabled = ref<boolean>(false)
 const oidcOAuthProviderName = ref<string>('OIDC')
 const githubOAuthEnabled = ref<boolean>(false)
 const googleOAuthEnabled = ref<boolean>(false)
-const registrationEmailSuffixWhitelist = ref<string[]>([])
 const loginAgreementEnabled = ref<boolean>(false)
 const loginAgreementMode = ref<'modal' | 'checkbox' | string>('modal')
 const loginAgreementUpdatedAt = ref<string>('')
@@ -398,7 +392,7 @@ const invitationValidation = reactive({
 let invitationValidateTimeout: ReturnType<typeof setTimeout> | null = null
 
 const formData = reactive({
-  email: '',
+  username: '',
   password: '',
   promo_code: '',
   invitation_code: '',
@@ -406,14 +400,14 @@ const formData = reactive({
 })
 
 const errors = reactive({
-  email: '',
+  username: '',
   password: '',
   turnstile: '',
   invitation_code: '',
 })
 
 const validationToastMessage = computed(() =>
-  errors.email ||
+  errors.username ||
   errors.password ||
   (invitationValidation.invalid ? invitationValidation.message : '') ||
   errors.invitation_code ||
@@ -465,7 +459,6 @@ onMounted(async () => {
   try {
     const settings = await getPublicSettings()
     registrationEnabled.value = settings.registration_enabled
-    emailVerifyEnabled.value = settings.email_verify_enabled
     promoCodeEnabled.value = settings.promo_code_enabled
     invitationCodeEnabled.value = settings.invitation_code_enabled
     turnstileEnabled.value = settings.turnstile_enabled
@@ -477,9 +470,6 @@ onMounted(async () => {
     oidcOAuthProviderName.value = settings.oidc_oauth_provider_name || 'OIDC'
     githubOAuthEnabled.value = settings.github_oauth_enabled
     googleOAuthEnabled.value = settings.google_oauth_enabled
-    registrationEmailSuffixWhitelist.value = normalizeRegistrationEmailSuffixWhitelist(
-      settings.registration_email_suffix_whitelist || []
-    )
     applyLoginAgreementSettings(settings)
 
     // Read promo code from URL parameter only if promo code is enabled
@@ -735,27 +725,9 @@ function onTurnstileError(): void {
 
 // ==================== Validation ====================
 
-function validateEmail(email: string): boolean {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  return emailRegex.test(email)
-}
-
-function buildEmailSuffixNotAllowedMessage(): string {
-  const normalizedWhitelist = normalizeRegistrationEmailSuffixWhitelist(
-    registrationEmailSuffixWhitelist.value
-  )
-  if (normalizedWhitelist.length === 0) {
-    return t('auth.emailSuffixNotAllowed')
-  }
-  const separator = String(locale.value || '').toLowerCase().startsWith('zh') ? '、' : ', '
-  return t('auth.emailSuffixNotAllowedWithAllowed', {
-    suffixes: normalizedWhitelist.join(separator)
-  })
-}
-
 function validateForm(): boolean {
   // Reset errors
-  errors.email = ''
+  errors.username = ''
   errors.password = ''
   errors.turnstile = ''
   errors.invitation_code = ''
@@ -770,17 +742,11 @@ function validateForm(): boolean {
     return false
   }
 
-  // Email validation
-  if (!formData.email.trim()) {
-    errors.email = t('auth.emailRequired')
+  if (!formData.username.trim()) {
+    errors.username = t('auth.accountPlaceholder')
     isValid = false
-  } else if (!validateEmail(formData.email)) {
-    errors.email = t('auth.invalidEmail')
-    isValid = false
-  } else if (
-    !isRegistrationEmailSuffixAllowed(formData.email, registrationEmailSuffixWhitelist.value)
-  ) {
-    errors.email = buildEmailSuffixNotAllowedMessage()
+  } else if (!validLoginName(formData.username)) {
+    errors.username = t('auth.invalidAccount')
     isValid = false
   }
 
@@ -867,30 +833,8 @@ async function handleRegister(): Promise<void> {
       formData.aff_code = affCode
     }
 
-    // If email verification is enabled, redirect to verification page
-    if (emailVerifyEnabled.value) {
-      // Store registration data in sessionStorage
-      sessionStorage.setItem(
-        'register_data',
-        JSON.stringify({
-          email: formData.email,
-          password: formData.password,
-          turnstile_token: turnstileToken.value,
-          promo_code: formData.promo_code || undefined,
-          invitation_code: formData.invitation_code || undefined,
-          account_type: 'user',
-          ...(affCode ? { aff_code: affCode } : {})
-        })
-      )
-
-      // Navigate to email verification page
-      await router.push('/email-verify')
-      return
-    }
-
-    // Otherwise, directly register
     await authStore.register({
-      email: formData.email,
+      username: formData.username.trim(),
       password: formData.password,
       turnstile_token: turnstileEnabled.value ? turnstileToken.value : undefined,
       promo_code: formData.promo_code || undefined,
@@ -913,9 +857,7 @@ async function handleRegister(): Promise<void> {
     }
 
     // Handle registration error
-    errorMessage.value = buildAuthErrorMessage(error, {
-      fallback: t('auth.registrationFailed')
-    })
+    errorMessage.value = extractI18nErrorMessage(error, t, 'auth.errors', t('auth.registrationFailed'))
 
     // Also show error toast
     appStore.showError(errorMessage.value)

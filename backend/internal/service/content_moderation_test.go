@@ -121,6 +121,10 @@ func (r *contentModerationTestUserRepo) GetByID(ctx context.Context, id int64) (
 	return &clone, nil
 }
 
+func (r *contentModerationTestUserRepo) GetByLoginName(context.Context, string) (*User, error) {
+	panic("unexpected GetByLoginName call")
+}
+
 func (r *contentModerationTestUserRepo) GetByEmail(ctx context.Context, email string) (*User, error) {
 	panic("unexpected GetByEmail call")
 }

@@ -96,6 +96,7 @@ type SupplyProvider struct {
 	SupplyAmounts
 	SupplierID      int64      `json:"supplier_id"`
 	UserID          int64      `json:"user_id"`
+	LoginName       string     `json:"login_name,omitempty"`
 	Username        string     `json:"username"`
 	Email           string     `json:"email"`
 	Company         string     `json:"company"`

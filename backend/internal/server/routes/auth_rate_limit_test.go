@@ -47,11 +47,15 @@ func TestAuthRoutesRateLimitFailCloseWhenRedisUnavailable(t *testing.T) {
 	})
 
 	router := newAuthRoutesTestRouter(rdb)
+	// The retired public email-code endpoint must not deliver registration mail.
+	retired := httptest.NewRecorder()
+	router.ServeHTTP(retired, httptest.NewRequest(http.MethodPost, "/api/v1/auth/send-verify-code", nil))
+	require.Equal(t, http.StatusNotFound, retired.Code)
+
 	paths := []string{
 		"/api/v1/auth/register",
 		"/api/v1/auth/login",
 		"/api/v1/auth/login/2fa",
-		"/api/v1/auth/send-verify-code",
 		"/api/v1/auth/oauth/pending/send-verify-code",
 	}
 

@@ -7,23 +7,19 @@
   >
     <form id="create-user-form" @submit.prevent="submit" class="space-y-5">
       <div>
-        <label class="input-label">{{ t('admin.users.email') }}</label>
-        <input v-model="form.email" type="email" required class="input" :placeholder="t('admin.users.enterEmail')" />
+        <label for="create-account" class="input-label">{{ t('auth.accountLabel') }}</label>
+        <input id="create-account" v-model="form.username" type="text" required maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" class="input" :placeholder="t('auth.accountPlaceholder')" />
       </div>
       <div>
         <label class="input-label">{{ t('admin.users.password') }}</label>
         <div class="flex gap-2">
           <div class="relative flex-1">
-            <input v-model="form.password" type="text" required class="input pr-10" :placeholder="t('admin.users.enterPassword')" />
+            <input v-model="form.password" type="text" autocomplete="new-password" minlength="6" required class="input pr-10" :placeholder="t('admin.users.enterPassword')" />
           </div>
-          <button type="button" @click="generateRandomPassword" class="btn btn-secondary px-3">
+          <button type="button" @click="form.password = generateAccountPassword()" :aria-label="t('admin.users.generatePassword')" class="btn btn-secondary px-3">
             <Icon name="refresh" size="md" />
           </button>
         </div>
-      </div>
-      <div>
-        <label class="input-label">{{ t('admin.users.username') }}</label>
-        <input v-model="form.username" type="text" class="input" :placeholder="t('admin.users.enterUsername')" />
       </div>
       <div>
         <label class="input-label">{{ t('admin.users.columns.balance') }}</label>
@@ -42,31 +38,41 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
-import { useI18n } from 'vue-i18n'; import { adminAPI } from '@/api/admin'
-import { useForm } from '@/composables/useForm'
+import { reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { adminAPI } from '@/api/admin'
+import { useAppStore } from '@/stores/app'
+import { extractI18nErrorMessage } from '@/utils/apiError'
+import { validLoginName } from '@/utils/loginName'
+import { generateAccountPassword } from './accountPassword'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const props = defineProps<{ show: boolean }>()
-const emit = defineEmits(['close', 'success']); const { t } = useI18n()
+const emit = defineEmits(['close', 'success'])
+const { t } = useI18n()
+const appStore = useAppStore()
+const loading = ref(false)
+const form = reactive({ username: '', password: '', balance: 0 })
 
-const form = reactive({ email: '', password: '', username: '', notes: '', balance: 0 })
+watch(() => props.show, () => Object.assign(form, { username: '', password: '', balance: 0 }))
 
-const { loading, submit } = useForm({
-  form,
-  submitFn: async (data) => {
-    await adminAPI.users.create(data)
-    emit('success'); emit('close')
-  },
-  successMsg: t('admin.users.userCreated')
-})
-
-watch(() => props.show, (v) => { if(v) Object.assign(form, { email: '', password: '', username: '', notes: '', balance: 0 }) })
-
-const generateRandomPassword = () => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*'
-  let p = ''; for (let i = 0; i < 16; i++) p += chars.charAt(Math.floor(Math.random() * chars.length))
-  form.password = p
+async function submit() {
+  if (loading.value) return
+  if (!validLoginName(form.username)) {
+    appStore.showError(t('auth.invalidAccount'))
+    return
+  }
+  loading.value = true
+  try {
+    await adminAPI.users.create({ ...form, username: form.username.trim() })
+    appStore.showSuccess(t('admin.users.userCreated'))
+    emit('success')
+    emit('close')
+  } catch (error) {
+    appStore.showError(extractI18nErrorMessage(error, t, 'auth.errors', t('auth.registrationFailed')))
+  } finally {
+    loading.value = false
+  }
 }
 </script>

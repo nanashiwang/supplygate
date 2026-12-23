@@ -6,6 +6,7 @@ import type { TrendParams, TrendResponse, ModelStatsResponse } from './usage'
 export type SupplierStatus = 'pending' | 'approved' | 'rejected'
 
 export interface SupplierUserSummary {
+  login_name?: string
   id: number
   email: string
   username: string

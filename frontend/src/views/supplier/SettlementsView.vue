@@ -2,8 +2,8 @@
   <AppLayout>
     <div class="workspace-report statements space-y-6">
       <div class="print-only">
-        <p>{{ app.siteName }} · {{ t('bills.summary') }} · {{ auth.user?.email }}</p>
-        <div class="watermark" aria-hidden="true">{{ auth.user?.email }} · {{ t('bills.printLabel') }}</div>
+        <p>{{ app.siteName }} · {{ t('bills.summary') }} · {{ accountLabel(auth.user) }}</p>
+        <div class="watermark" aria-hidden="true">{{ accountLabel(auth.user) }} · {{ t('bills.printLabel') }}</div>
       </div>
       <WorkspaceHeading :title="t('workspace.bills')" :description="t('payout.subtitle')" />
       <div class="no-print">
@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import { accountLabel } from '@/utils/loginName'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileDown, ReceiptText, Search } from '@lucide/vue'

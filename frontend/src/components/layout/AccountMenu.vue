@@ -9,14 +9,14 @@
         <CircleUserRound v-else :size="16" />
       </span>
       <span v-if="!compact" class="min-w-0 flex-1 text-left">
-        <span class="block truncate text-sm font-medium">{{ user.username || user.email }}</span>
+        <span class="block truncate text-sm font-medium">{{ user.username || accountLabel(user) }}</span>
         <span class="workspace-caption block truncate">{{ roleLabel }}</span>
       </span>
       <ChevronsUpDown v-if="!compact" :size="16" />
     </button>
     <div v-if="open" class="account-popup" :class="{ compact }">
       <div class="border-b px-3 py-2 text-sm">
-        <p class="truncate font-medium">{{ user.email }}</p>
+        <p class="truncate font-medium">{{ t('auth.accountLabel') }} · {{ accountLabel(user) }}</p>
         <div v-if="auth.isAdmin" class="mt-1 flex items-center justify-between text-xs">
           <span class="workspace-caption">{{ t('common.balance') }}</span>
           <span class="tabular-nums">${{ (user.balance || 0).toFixed(2) }}</span>
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import { accountLabel } from '@/utils/loginName'
 import { useWorkspaceTheme } from '@/composables/useWorkspaceTheme'
 import { computed, ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'

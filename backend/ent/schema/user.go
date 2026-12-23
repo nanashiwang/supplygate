@@ -35,11 +35,13 @@ func (User) Mixin() []ent.Mixin {
 
 func (User) Fields() []ent.Field {
 	return []ent.Field{
-		// 唯一约束通过部分索引实现（WHERE deleted_at IS NULL），支持软删除后重用
-		// 见迁移文件 016_soft_delete_partial_unique_indexes.sql
+		// Empty email means no email is bound. Migration 147 enforces uniqueness
+		// for non-empty addresses and case-insensitive local login names.
 		field.String("email").
-			MaxLen(255).
-			NotEmpty(),
+			MaxLen(255),
+		field.String("login_name").
+			MaxRuneLen(100).
+			Default(""),
 		field.String("password_hash").
 			MaxLen(255).
 			NotEmpty(),
@@ -57,7 +59,7 @@ func (User) Fields() []ent.Field {
 
 		// Optional profile fields (added later; default '' in DB migration)
 		field.String("username").
-			MaxLen(100).
+			MaxRuneLen(100).
 			Default(""),
 		// wechat field migrated to user_attribute_values (see migration 019)
 		field.String("notes").
@@ -77,10 +79,10 @@ func (User) Fields() []ent.Field {
 		field.String("signup_source").
 			Validate(func(value string) error {
 				switch value {
-				case "email", "linuxdo", "wechat", "oidc", "github", "google":
+				case "account", "email", "linuxdo", "wechat", "oidc", "github", "google":
 					return nil
 				default:
-					return fmt.Errorf("must be one of email, linuxdo, wechat, oidc, github, google")
+					return fmt.Errorf("must be one of account, email, linuxdo, wechat, oidc, github, google")
 				}
 			}).
 			Default("email"),

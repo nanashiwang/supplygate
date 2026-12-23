@@ -6,7 +6,7 @@ export const usd = (n: number) => n !== 0 && Math.abs(n) < 0.0001 ? fineCurrency
 export const exactUSD = (n: number) => fineCurrency.format(n)
 
 export function providerName(row: SupplyProvider) {
-  return row.username || row.company || row.email
+  return row.login_name || row.username || row.company || row.email
 }
 
 export function reportTime(iso: string | null, timezone: string) {

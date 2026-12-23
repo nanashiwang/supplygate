@@ -58,7 +58,7 @@ func newAuthServiceForRegisterTurnstileTest(settings map[string]string, verifier
 	)
 }
 
-func TestAuthService_VerifyTurnstileForRegister_SkipWhenEmailVerifyCodeProvided(t *testing.T) {
+func TestAuthService_Register_ChallengeRequiredWithEmailVerificationEnabled(t *testing.T) {
 	verifier := &turnstileVerifierSpy{}
 	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
 		SettingKeyEmailVerifyEnabled:  "true",
@@ -67,24 +67,12 @@ func TestAuthService_VerifyTurnstileForRegister_SkipWhenEmailVerifyCodeProvided(
 		SettingKeyRegistrationEnabled: "true",
 	}, verifier)
 
-	err := service.VerifyTurnstileForRegister(context.Background(), "", "127.0.0.1", "123456")
-	require.NoError(t, err)
+	err := service.VerifyTurnstile(context.Background(), "", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTurnstileVerificationFailed)
 	require.Equal(t, 0, verifier.called)
 }
 
-func TestAuthService_VerifyTurnstileForRegister_RequireWhenVerifyCodeMissing(t *testing.T) {
-	verifier := &turnstileVerifierSpy{}
-	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
-		SettingKeyEmailVerifyEnabled: "true",
-		SettingKeyTurnstileEnabled:   "true",
-		SettingKeyTurnstileSecretKey: "secret",
-	}, verifier)
-
-	err := service.VerifyTurnstileForRegister(context.Background(), "", "127.0.0.1", "")
-	require.ErrorIs(t, err, ErrTurnstileVerificationFailed)
-}
-
-func TestAuthService_VerifyTurnstileForRegister_NoSkipWhenEmailVerifyDisabled(t *testing.T) {
+func TestAuthService_Register_ChallengeRequiredWithEmailVerificationDisabled(t *testing.T) {
 	verifier := &turnstileVerifierSpy{}
 	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
 		SettingKeyEmailVerifyEnabled: "false",
@@ -92,7 +80,19 @@ func TestAuthService_VerifyTurnstileForRegister_NoSkipWhenEmailVerifyDisabled(t 
 		SettingKeyTurnstileSecretKey: "secret",
 	}, verifier)
 
-	err := service.VerifyTurnstileForRegister(context.Background(), "turnstile-token", "127.0.0.1", "123456")
+	err := service.VerifyTurnstile(context.Background(), "", "127.0.0.1")
+	require.ErrorIs(t, err, ErrTurnstileVerificationFailed)
+}
+
+func TestAuthService_Register_ChallengeTokenChecked(t *testing.T) {
+	verifier := &turnstileVerifierSpy{}
+	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
+		SettingKeyEmailVerifyEnabled: "false",
+		SettingKeyTurnstileEnabled:   "true",
+		SettingKeyTurnstileSecretKey: "secret",
+	}, verifier)
+
+	err := service.VerifyTurnstile(context.Background(), "turnstile-token", "127.0.0.1")
 	require.NoError(t, err)
 	require.Equal(t, 1, verifier.called)
 	require.Equal(t, "turnstile-token", verifier.lastToken)

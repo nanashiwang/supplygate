@@ -766,9 +766,7 @@ describe('WechatCallbackView', () => {
     await wrapper.get('[data-testid="wechat-create-account-submit"]').trigger('click')
     await flushPromises()
 
-    expect((wrapper.get('[data-testid="wechat-bind-login-email"]').element as HTMLInputElement).value).toBe(
-      'existing@example.com'
-    )
+    expect((wrapper.get('[data-testid="wechat-bind-login-username"]').element as HTMLInputElement).value).toBe('')
   })
 
   it('shows create-account failures through toast without inline error text', async () => {
@@ -866,13 +864,13 @@ describe('WechatCallbackView', () => {
     const checkboxes = wrapper.findAll('input[type="checkbox"]')
     expect(checkboxes).toHaveLength(2)
     await checkboxes[0].setValue(false)
-    await wrapper.get('[data-testid="wechat-bind-login-email"]').setValue('existing@example.com')
+    await wrapper.get('[data-testid="wechat-bind-login-username"]').setValue('existing-user')
     await wrapper.get('[data-testid="wechat-bind-login-password"]').setValue('secret-password')
     await wrapper.get('[data-testid="wechat-bind-login-submit"]').trigger('click')
     await flushPromises()
 
     expect(apiClientPostMock).toHaveBeenCalledWith('/auth/oauth/pending/bind-login', {
-      email: 'existing@example.com',
+      username: 'existing-user',
       password: 'secret-password',
       adopt_display_name: false,
       adopt_avatar: true,
@@ -930,8 +928,8 @@ describe('WechatCallbackView', () => {
 
     await flushPromises()
 
-    const bindEmail = wrapper.get('[data-testid="wechat-bind-login-email"]')
-    expect((bindEmail.element as HTMLInputElement).value).toBe('resume@example.com')
+    const bindName = wrapper.get('[data-testid="wechat-bind-login-username"]')
+    expect((bindName.element as HTMLInputElement).value).toBe('')
   })
 
   it('keeps rendering pending bind-login UI when adoption confirmation leads to another pending step', async () => {
@@ -968,9 +966,7 @@ describe('WechatCallbackView', () => {
 
     expect(showSuccessMock).not.toHaveBeenCalled()
     expect(replaceMock).not.toHaveBeenCalled()
-    expect((wrapper.get('[data-testid="wechat-bind-login-email"]').element as HTMLInputElement).value).toBe(
-      'existing@example.com'
-    )
+    expect((wrapper.get('[data-testid="wechat-bind-login-username"]').element as HTMLInputElement).value).toBe('')
   })
 
   it('handles bind-login 2FA challenge before redirecting', async () => {
@@ -1009,6 +1005,7 @@ describe('WechatCallbackView', () => {
 
     await flushPromises()
 
+    await wrapper.get('[data-testid="wechat-bind-login-username"]').setValue('existing-user')
     await wrapper.get('[data-testid="wechat-bind-login-password"]').setValue('secret-password')
     await wrapper.get('[data-testid="wechat-bind-login-submit"]').trigger('click')
     await flushPromises()

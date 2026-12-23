@@ -99,8 +99,22 @@ type RedisConfig struct {
 }
 
 type AdminConfig struct {
+	Username string `json:"username"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+// New installations use ADMIN_USERNAME. Accept the prefix of an existing
+// ADMIN_EMAIL setting during the first bootstrap of older deployments.
+func (c AdminConfig) loginName() (string, error) {
+	if strings.TrimSpace(c.Username) != "" {
+		return service.NormalizeLoginName(c.Username)
+	}
+	prefix, _, _ := strings.Cut(c.Email, "@")
+	if name, err := service.NormalizeLoginName(prefix); err == nil {
+		return name, nil
+	}
+	return "admin", nil
 }
 
 type ServerConfig struct {
@@ -385,6 +399,11 @@ func createAdminUser(cfg *SetupConfig) (bool, string, error) {
 		return false, decision.reason, nil
 	}
 
+	cfg.Admin.Username, err = cfg.Admin.loginName()
+	if err != nil {
+		return false, "", err
+	}
+
 	if strings.TrimSpace(cfg.Admin.Password) == "" {
 		password, genErr := generateSecret(16)
 		if genErr != nil {
@@ -396,6 +415,7 @@ func createAdminUser(cfg *SetupConfig) (bool, string, error) {
 	}
 
 	admin := &service.User{
+		LoginName:   cfg.Admin.Username,
 		Email:       cfg.Admin.Email,
 		Role:        service.RoleAdmin,
 		Status:      service.StatusActive,
@@ -411,8 +431,8 @@ func createAdminUser(cfg *SetupConfig) (bool, string, error) {
 
 	_, err = db.ExecContext(
 		ctx,
-		`INSERT INTO users (email, password_hash, role, balance, concurrency, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		`INSERT INTO users (email, password_hash, role, balance, concurrency, status, created_at, updated_at, login_name, username, signup_source)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 'account')`,
 		admin.Email,
 		admin.PasswordHash,
 		admin.Role,
@@ -421,6 +441,7 @@ func createAdminUser(cfg *SetupConfig) (bool, string, error) {
 		admin.Status,
 		admin.CreatedAt,
 		admin.UpdatedAt,
+		admin.LoginName,
 	)
 	if err != nil {
 		return false, "", err
@@ -561,7 +582,8 @@ func AutoSetupFromEnv() error {
 			EnableTLS: getEnvOrDefault("REDIS_ENABLE_TLS", "false") == "true",
 		},
 		Admin: AdminConfig{
-			Email:    getEnvOrDefault("ADMIN_EMAIL", "admin@sub2api.local"),
+			Username: getEnvOrDefault("ADMIN_USERNAME", ""),
+			Email:    getEnvOrDefault("ADMIN_EMAIL", ""),
 			Password: getEnvOrDefault("ADMIN_PASSWORD", ""),
 		},
 		Server: ServerConfig{
@@ -614,7 +636,7 @@ func AutoSetupFromEnv() error {
 		return fmt.Errorf("admin user creation failed: %w", err)
 	}
 	if created {
-		logger.LegacyPrintf("setup", "Admin user created: %s", cfg.Admin.Email)
+		logger.LegacyPrintf("setup", "Admin user created: %s", cfg.Admin.Username)
 	} else {
 		switch reason {
 		case adminBootstrapReasonAdminExists:

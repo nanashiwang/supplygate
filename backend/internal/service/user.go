@@ -8,6 +8,7 @@ import (
 
 type User struct {
 	ID                int64
+	LoginName         string // Stable local credential, independent of the editable profile name.
 	Email             string
 	Username          string
 	Notes             string

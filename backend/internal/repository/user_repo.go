@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	dbuser "github.com/Wei-Shaw/sub2api/ent/user"
 	"github.com/Wei-Shaw/sub2api/ent/userallowedgroup"
 	"github.com/Wei-Shaw/sub2api/ent/usersubscription"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
@@ -82,7 +84,14 @@ func (r *userRepository) Create(ctx context.Context, userIn *service.User) error
 		return err
 	}
 
+	loginName := userIn.LoginName
+	if loginName == "" && userIn.Email != "" {
+		// Provider signup has no account field. Supply a stable handle without
+		// exposing the email address or treating a provider nickname as unique.
+		loginName = "user-" + strings.ToLower(rand.Text()[:12])
+	}
 	created, err := txClient.User.Create().
+		SetLoginName(loginName).
 		SetEmail(userIn.Email).
 		SetUsername(userIn.Username).
 		SetNotes(userIn.Notes).
@@ -97,7 +106,7 @@ func (r *userRepository) Create(ctx context.Context, userIn *service.User) error
 		SetRpmLimit(userIn.RPMLimit).
 		Save(txCtx)
 	if err != nil {
-		return translatePersistenceError(err, nil, service.ErrEmailExists)
+		return translateUserWriteError(err, nil)
 	}
 
 	if err := r.syncUserAllowedGroupsWithClient(txCtx, txClient, created.ID, userIn.AllowedGroups); err != nil {
@@ -117,6 +126,15 @@ func (r *userRepository) Create(ctx context.Context, userIn *service.User) error
 	return nil
 }
 
+func translateUserWriteError(err error, notFound *infraerrors.ApplicationError) error {
+	// PostgreSQL is the final arbiter when two signups race for the same name.
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && pgErr.Constraint == "users_login_name_unique_active" {
+		return service.ErrLoginNameExists.WithCause(err)
+	}
+	return translatePersistenceError(err, notFound, service.ErrEmailExists)
+}
+
 func (r *userRepository) GetByID(ctx context.Context, id int64) (*service.User, error) {
 	m, err := r.client.User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
 	if err != nil {
@@ -134,7 +152,35 @@ func (r *userRepository) GetByID(ctx context.Context, id int64) (*service.User, 
 	return out, nil
 }
 
+// GetByLoginName only matches the login credential. A mutable nickname or
+// contact email must never select an account for password authentication.
+func (r *userRepository) GetByLoginName(ctx context.Context, name string) (*service.User, error) {
+	m, err := r.client.User.Query().Where(loginNamePredicate(name)).Only(ctx)
+	if err != nil {
+		return nil, translatePersistenceError(err, service.ErrUserNotFound, nil)
+	}
+	out := userEntityToService(m)
+	groups, err := r.loadAllowedGroups(ctx, []int64{m.ID})
+	if err != nil {
+		return nil, err
+	}
+	out.AllowedGroups = groups[m.ID]
+	return out, nil
+}
+
+func loginNamePredicate(name string) predicate.User {
+	return dbuser.And(dbuser.LoginNameNEQ(""), func(s *entsql.Selector) {
+		s.Where(entsql.P(func(b *entsql.Builder) {
+			b.WriteString("LOWER(").Ident(s.C(dbuser.FieldLoginName)).
+				WriteString(") = LOWER(").Arg(strings.TrimSpace(name)).WriteString(")")
+		}))
+	})
+}
+
 func (r *userRepository) GetByEmail(ctx context.Context, email string) (*service.User, error) {
+	if strings.TrimSpace(email) == "" {
+		return nil, service.ErrUserNotFound
+	}
 	matches, err := r.client.User.Query().
 		Where(userEmailLookupPredicate(email)).
 		Order(dbent.Asc(dbuser.FieldID)).
@@ -223,6 +269,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User) error
 		SetBalanceNotifyExtraEmails(marshalExtraEmails(userIn.BalanceNotifyExtraEmails)).
 		SetTotalRecharged(userIn.TotalRecharged).
 		SetRpmLimit(userIn.RPMLimit)
+	if userIn.LoginName != "" && userIn.LoginName != existing.LoginName {
+		updateOp.SetLoginName(userIn.LoginName)
+	}
 	if userIn.SignupSource != "" {
 		updateOp = updateOp.SetSignupSource(userIn.SignupSource)
 	}
@@ -237,7 +286,7 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User) error
 	}
 	updated, err := updateOp.Save(txCtx)
 	if err != nil {
-		return translatePersistenceError(err, service.ErrUserNotFound, service.ErrEmailExists)
+		return translateUserWriteError(err, service.ErrUserNotFound)
 	}
 
 	if err := r.syncUserAllowedGroupsWithClient(txCtx, txClient, updated.ID, userIn.AllowedGroups); err != nil {
@@ -422,6 +471,7 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	if filters.Search != "" {
 		q = q.Where(
 			dbuser.Or(
+				dbuser.LoginNameContainsFold(filters.Search),
 				dbuser.EmailContainsFold(filters.Search),
 				dbuser.UsernameContainsFold(filters.Search),
 				dbuser.NotesContainsFold(filters.Search),
@@ -563,6 +613,9 @@ func userListOrder(params pagination.PaginationParams) []func(*entsql.Selector) 
 	defaultField := true
 	nullsLastField := false
 	switch sortBy {
+	case "login_name":
+		field = dbuser.FieldLoginName
+		defaultField = false
 	case "email":
 		field = dbuser.FieldEmail
 		defaultField = false
@@ -811,12 +864,15 @@ func (r *userRepository) BatchAddConcurrency(ctx context.Context, userIDs []int6
 }
 
 func (r *userRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
+	if strings.TrimSpace(email) == "" {
+		return false, nil
+	}
 	return r.client.User.Query().Where(userEmailLookupPredicate(email)).Exist(ctx)
 }
 
 func ensureNormalizedEmailAvailableWithClient(ctx context.Context, client *dbent.Client, userID int64, email string) error {
 	client = clientFromContext(ctx, client)
-	if client == nil {
+	if client == nil || strings.TrimSpace(email) == "" {
 		return nil
 	}
 
@@ -987,6 +1043,7 @@ func applyUserEntityToService(dst *service.User, src *dbent.User) {
 		return
 	}
 	dst.ID = src.ID
+	dst.LoginName = src.LoginName
 	dst.SignupSource = src.SignupSource
 	dst.LastLoginAt = src.LastLoginAt
 	dst.LastActiveAt = src.LastActiveAt
@@ -998,7 +1055,7 @@ func userSignupSourceOrDefault(signupSource string) string {
 	switch strings.TrimSpace(strings.ToLower(signupSource)) {
 	case "", "email":
 		return "email"
-	case "linuxdo", "wechat", "oidc":
+	case "account", "linuxdo", "wechat", "oidc", "github", "google":
 		return strings.TrimSpace(strings.ToLower(signupSource))
 	default:
 		return "email"

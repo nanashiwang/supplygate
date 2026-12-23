@@ -392,11 +392,12 @@ func supplierAdminUserResponse(user *service.User) any {
 		return nil
 	}
 	return gin.H{
-		"id":       user.ID,
-		"email":    user.Email,
-		"username": user.Username,
-		"role":     user.Role,
-		"status":   user.Status,
+		"id":         user.ID,
+		"email":      user.Email,
+		"login_name": user.LoginName,
+		"username":   user.Username,
+		"role":       user.Role,
+		"status":     user.Status,
 	}
 }
 
