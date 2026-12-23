@@ -195,11 +195,90 @@ export interface SupplierReportParams {
 export interface SupplierAccountFilters {
   supply_mode?: SupplyMode | ''
   platform?: AccountPlatform | ''
+  channel?: string
   status?: string
   search?: string
   type?: string
   sort?: string
   scope?: string
+}
+
+export interface SupplierAccountUsageSummary {
+  account_id: number
+  requests: number
+  total_tokens: number
+  official_cost: number
+  settled_amount: number
+}
+
+export interface SupplierAccountsSummary {
+  total: number
+  in_pool: number
+  dispatch: number
+  candidate: number
+  available: number
+  limited: number
+  invalid: number
+  paused: number
+  by_account: Record<string, SupplierAccountUsageSummary>
+}
+
+export interface SupplierBillSummary {
+  official_cost: number
+  settled_amount: number
+  requests: number
+  active_accounts: number
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+}
+
+export interface SupplierBillAccountRow {
+  account_id: number
+  account_name: string
+  platform: AccountPlatform | ''
+  supply_mode: SupplyMode | ''
+  channel: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  official_cost: number
+  settled_amount: number
+  withdrawn: boolean
+}
+
+export interface SupplierBillChannelRow {
+  platform: AccountPlatform | ''
+  supply_mode: SupplyMode | ''
+  channel: string
+  active_accounts: number
+  requests: number
+  total_tokens: number
+  official_cost: number
+  settled_amount: number
+}
+
+export interface SupplierBillModelRow {
+  model: string
+  platform: AccountPlatform | ''
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  official_cost: number
+  settled_amount: number
+}
+
+export interface SupplierBillBreakdown {
+  start_date: string
+  end_date: string
+  timezone: string
+  summary: SupplierBillSummary
+  daily: SupplierReportPoint[]
+  by_account: SupplierBillAccountRow[]
+  by_channel: SupplierBillChannelRow[]
+  by_model: SupplierBillModelRow[]
 }
 
 export interface SupplierAccountPricingRevision {
@@ -449,6 +528,16 @@ export const supplierAPI = {
 
   async report(params: SupplierReportParams, signal?: AbortSignal): Promise<SupplierReportPoint[]> {
     const { data } = await apiClient.get<SupplierReportPoint[]>('/supplier/dashboard/report', { params, signal })
+    return data
+  },
+
+  async accountsSummary(params?: { platform?: AccountPlatform | ''; supply_mode?: SupplyMode | '' }, signal?: AbortSignal): Promise<SupplierAccountsSummary> {
+    const { data } = await apiClient.get<SupplierAccountsSummary>('/supplier/accounts/summary', { params, signal })
+    return data
+  },
+
+  async billBreakdown(params: Omit<SupplierReportParams, 'granularity'>, signal?: AbortSignal): Promise<SupplierBillBreakdown> {
+    const { data } = await apiClient.get<SupplierBillBreakdown>('/supplier/dashboard/bill-breakdown', { params, signal })
     return data
   },
 

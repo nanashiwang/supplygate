@@ -14,9 +14,9 @@ export function offsetDay(day: string, delta: number) {
   return date.toISOString().slice(0, 10)
 }
 
-export function reportDates(start: string, end: string) {
+export function reportDates(start: string, end: string, maxDays = 31) {
   const valid = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && offsetDay(day, 0) === day
-  if (!valid(start) || !valid(end) || start > end || end > offsetDay(start, 30)) return []
+  if (!valid(start) || !valid(end) || start > end || end > offsetDay(start, maxDays - 1)) return []
   const dates: string[] = []
   for (let day = start; day <= end; day = offsetDay(day, 1)) dates.push(day)
   return dates

@@ -20,6 +20,7 @@ type workspaceRepoStub struct {
 	service.SupplierRepository
 	userID, supplierID int64
 	filter             service.SupplierReportFilter
+	poolFilter         service.SupplierPoolFilter
 }
 
 func (r *workspaceRepoStub) GetProfileByUserID(_ context.Context, userID int64) (*service.SupplierProfile, error) {
@@ -35,6 +36,16 @@ func (r *workspaceRepoStub) UsageReport(_ context.Context, supplierID int64, fil
 func (r *workspaceRepoStub) Workload(_ context.Context, supplierID int64) (*service.SupplierWorkload, error) {
 	r.supplierID = supplierID
 	return &service.SupplierWorkload{}, nil
+}
+
+func (r *workspaceRepoStub) AccountsSummary(_ context.Context, supplierID int64, filter service.SupplierPoolFilter) (*service.SupplierAccountsSummary, error) {
+	r.supplierID, r.poolFilter = supplierID, filter
+	return &service.SupplierAccountsSummary{ByAccount: map[int64]service.SupplierAccountUsageSummary{}}, nil
+}
+
+func (r *workspaceRepoStub) BillBreakdown(_ context.Context, supplierID int64, filter service.SupplierReportFilter) (*service.SupplierBillBreakdown, error) {
+	r.supplierID, r.filter = supplierID, filter
+	return &service.SupplierBillBreakdown{}, nil
 }
 
 func workspaceRequest(fn gin.HandlerFunc, role, path, body string) *httptest.ResponseRecorder {
@@ -86,6 +97,41 @@ func TestSupplierReportRejectsInvalidWindowsBeforeQuery(t *testing.T) {
 	}
 	require.Equal(t, http.StatusUnauthorized, workspaceRequest(h.Workload, "", "/load", "").Code)
 	require.Zero(t, repo.userID)
+}
+
+func TestSupplierBillBreakdownAndAccountsSummary(t *testing.T) {
+	repo := &workspaceRepoStub{}
+	h := NewSupplierHandler(service.NewSupplierService(repo, nil, nil, nil, nil, nil))
+
+	// Valid 60-day range (2026-01-01 to 2026-03-01 inclusive = 60 days in non-leap year)
+	res := workspaceRequest(h.BillBreakdown, service.RoleUser, "/bill-breakdown?start_date=2026-01-01&end_date=2026-03-01&platform=anthropic&supply_mode=api&search=%20prod%20", "")
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Equal(t, int64(27), repo.userID)
+	require.Equal(t, int64(71), repo.supplierID)
+	require.Equal(t, "2026-01-01 00:00", repo.filter.Start.Format("2006-01-02 15:04"))
+	require.Equal(t, "2026-03-02 00:00", repo.filter.End.Format("2006-01-02 15:04"))
+	require.Equal(t, "anthropic", repo.filter.Platform)
+	require.Equal(t, "api", repo.filter.SupplyMode)
+	require.Equal(t, "prod", repo.filter.Search)
+
+	// Invalid 61-day range, reversed range, invalid mode, unauthorized
+	for _, query := range []string{
+		"start_date=2026-01-01&end_date=2026-03-02",
+		"start_date=2026-03-01&end_date=2026-01-01",
+		"start_date=2026-01-01&end_date=2026-01-07&supply_mode=invalid",
+		"start_date=2026-01-01",
+	} {
+		require.Equal(t, http.StatusBadRequest, workspaceRequest(h.BillBreakdown, service.RoleUser, "/bill-breakdown?"+query, "").Code, query)
+	}
+	require.Equal(t, http.StatusUnauthorized, workspaceRequest(h.BillBreakdown, "", "/bill-breakdown?start_date=2026-01-01&end_date=2026-01-07", "").Code)
+
+	// AccountsSummary
+	res = workspaceRequest(h.AccountsSummary, service.RoleUser, "/accounts/summary?platform=openai&supply_mode=subscription", "")
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Equal(t, "openai", repo.poolFilter.Platform)
+	require.Equal(t, "subscription", repo.poolFilter.SupplyMode)
+	require.Equal(t, http.StatusBadRequest, workspaceRequest(h.AccountsSummary, service.RoleUser, "/accounts/summary?supply_mode=unknown", "").Code)
+	require.Equal(t, http.StatusUnauthorized, workspaceRequest(h.AccountsSummary, "", "/accounts/summary", "").Code)
 }
 
 type ticketRepoStub struct {

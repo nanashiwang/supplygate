@@ -94,8 +94,8 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 	params := parsePaginationParams(c)
 	filter := service.SupplierPoolFilter{
 		SupplyMode: c.Query("supply_mode"), IncludePricing: c.Query("include_pricing") == "true",
-		Scope: c.Query("scope"), Platform: c.Query("platform"), Type: c.Query("type"),
-		Status: c.Query("status"), Sort: c.Query("sort"), Search: strings.TrimSpace(c.Query("search")),
+		Scope: c.Query("scope"), Platform: c.Query("platform"), Channel: strings.TrimSpace(c.Query("channel")),
+		Type: c.Query("type"), Status: c.Query("status"), Sort: c.Query("sort"), Search: strings.TrimSpace(c.Query("search")),
 	}
 	accounts, page, err := h.supplierService.ListMyAccounts(c.Request.Context(), subject.UserID, params, filter)
 	if response.ErrorFrom(c, err) {
@@ -373,6 +373,54 @@ func (h *SupplierHandler) UsageReport(c *gin.Context) {
 		return
 	}
 	data, err := h.supplierService.UsageReport(c.Request.Context(), subject.UserID, filter)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, data)
+}
+
+func (h *SupplierHandler) AccountsSummary(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	filter := service.SupplierPoolFilter{
+		Platform:   c.Query("platform"),
+		SupplyMode: c.Query("supply_mode"),
+	}
+	if filter.SupplyMode != "" && filter.SupplyMode != service.SupplyModeSubscription && filter.SupplyMode != service.SupplyModeAPI {
+		response.BadRequest(c, "无效的接入模式")
+		return
+	}
+	data, err := h.supplierService.AccountsSummary(c.Request.Context(), subject.UserID, filter)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, data)
+}
+
+func (h *SupplierHandler) BillBreakdown(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	start, startErr := timezone.ParseInLocation(time.DateOnly, c.Query("start_date"))
+	end, endErr := timezone.ParseInLocation(time.DateOnly, c.Query("end_date"))
+	if startErr != nil || endErr != nil || end.Before(start) || !end.Before(start.AddDate(0, 0, 60)) {
+		response.BadRequest(c, "Expected a date range of 1 to 60 days")
+		return
+	}
+	filter := service.SupplierReportFilter{
+		Start: start, End: end.AddDate(0, 0, 1), Platform: c.Query("platform"), SupplyMode: c.Query("supply_mode"),
+		Search: strings.TrimSpace(c.Query("search")), Granularity: "day",
+	}
+	if filter.SupplyMode != "" && filter.SupplyMode != service.SupplyModeSubscription && filter.SupplyMode != service.SupplyModeAPI {
+		response.BadRequest(c, "无效的接入模式")
+		return
+	}
+	data, err := h.supplierService.BillBreakdown(c.Request.Context(), subject.UserID, filter)
 	if response.ErrorFrom(c, err) {
 		return
 	}

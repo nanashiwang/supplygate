@@ -425,6 +425,16 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/supplier/supply',
+    name: 'SupplierSupply',
+    component: () => import('@/views/supplier/SupplySubmitView.vue'),
+    meta: {
+      requiresAuth: true,
+      title: 'Supply',
+      titleKey: 'workspace.supplySubmit'
+    }
+  },
+  {
     path: '/supplier/accounts',
     name: 'SupplierAccounts',
     component: () => import('@/views/supplier/AccountsView.vue'),
@@ -436,9 +446,10 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/supplier/tasks',
+    alias: '/supplier/price-list',
     name: 'SupplierTasks',
     component: () => import('@/views/supplier/MarketView.vue'),
-    meta: { requiresAuth: true, title: 'Connect & pricing', titleKey: 'workspace.tasks' }
+    meta: { requiresAuth: true, title: 'Platform price list', titleKey: 'workspace.tasks' }
   },
   {
     path: '/supplier/available-channels',

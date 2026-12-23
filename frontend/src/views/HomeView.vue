@@ -89,11 +89,11 @@ const links = computed(() => auth.isAdmin ? [
   { label: 'workspace.tickets', hint: 'supplyOps.ticketHint', icon: MessageSquareText, to: '/admin/tickets' }
 ].filter(item => !auth.isSimpleMode || item.to !== '/admin/supplier-settlements') : [
   { label: 'monitor.title', hint: 'supply.liveHint', icon: Activity, to: '/supplier/dashboard' },
+  { label: 'workspace.supplySubmit', hint: 'supply.submitHint', icon: KeyRound, to: '/supplier/supply' },
   { label: 'workspace.pool', hint: 'supply.poolHint', icon: Database, to: '/supplier/accounts' },
   { label: 'workspace.tasks', hint: 'supply.taskHint', icon: ListChecks, to: '/supplier/tasks' },
   { label: 'workspace.usage', hint: 'supply.usageHint', icon: ChartColumn, to: '/supplier/usage' },
-  { label: 'workspace.finance', hint: 'supply.billHint', icon: ReceiptText, to: '/supplier/settlements' },
-  { label: 'workspace.tickets', hint: 'supply.ticketHint', icon: MessageSquareText, to: '/tickets' }
+  { label: 'workspace.finance', hint: 'supply.billHint', icon: ReceiptText, to: '/supplier/settlements' }
 ])
 
 onMounted(() => {

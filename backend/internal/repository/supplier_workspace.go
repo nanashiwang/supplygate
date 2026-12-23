@@ -175,3 +175,280 @@ func (r *supplierRepository) UsageReport(ctx context.Context, supplierID int64, 
 	}
 	return result, rows.Err()
 }
+
+func (r *supplierRepository) AccountsSummary(ctx context.Context, supplierID int64, filter service.SupplierPoolFilter) (*service.SupplierAccountsSummary, error) {
+	summary := &service.SupplierAccountsSummary{
+		ByAccount: make(map[int64]service.SupplierAccountUsageSummary),
+	}
+
+	rows, err := r.sql.QueryContext(ctx, `
+		SELECT approval_status, schedulable, `+poolStateSQL+` AS state, COUNT(*)
+		FROM accounts
+		WHERE supplier_id = $1
+		  AND owner_type = $2
+		  AND deleted_at IS NULL
+		  AND ($3 = '' OR platform = $3)
+		  AND ($4 = '' OR COALESCE(extra->>'supply_mode', 'api') = $4)
+		GROUP BY 1, 2, 3`,
+		supplierID, service.AccountOwnerTypeSupplier, filter.Platform, filter.SupplyMode,
+	)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var approval, state string
+		var schedulable bool
+		var count int64
+		if err := rows.Scan(&approval, &schedulable, &state, &count); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		summary.Total += count
+		if approval == service.AccountApprovalStatusApproved {
+			summary.InPool += count
+			if schedulable {
+				summary.Dispatch += count
+			} else {
+				summary.Candidate += count
+			}
+		}
+		switch state {
+		case "available":
+			summary.Available += count
+		case "limited":
+			summary.Limited += count
+		case "invalid":
+			summary.Invalid += count
+		case "paused":
+			summary.Paused += count
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	usageRows, err := r.sql.QueryContext(ctx, `
+		SELECT
+			u.account_id,
+			COUNT(*) AS requests,
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0) AS total_tokens,
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0) AS official_cost,
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0) AS settled_amount
+		FROM usage_logs u
+		WHERE u.supplier_id = $1
+		  AND COALESCE(u.supplier_pricing->>'source', '') <> 'pending'
+		GROUP BY u.account_id`,
+		supplierID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	for usageRows.Next() {
+		var row service.SupplierAccountUsageSummary
+		if err := usageRows.Scan(&row.AccountID, &row.Requests, &row.TotalTokens, &row.OfficialCost, &row.SettledAmount); err != nil {
+			_ = usageRows.Close()
+			return nil, err
+		}
+		summary.ByAccount[row.AccountID] = row
+	}
+	if err := usageRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := usageRows.Err(); err != nil {
+		return nil, err
+	}
+	return summary, nil
+}
+
+func (r *supplierRepository) BillBreakdown(ctx context.Context, supplierID int64, filter service.SupplierReportFilter) (*service.SupplierBillBreakdown, error) {
+	tz := timezone.Name()
+	out := &service.SupplierBillBreakdown{
+		StartDate: filter.Start.In(timezone.Location()).Format(time.DateOnly),
+		EndDate:   filter.End.AddDate(0, 0, -1).In(timezone.Location()).Format(time.DateOnly),
+		Timezone:  tz,
+		Daily:     make([]service.SupplierReportPoint, 0),
+		ByAccount: make([]service.SupplierBillAccountRow, 0),
+		ByChannel: make([]service.SupplierBillChannelRow, 0),
+		ByModel:   make([]service.SupplierBillModelRow, 0),
+	}
+
+	const billWhere = `
+		FROM usage_logs u
+		LEFT JOIN accounts a ON a.id = u.account_id AND a.supplier_id = u.supplier_id
+		WHERE u.supplier_id = $1
+		  AND u.created_at >= $2
+		  AND u.created_at < $3
+		  AND ($4 = '' OR COALESCE(u.supplier_pricing->>'platform', a.platform) = $4)
+		  AND ($5 = '' OR COALESCE(u.supplier_pricing->>'supply_mode', 'api') = $5)
+		  AND ($6 = '' OR strpos(lower(COALESCE(a.name, '')), lower($6)) > 0 OR u.account_id::text = regexp_replace($6, '^#', ''))`
+	baseArgs := []any{supplierID, filter.Start, filter.End, filter.Platform, filter.SupplyMode, filter.Search}
+
+	// 1. Period summary with exact distinct active account count.
+	if err := scanSingleRow(ctx, r.sql, `
+		SELECT
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0),
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0),
+			COUNT(*),
+			COUNT(DISTINCT u.account_id),
+			COALESCE(SUM(u.input_tokens), 0),
+			COALESCE(SUM(u.output_tokens), 0),
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0)
+		`+billWhere, baseArgs,
+		&out.Summary.OfficialCost,
+		&out.Summary.SettledAmount,
+		&out.Summary.Requests,
+		&out.Summary.ActiveAccounts,
+		&out.Summary.InputTokens,
+		&out.Summary.OutputTokens,
+		&out.Summary.TotalTokens,
+	); err != nil {
+		return nil, err
+	}
+
+	// 2. Daily breakdown in platform settlement timezone.
+	dailyRows, err := r.sql.QueryContext(ctx, `
+		SELECT
+			TO_CHAR(u.created_at AT TIME ZONE $7, 'YYYY-MM-DD') AS date,
+			COUNT(*),
+			COALESCE(SUM(u.input_tokens), 0),
+			COALESCE(SUM(u.output_tokens), 0),
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0),
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0),
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0),
+			COUNT(DISTINCT u.account_id)
+		`+billWhere+`
+		GROUP BY 1
+		ORDER BY 1 ASC`, append(append([]any{}, baseArgs...), tz)...)
+	if err != nil {
+		return nil, err
+	}
+	for dailyRows.Next() {
+		var p service.SupplierReportPoint
+		if err := dailyRows.Scan(&p.Date, &p.Requests, &p.InputTokens, &p.OutputTokens, &p.TotalTokens, &p.Cost, &p.Settlement, &p.ActiveAccounts); err != nil {
+			_ = dailyRows.Close()
+			return nil, err
+		}
+		out.Daily = append(out.Daily, p)
+	}
+	if err := dailyRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := dailyRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// 3. By account breakdown.
+	accountRows, err := r.sql.QueryContext(ctx, `
+		SELECT
+			u.account_id,
+			COALESCE(a.name, '') AS account_name,
+			COALESCE(NULLIF(MAX(u.supplier_pricing->>'platform'), ''), MAX(a.platform), '') AS platform,
+			COALESCE(NULLIF(MAX(u.supplier_pricing->>'supply_mode'), ''), 'api') AS supply_mode,
+			COALESCE(NULLIF(MAX(u.supplier_pricing->>'channel'), ''), '') AS channel,
+			COUNT(*),
+			COALESCE(SUM(u.input_tokens), 0),
+			COALESCE(SUM(u.output_tokens), 0),
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0),
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0) AS official_cost,
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0) AS settled_amount,
+			BOOL_OR(a.id IS NULL OR a.deleted_at IS NOT NULL) AS withdrawn
+		`+billWhere+`
+		GROUP BY u.account_id, a.name
+		ORDER BY official_cost DESC, settled_amount DESC, u.account_id ASC`, baseArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for accountRows.Next() {
+		var row service.SupplierBillAccountRow
+		if err := accountRows.Scan(
+			&row.AccountID, &row.AccountName, &row.Platform, &row.SupplyMode, &row.Channel,
+			&row.Requests, &row.InputTokens, &row.OutputTokens, &row.TotalTokens,
+			&row.OfficialCost, &row.SettledAmount, &row.Withdrawn,
+		); err != nil {
+			_ = accountRows.Close()
+			return nil, err
+		}
+		out.ByAccount = append(out.ByAccount, row)
+	}
+	if err := accountRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := accountRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// 4. By channel / vendor breakdown.
+	channelRows, err := r.sql.QueryContext(ctx, `
+		SELECT
+			COALESCE(NULLIF(u.supplier_pricing->>'platform', ''), a.platform, '') AS platform,
+			COALESCE(NULLIF(u.supplier_pricing->>'supply_mode', ''), 'api') AS supply_mode,
+			COALESCE(NULLIF(u.supplier_pricing->>'channel', ''), '') AS channel,
+			COUNT(DISTINCT u.account_id),
+			COUNT(*),
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0),
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0) AS official_cost,
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0) AS settled_amount
+		`+billWhere+`
+		GROUP BY 1, 2, 3
+		ORDER BY official_cost DESC, settled_amount DESC`, baseArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for channelRows.Next() {
+		var row service.SupplierBillChannelRow
+		if err := channelRows.Scan(
+			&row.Platform, &row.SupplyMode, &row.Channel, &row.ActiveAccounts,
+			&row.Requests, &row.TotalTokens, &row.OfficialCost, &row.SettledAmount,
+		); err != nil {
+			_ = channelRows.Close()
+			return nil, err
+		}
+		out.ByChannel = append(out.ByChannel, row)
+	}
+	if err := channelRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := channelRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// 5. By model breakdown.
+	modelRows, err := r.sql.QueryContext(ctx, `
+		SELECT
+			COALESCE(NULLIF(u.supplier_pricing->>'model', ''), NULLIF(u.requested_model, ''), u.model) AS model,
+			COALESCE(NULLIF(MAX(u.supplier_pricing->>'platform'), ''), MAX(a.platform), '') AS platform,
+			COUNT(*),
+			COALESCE(SUM(u.input_tokens), 0),
+			COALESCE(SUM(u.output_tokens), 0),
+			COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0),
+			COALESCE(SUM(`+supplierOfficialCostExpr+`), 0) AS official_cost,
+			COALESCE(SUM(`+supplierSettlementCostExpr+`), 0) AS settled_amount
+		`+billWhere+`
+		GROUP BY 1
+		ORDER BY official_cost DESC, settled_amount DESC, model ASC`, baseArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for modelRows.Next() {
+		var row service.SupplierBillModelRow
+		if err := modelRows.Scan(
+			&row.Model, &row.Platform, &row.Requests, &row.InputTokens, &row.OutputTokens, &row.TotalTokens,
+			&row.OfficialCost, &row.SettledAmount,
+		); err != nil {
+			_ = modelRows.Close()
+			return nil, err
+		}
+		out.ByModel = append(out.ByModel, row)
+	}
+	if err := modelRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := modelRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}

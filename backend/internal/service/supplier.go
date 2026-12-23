@@ -316,6 +316,8 @@ type SupplierRepository interface {
 	CreateWorkspaceIfMissing(ctx context.Context, userID int64) error
 	Workload(ctx context.Context, supplierID int64) (*SupplierWorkload, error)
 	UsageReport(ctx context.Context, supplierID int64, filter SupplierReportFilter) ([]SupplierReportPoint, error)
+	AccountsSummary(ctx context.Context, supplierID int64, filter SupplierPoolFilter) (*SupplierAccountsSummary, error)
+	BillBreakdown(ctx context.Context, supplierID int64, filter SupplierReportFilter) (*SupplierBillBreakdown, error)
 	UpsertProfile(ctx context.Context, profile *SupplierProfile) error
 	GetProfileByUserID(ctx context.Context, userID int64) (*SupplierProfile, error)
 	GetProfileByID(ctx context.Context, id int64) (*SupplierProfile, error)

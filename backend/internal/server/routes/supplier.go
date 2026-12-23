@@ -29,6 +29,7 @@ func RegisterSupplierRoutes(
 	workspace.GET("/dashboard/stats", h.Supplier.DashboardStats)
 	workspace.GET("/dashboard/workload", h.Supplier.Workload)
 	workspace.GET("/dashboard/report", h.Supplier.UsageReport)
+	workspace.GET("/dashboard/bill-breakdown", h.Supplier.BillBreakdown)
 	workspace.GET("/dashboard/trend", h.Supplier.DashboardTrend)
 	workspace.GET("/dashboard/models", h.Supplier.DashboardModels)
 	workspace.GET("/dashboard/recent", h.Supplier.DashboardRecent)
@@ -45,6 +46,7 @@ func RegisterSupplierRoutes(
 	workspace.POST("/withdrawals/:id/cancel", h.Supplier.CancelWithdrawal)
 
 	workspace.GET("/accounts", h.Supplier.ListAccounts)
+	workspace.GET("/accounts/summary", h.Supplier.AccountsSummary)
 	workspace.GET("/accounts/:id/pricing-revisions", h.Supplier.ListPricingRevisions)
 	workspace.DELETE("/accounts/:id", h.Supplier.WithdrawAccount)
 

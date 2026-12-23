@@ -1,0 +1,336 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import zh from '@/i18n/locales/zh'
+import { useWorkloadStore } from '@/stores/workload'
+import type { SupplyMarket } from '@/api/supplyCatalog'
+import { buildCsvContent, escapeCsvCell } from '@/utils/csvExport'
+import SupplySubmitView from '../SupplySubmitView.vue'
+import MarketView from '../MarketView.vue'
+import UsageView from '../UsageView.vue'
+
+const mocks = vi.hoisted(() => ({
+  market: vi.fn(),
+  startProject: vi.fn(),
+  completeProject: vi.fn(),
+  cancelProject: vi.fn(),
+  testAccount: vi.fn(),
+  createAccount: vi.fn(),
+  billBreakdown: vi.fn(),
+  dashboardRecent: vi.fn(),
+  listAccounts: vi.fn(),
+  accountsSummary: vi.fn(),
+  defaultPricing: vi.fn(),
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+  beginProjectOAuth: vi.fn(),
+  takeProjectReturn: vi.fn(() => undefined),
+  hasSupplyOAuthReturn: vi.fn(() => false),
+  downloadCsv: vi.fn()
+}))
+
+vi.mock('@/api/supplyCatalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/supplyCatalog')>()
+  return {
+    ...actual,
+    supplyCatalogAPI: {
+      market: mocks.market,
+      startProject: mocks.startProject,
+      completeProject: mocks.completeProject,
+      cancelProject: mocks.cancelProject
+    }
+  }
+})
+
+vi.mock('@/api/supplier', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/supplier')>()
+  return {
+    ...actual,
+    supplierAPI: {
+      ...actual.supplierAPI,
+      testAccount: mocks.testAccount,
+      createAccount: mocks.createAccount,
+      billBreakdown: mocks.billBreakdown,
+      dashboardRecent: mocks.dashboardRecent,
+      listAccounts: mocks.listAccounts,
+      accountsSummary: mocks.accountsSummary,
+      defaultPricing: mocks.defaultPricing
+    }
+  }
+})
+
+vi.mock('@/utils/supplyOAuth', () => ({
+  beginProjectOAuth: mocks.beginProjectOAuth,
+  takeProjectReturn: mocks.takeProjectReturn,
+  hasSupplyOAuthReturn: mocks.hasSupplyOAuthReturn
+}))
+
+vi.mock('@/utils/csvExport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/csvExport')>()
+  return {
+    ...actual,
+    downloadCsv: mocks.downloadCsv
+  }
+})
+
+vi.mock('@/stores', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/stores')>()
+  return {
+    ...actual,
+    useAppStore: () => ({
+      showSuccess: mocks.showSuccess,
+      showError: mocks.showError
+    })
+  }
+})
+
+const sampleMarket: SupplyMarket = {
+  revision: 9,
+  configured: true,
+  offers: [
+    {
+      mode: 'api',
+      channel: 'OpenAI-小额',
+      platform: 'openai',
+      model: 'gpt-5',
+      auth: 'key',
+      base_url: 'https://api.openai.com/v1',
+      discount: 0.72,
+      enabled: true,
+      condition: '支持官方标准速率',
+      base: { input: 2.5, output: 10, cache_read: 0.25, cache_write: 0 }
+    },
+    {
+      mode: 'api',
+      channel: 'OpenAI-小额',
+      platform: 'openai',
+      model: 'gpt-5-mini',
+      auth: 'key',
+      base_url: 'https://api.openai.com/v1',
+      discount: 0.68,
+      enabled: true,
+      base: { input: 0.25, output: 2, cache_read: 0.025, cache_write: 0 }
+    },
+    {
+      mode: 'api',
+      channel: 'Anthropic-官方',
+      platform: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      auth: 'key',
+      base_url: 'https://api.anthropic.com',
+      discount: 0.8,
+      enabled: true,
+      base: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }
+    },
+    {
+      mode: 'subscription',
+      channel: 'Gemini-Project',
+      platform: 'gemini',
+      model: 'gemini-2.5-pro',
+      auth: 'project',
+      base_url: 'https://generativelanguage.googleapis.com',
+      discount: 0.45,
+      enabled: true,
+      base: { input: 1.25, output: 10, cache_read: 0.31, cache_write: 0 }
+    }
+  ]
+}
+
+async function createTestEnv(initialPath: string) {
+  const pinia = createPinia()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/supplier/supply', component: { template: '<div />' } },
+      { path: '/supplier/tasks', component: { template: '<div />' } },
+      { path: '/supplier/accounts', component: { template: '<div />' } },
+      { path: '/supplier/usage', component: { template: '<div />' } },
+      { path: '/supplier/dashboard', component: { template: '<div />' } },
+      { path: '/supplier/settlements', component: { template: '<div />' } },
+      { path: '/tickets', component: { template: '<div />' } },
+      { path: '/:pathMatch(.*)*', component: { template: '<div />' } }
+    ]
+  })
+  await router.push(initialPath)
+  await router.isReady()
+  const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh } })
+  return { pinia, router, i18n }
+}
+
+describe('Supply module views', () => {
+  beforeEach(() => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.clearAllMocks()
+    mocks.market.mockResolvedValue(sampleMarket)
+    mocks.dashboardRecent.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 1 })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('SupplySubmitView pre-fills from query, deduplicates batch keys, submits with notes, and hides raw keys on error', async () => {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=api&channel=OpenAI-%E5%B0%8F%E9%A2%9D&model=gpt-5')
+    mocks.testAccount
+      .mockResolvedValueOnce({ test_token: 'tok-1', expires_at: '2099-01-01T00:00:00Z', models: ['gpt-5'], tested_at: '2026-12-23T00:00:00Z' })
+      .mockRejectedValueOnce({ message: 'invalid key sk-fail-secret-9999' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 501 })
+
+    const wrapper = mount(SupplySubmitView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    // Right-hand summary card renders pre-filled channel & rate
+    expect(wrapper.text()).toContain('本次填写')
+    expect(wrapper.text()).toContain('OpenAI-小额')
+    expect(wrapper.text()).toContain('72%')
+    expect(wrapper.text()).toContain('$0.72')
+
+    // Paste 3 lines with 1 duplicate -> 2 unique keys
+    await wrapper.get('#supply-keys').setValue('sk-ok-secret-1111\nsk-ok-secret-1111\nsk-fail-secret-9999')
+    await wrapper.get('#supply-notes').setValue('华东生产池')
+    await wrapper.get('input[type="checkbox"][required]').setValue(true)
+
+    expect(wrapper.text()).toContain('已识别 2 个密钥')
+    expect(wrapper.text()).toContain('已自动去重 1 条重复密钥')
+    expect(wrapper.text()).toContain('华东生产池')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.testAccount).toHaveBeenCalledTimes(2)
+    expect(mocks.createAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({
+      supply_mode: 'api',
+      supply_channel: 'OpenAI-小额',
+      name: 'OpenAI-小额 #1',
+      notes: '华东生产池',
+      supported_models: ['gpt-5'],
+      test_token: 'tok-1'
+    })
+    // Results show 1 ok + 1 failed without leaking raw failed key
+    expect(wrapper.text()).toContain('成功 1 个，失败 1 个')
+    expect(wrapper.text()).toContain('已接入 #501')
+    expect(wrapper.text()).not.toContain('sk-fail-secret-9999')
+    // Failed key retained for retry
+    expect((wrapper.get('#supply-keys').element as HTMLTextAreaElement).value).toBe('sk-fail-secret-9999')
+    wrapper.unmount()
+  })
+
+  it('MarketView renders channel pills with counts, filters offers, and exports CSV', async () => {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/tasks?mode=api')
+    const wrapper = mount(MarketView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('平台价目表')
+    expect(wrapper.text()).toContain('OpenAI-小额')
+    expect(wrapper.text()).toContain('Anthropic-官方')
+    expect(wrapper.text()).toContain('共 3 条报价')
+
+    // Click Anthropic channel pill
+    const anthropicPill = wrapper.findAll('.channel-pill').find(b => b.text().includes('Anthropic-官方'))!
+    await anthropicPill.trigger('click')
+    expect(wrapper.text()).toContain('共 1 条报价')
+    expect(wrapper.text()).toContain('claude-sonnet-4-6')
+    expect(wrapper.text()).not.toContain('gpt-5-mini')
+
+    // Export CSV triggers downloadCsv
+    const exportBtn = wrapper.findAll('button').find(b => b.text().includes('导出 CSV'))!
+    await exportBtn.trigger('click')
+    expect(mocks.downloadCsv).toHaveBeenCalledTimes(1)
+    expect(mocks.downloadCsv.mock.calls[0][2]).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('UsageView renders 4 offline-bill stat cards, multi-dimension breakdown tabs, and clamps call log for 60d', async () => {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/usage')
+    const workload = useWorkloadStore(pinia)
+    workload.data = {
+      observed_at: '2026-12-23T12:00:00+08:00',
+      timezone: 'Asia/Shanghai',
+      total: {
+        platform: '', accounts: 2, available: 2, limited: 0, invalid: 0, pending: 0, returned: 0, rejected: 0,
+        rpm: 0, tpm: 0, today_requests: 10, today_tokens: 1000, today_amount: 1.5, yesterday_amount: 1,
+        average_ms: 100, requests: [], tokens: []
+      },
+      platforms: []
+    }
+    mocks.billBreakdown.mockResolvedValue({
+      start_date: '2026-12-17',
+      end_date: '2026-12-23',
+      timezone: 'Asia/Shanghai',
+      summary: {
+        official_cost: 24.5,
+        settled_amount: 17.64,
+        requests: 320,
+        active_accounts: 2,
+        input_tokens: 150000,
+        output_tokens: 50000,
+        total_tokens: 200000
+      },
+      daily: [
+        { date: '2026-12-23', requests: 320, input_tokens: 150000, output_tokens: 50000, total_tokens: 200000, cost: 24.5, settlement: 17.64, active_accounts: 2 }
+      ],
+      by_account: [
+        { account_id: 42, account_name: 'OpenAI-主号', platform: 'openai', supply_mode: 'api', channel: 'OpenAI-小额', requests: 200, input_tokens: 100000, output_tokens: 30000, total_tokens: 130000, official_cost: 15, settled_amount: 10.8, withdrawn: false }
+      ],
+      by_channel: [
+        { platform: 'openai', supply_mode: 'api', channel: 'OpenAI-小额', active_accounts: 2, requests: 320, total_tokens: 200000, official_cost: 24.5, settled_amount: 17.64 }
+      ],
+      by_model: [
+        { model: 'gpt-5', platform: 'openai', requests: 320, input_tokens: 150000, output_tokens: 50000, total_tokens: 200000, official_cost: 24.5, settled_amount: 17.64 }
+      ]
+    })
+
+    const wrapper = mount(UsageView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' }, TrendChart: true }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('离线账单')
+    expect(wrapper.text()).toContain('$24.50')
+    expect(wrapper.text()).toContain('$17.64')
+    expect(wrapper.text()).toContain('320')
+
+    // Switch to 按账号 tab
+    await wrapper.findAll('.tab').find(b => b.text().includes('按账号'))!.trigger('click')
+    expect(wrapper.text()).toContain('OpenAI-主号')
+
+    // Switch to 按厂商 / 渠道 tab
+    await wrapper.findAll('.tab').find(b => b.text().includes('按厂商 / 渠道'))!.trigger('click')
+    expect(wrapper.text()).toContain('OpenAI-小额')
+
+    // Switch to 按模型 tab
+    await wrapper.findAll('.tab').find(b => b.text().includes('按模型'))!.trigger('click')
+    expect(wrapper.text()).toContain('gpt-5')
+
+    // Choose 60-day preset and switch to 逐笔明细 -> shows 31-day clamp notice
+    await wrapper.findAll('.segment-group button').find(b => b.text().includes('60'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.tab').find(b => b.text().includes('逐笔明细'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('最多展示 31 天')
+    wrapper.unmount()
+  })
+
+  it('csvExport neutralizes formula cells and escapes quotes cleanly', () => {
+    expect(escapeCsvCell('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)")
+    expect(escapeCsvCell('hello, "world"')).toBe('"hello, ""world"""')
+    const content = buildCsvContent(['ColA', 'ColB'], [['normal', '+123']])
+    expect(content.startsWith('\uFEFFColA,ColB\r\nnormal,\'+123')).toBe(true)
+  })
+})

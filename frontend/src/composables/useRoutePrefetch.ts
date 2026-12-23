@@ -32,8 +32,9 @@ const PREFETCH_ADJACENCY: Record<string, string[]> = {
   '/admin/subscriptions': ['/admin/groups', '/admin/redeem'],
   // User routes
   '/supplier/dashboard': ['/supplier/accounts', '/supplier/tasks'],
-  '/supplier/accounts': ['/supplier/tasks', '/supplier/usage'],
-  '/supplier/tasks': ['/supplier/accounts'],
+  '/supplier/supply': ['/supplier/accounts', '/supplier/tasks'],
+  '/supplier/accounts': ['/supplier/supply', '/supplier/tasks', '/supplier/usage'],
+  '/supplier/tasks': ['/supplier/supply', '/supplier/accounts'],
   '/supplier/usage': ['/supplier/settlements', '/supplier/balance'],
   '/supplier/settlements': ['/supplier/withdrawals', '/supplier/balance'],
   '/supplier/withdrawals': ['/supplier/settlements', '/supplier/balance'],

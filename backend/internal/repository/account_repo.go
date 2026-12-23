@@ -616,6 +616,11 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 	if filter.Platform != "" {
 		q.Where(dbaccount.PlatformEQ(filter.Platform))
 	}
+	if filter.Channel != "" {
+		q.Where(func(sel *entsql.Selector) {
+			sel.Where(sqljson.ValueEQ(dbaccount.FieldExtra, filter.Channel, sqljson.Path("supply_channel")))
+		})
+	}
 	if filter.Type == "service_account" || filter.Type == "api" {
 		q.Where(func(sel *entsql.Selector) {
 			sel.Where(sqljson.ValueEQ(dbaccount.FieldExtra, filter.Type, sqljson.Path("supply_kind")))
@@ -624,7 +629,10 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 		q.Where(dbaccount.TypeEQ(filter.Type))
 	}
 	if filter.Search != "" {
-		match := dbaccount.NameContainsFold(filter.Search)
+		match := dbaccount.Or(
+			dbaccount.NameContainsFold(filter.Search),
+			dbaccount.NotesContainsFold(filter.Search),
+		)
 		if id, err := strconv.ParseInt(strings.TrimPrefix(filter.Search, "#"), 10, 64); err == nil {
 			match = dbaccount.Or(match, dbaccount.IDEQ(id))
 		}

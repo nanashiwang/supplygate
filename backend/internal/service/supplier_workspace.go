@@ -51,9 +51,87 @@ type SupplierReportPoint struct {
 }
 
 type SupplierPoolFilter struct {
-	SupplyMode                                  string
-	IncludePricing                              bool
-	Scope, Status, Platform, Type, Search, Sort string
+	SupplyMode                                           string
+	IncludePricing                                       bool
+	Scope, Status, Platform, Channel, Type, Search, Sort string
+}
+
+type SupplierAccountUsageSummary struct {
+	AccountID     int64   `json:"account_id"`
+	Requests      int64   `json:"requests"`
+	TotalTokens   int64   `json:"total_tokens"`
+	OfficialCost  float64 `json:"official_cost"`
+	SettledAmount float64 `json:"settled_amount"`
+}
+
+type SupplierAccountsSummary struct {
+	Total     int64                                 `json:"total"`
+	InPool    int64                                 `json:"in_pool"`
+	Dispatch  int64                                 `json:"dispatch"`
+	Candidate int64                                 `json:"candidate"`
+	Available int64                                 `json:"available"`
+	Limited   int64                                 `json:"limited"`
+	Invalid   int64                                 `json:"invalid"`
+	Paused    int64                                 `json:"paused"`
+	ByAccount map[int64]SupplierAccountUsageSummary `json:"by_account"`
+}
+
+type SupplierBillSummary struct {
+	OfficialCost   float64 `json:"official_cost"`
+	SettledAmount  float64 `json:"settled_amount"`
+	Requests       int64   `json:"requests"`
+	ActiveAccounts int64   `json:"active_accounts"`
+	InputTokens    int64   `json:"input_tokens"`
+	OutputTokens   int64   `json:"output_tokens"`
+	TotalTokens    int64   `json:"total_tokens"`
+}
+
+type SupplierBillAccountRow struct {
+	AccountID     int64   `json:"account_id"`
+	AccountName   string  `json:"account_name"`
+	Platform      string  `json:"platform"`
+	SupplyMode    string  `json:"supply_mode"`
+	Channel       string  `json:"channel"`
+	Requests      int64   `json:"requests"`
+	InputTokens   int64   `json:"input_tokens"`
+	OutputTokens  int64   `json:"output_tokens"`
+	TotalTokens   int64   `json:"total_tokens"`
+	OfficialCost  float64 `json:"official_cost"`
+	SettledAmount float64 `json:"settled_amount"`
+	Withdrawn     bool    `json:"withdrawn"`
+}
+
+type SupplierBillChannelRow struct {
+	Platform       string  `json:"platform"`
+	SupplyMode     string  `json:"supply_mode"`
+	Channel        string  `json:"channel"`
+	ActiveAccounts int64   `json:"active_accounts"`
+	Requests       int64   `json:"requests"`
+	TotalTokens    int64   `json:"total_tokens"`
+	OfficialCost   float64 `json:"official_cost"`
+	SettledAmount  float64 `json:"settled_amount"`
+}
+
+type SupplierBillModelRow struct {
+	Model         string  `json:"model"`
+	Platform      string  `json:"platform"`
+	Requests      int64   `json:"requests"`
+	InputTokens   int64   `json:"input_tokens"`
+	OutputTokens  int64   `json:"output_tokens"`
+	TotalTokens   int64   `json:"total_tokens"`
+	OfficialCost  float64 `json:"official_cost"`
+	SettledAmount float64 `json:"settled_amount"`
+}
+
+type SupplierBillBreakdown struct {
+	StartDate string                   `json:"start_date"`
+	EndDate   string                   `json:"end_date"`
+	Timezone  string                   `json:"timezone"`
+	Summary   SupplierBillSummary      `json:"summary"`
+	Daily     []SupplierReportPoint    `json:"daily"`
+	ByAccount []SupplierBillAccountRow `json:"by_account"`
+	ByChannel []SupplierBillChannelRow `json:"by_channel"`
+	ByModel   []SupplierBillModelRow   `json:"by_model"`
 }
 
 func (s *SupplierService) Workload(ctx context.Context, userID int64) (*SupplierWorkload, error) {
@@ -70,4 +148,20 @@ func (s *SupplierService) UsageReport(ctx context.Context, userID int64, filter 
 		return nil, err
 	}
 	return s.supplierRepo.UsageReport(ctx, profile.ID, filter)
+}
+
+func (s *SupplierService) AccountsSummary(ctx context.Context, userID int64, filter SupplierPoolFilter) (*SupplierAccountsSummary, error) {
+	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.supplierRepo.AccountsSummary(ctx, profile.ID, filter)
+}
+
+func (s *SupplierService) BillBreakdown(ctx context.Context, userID int64, filter SupplierReportFilter) (*SupplierBillBreakdown, error) {
+	profile, err := s.supplierRepo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.supplierRepo.BillBreakdown(ctx, profile.ID, filter)
 }

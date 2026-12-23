@@ -35,7 +35,7 @@
             <div v-if="!sidebarCollapsed && isGroupExpanded(item)" class="ml-4 space-y-1 border-l pl-2">
               <RouterLink
                 v-for="child in item.children" :key="child.path" :to="child.path"
-                class="sidebar-link" :class="{ 'sidebar-link-active': route.path === child.path }"
+                class="sidebar-link" :class="{ 'sidebar-link-active': isChildActive(child.path) }"
                 @click="handleMenuItemClick(child.path)"
               >
                 <component :is="child.icon" />
@@ -75,8 +75,8 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Activity, ArrowLeftRight, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database,
-  KeyRound, Layers, ListChecks, MessageSquareText, ReceiptText, ScrollText, Server,
-  Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, Wallet, X
+  KeyRound, Layers, ListChecks, MessageSquareText, Package, ReceiptText, ScrollText, Server,
+  Settings, ShieldCheck, ShoppingBag, Tag, Upload, UsersRound, Wallet, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
@@ -123,7 +123,7 @@ const sidebarCollapsed = computed(() => !isMobile.value && appStore.sidebarColla
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 
-const expandedGroups = ref<Set<string>>(new Set(['/supplier/finance']))
+const expandedGroups = ref<Set<string>>(new Set(['/supplier/supply-group', '/supplier/finance']))
 
 // Public-settings flags go through the registry in utils/featureFlags.ts,
 // which handles the opt-in vs opt-out fallback when settings haven't loaded
@@ -139,9 +139,17 @@ const platformUsageItem = computed<NavItem>(() => ({
 const supplierNavItems = computed((): NavItem[] => [
   platformUsageItem.value,
   { path: '/supplier/dashboard', label: t('monitor.title'), icon: Activity },
-  { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
-  { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
-  { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn },
+  {
+    path: '/supplier/supply-group',
+    label: t('workspace.supply'),
+    icon: Package,
+    children: [
+      { path: '/supplier/supply', label: t('workspace.supplySubmit'), icon: Upload },
+      { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
+      { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
+      { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn }
+    ]
+  },
   {
     path: '/supplier/finance',
     label: t('workspace.finance'),
@@ -239,9 +247,14 @@ function isActive(path: string): boolean {
   return route.path === path || route.path.startsWith(path + '/')
 }
 
+function isChildActive(path: string): boolean {
+  if (path === '/supplier/tasks' && route.path === '/supplier/price-list') return true
+  return route.path === path
+}
+
 function isGroupActive(item: NavItem): boolean {
   if (!item.children) return false
-  return item.children.some(child => route.path === child.path)
+  return item.children.some(child => isChildActive(child.path))
 }
 
 function isGroupExpanded(item: NavItem): boolean {
