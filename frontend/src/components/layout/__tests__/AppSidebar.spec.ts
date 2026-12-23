@@ -45,6 +45,15 @@ describe('AppSidebar custom SVG styles', () => {
 })
 
 describe('AppSidebar header styles', () => {
+  it.each(['user', 'admin'] as const)('shows the workspace caption only to admins (%s)', async (role) => {
+    const sidebar = await renderSidebar(role)
+    const brand = sidebar.get('.sidebar-brand')
+    expect(brand.get('.font-semibold').text()).not.toBe('')
+    expect(brand.find('.workspace-caption').exists()).toBe(role === 'admin')
+    if (role === 'admin') expect(brand.get('.workspace-caption').text()).toBe('管理工作台')
+    sidebar.unmount()
+  })
+
   it('does not clip the version badge dropdown', () => {
     const sidebarHeaderBlockMatch = styleSource.match(/\.sidebar-header\s*\{[\s\S]*?\n {2}\}/)
     const sidebarBrandBlockMatch = componentSource.match(/\.sidebar-brand\s*\{[\s\S]*?\n\}/)

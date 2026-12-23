@@ -9,7 +9,7 @@
       <RouterLink to="/home" :aria-label="appStore.siteName" @click="closeMobile"><BrandMark /></RouterLink>
       <div v-if="!sidebarCollapsed" class="sidebar-brand">
         <div class="truncate text-sm font-semibold">{{ appStore.siteName }}</div>
-        <div class="workspace-caption truncate">{{ t(isAdmin ? 'workspace.admin' : 'workspace.supplier') }}</div>
+        <div v-if="isAdmin" class="workspace-caption truncate">{{ t('workspace.admin') }}</div>
       </div>
       <VersionBadge v-if="isAdmin && !sidebarCollapsed && !isMobile" :version="appStore.siteVersion" />
       <button v-if="isMobile" class="workspace-icon" :aria-label="t('common.close')" @click="closeMobile"><X /></button>

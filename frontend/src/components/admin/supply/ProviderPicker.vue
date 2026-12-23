@@ -20,7 +20,7 @@
         <button class="btn btn-secondary btn-sm" :disabled="data.page * size >= data.summary.providers" @click="load(data.page + 1)">下一页</button>
       </div>
     </div>
-    <p v-else class="workspace-description py-6">没有匹配的供给用户。用户首次进入供给工作台后可在这里选择。</p>
+    <p v-else class="workspace-description py-6">没有匹配的供给用户。用户首次打开工作台后即可选择。</p>
   </BaseDialog>
 </template>
 

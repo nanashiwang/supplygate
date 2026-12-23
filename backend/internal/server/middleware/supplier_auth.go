@@ -27,7 +27,7 @@ func SupplyWorkspace(suppliers supplyWorkspaceService) gin.HandlerFunc {
 			return
 		}
 		if role != service.RoleUser && role != service.RoleSupplier {
-			AbortWithError(c, http.StatusForbidden, "PROVIDER_REQUIRED", "仅普通用户可访问供给工作台")
+			AbortWithError(c, http.StatusForbidden, "PROVIDER_REQUIRED", "此功能仅供普通用户使用")
 			return
 		}
 		_, allowed, err := suppliers.EnsureSupplyWorkspace(c.Request.Context(), subject.UserID)

@@ -35,7 +35,7 @@
         </div>
       </section>
       <section id="quick-start" class="space-y-3">
-        <h2 class="workspace-section">{{ t(auth.isAdmin ? 'workspace.admin' : 'workspace.supplier') }}</h2>
+        <h2 v-if="auth.isAdmin" class="workspace-section">{{ t('workspace.admin') }}</h2>
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <RouterLink v-for="item in links" :key="item.label" :to="item.to" class="entry-card">
             <div class="flex items-center justify-between gap-2 text-sm font-semibold">
