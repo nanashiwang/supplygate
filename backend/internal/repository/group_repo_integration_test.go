@@ -498,6 +498,35 @@ func (s *GroupRepoSuite) TestListWithFilters_AccountCount() {
 
 // --- ListActive / ListActiveByPlatform ---
 
+func (s *GroupRepoSuite) TestUnusedAntigravityDefaultIsHiddenWithoutDeletingBindings() {
+	legacy := &service.Group{
+		Name: "Antigravity 系列-余额", Platform: service.PlatformAntigravity,
+		Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, RateMultiplier: 1,
+	}
+	s.Require().NoError(s.repo.Create(s.ctx, legacy))
+	rows, page, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", legacy.Name, nil)
+	s.Require().NoError(err)
+	s.Empty(rows)
+	s.Zero(page.Total)
+	active, err := s.repo.ListActive(s.ctx)
+	s.Require().NoError(err)
+	for _, row := range active {
+		s.NotEqual(legacy.ID, row.ID)
+	}
+	stored, err := s.repo.GetByID(s.ctx, legacy.ID)
+	s.Require().NoError(err)
+	s.Equal(legacy.Name, stored.Name)
+
+	var accountID int64
+	s.Require().NoError(scanSingleRow(s.ctx, s.tx, "INSERT INTO accounts (name, platform, type) VALUES ($1, $2, $3) RETURNING id",
+		[]any{"legacy", service.PlatformAntigravity, service.AccountTypeOAuth}, &accountID))
+	s.Require().NoError(s.repo.BindAccountsToGroup(s.ctx, legacy.ID, []int64{accountID}))
+	bound, err := s.repo.ListActiveByPlatform(s.ctx, legacy.Platform)
+	s.Require().NoError(err)
+	s.Require().Len(bound, 1)
+	s.Equal(legacy.ID, bound[0].ID)
+}
+
 func (s *GroupRepoSuite) TestListActive() {
 	baseGroups, err := s.repo.ListActive(s.ctx)
 	s.Require().NoError(err, "ListActive base")

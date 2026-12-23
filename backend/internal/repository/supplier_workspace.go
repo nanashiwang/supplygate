@@ -23,7 +23,7 @@ func (r *supplierRepository) Workload(ctx context.Context, supplierID int64) (*s
 	result := &service.SupplierWorkload{ObservedAt: now, Timezone: timezone.Name()}
 	// Return a stable set of rows even before a supplier adds their first account.
 	loads := make(map[string]*service.SupplierPlatformLoad)
-	for _, platform := range []string{service.PlatformAntigravity, service.PlatformAnthropic, service.PlatformOpenAI, service.PlatformGemini} {
+	for _, platform := range service.SupplierPlatforms() {
 		result.Platforms = append(result.Platforms, service.SupplierPlatformLoad{Platform: platform})
 	}
 	for i := range result.Platforms {

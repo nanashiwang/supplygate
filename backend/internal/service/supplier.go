@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
@@ -42,11 +41,10 @@ var (
 	ErrSupplierSettlementLocked    = infraerrors.Conflict("SUPPLIER_SETTLEMENT_LOCKED", "supplier settlement statement cannot be modified")
 )
 
-var supplierMarketplacePlatforms = []string{
-	PlatformAnthropic,
-	PlatformOpenAI,
-	PlatformGemini,
-	PlatformAntigravity,
+// SupplierPlatforms lists the platforms offered in the supplier workspace.
+// Historical accounts and usage may belong to other gateway platforms.
+func SupplierPlatforms() []string {
+	return []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini}
 }
 
 type SupplierProfile struct {
@@ -573,13 +571,6 @@ func (s *SupplierService) ListDefaultModels(platform string, accountType string)
 	case PlatformGemini:
 		models := make([]string, 0, len(geminicli.DefaultModels))
 		for _, model := range geminicli.DefaultModels {
-			models = append(models, model.ID)
-		}
-		return models, nil
-	case PlatformAntigravity:
-		defaultModels := antigravity.DefaultModels()
-		models := make([]string, 0, len(defaultModels))
-		for _, model := range defaultModels {
 			models = append(models, model.ID)
 		}
 		return models, nil
@@ -1222,11 +1213,6 @@ func requiredCredentialKeys(platform string, accountType string, credentials map
 		default:
 			return nil, supplierAccountInvalid("unsupported gemini account type")
 		}
-	case PlatformAntigravity:
-		if strings.TrimSpace(accountType) != AccountTypeOAuth {
-			return nil, supplierAccountInvalid("unsupported antigravity account type")
-		}
-		return []string{"access_token"}, nil
 	default:
 		return nil, supplierAccountInvalid("unsupported account platform")
 	}
@@ -1676,8 +1662,6 @@ func supplierMarketplacePlatformLabel(platform string) string {
 		return "OpenAI"
 	case PlatformGemini:
 		return "Gemini"
-	case PlatformAntigravity:
-		return "Antigravity"
 	default:
 		return strings.TrimSpace(platform)
 	}
@@ -1701,7 +1685,8 @@ func (s *SupplierService) ensureSupplierMarketplaceGroups(ctx context.Context, p
 		return err
 	}
 
-	existingByPlatform := make(map[string]struct{}, len(supplierMarketplacePlatforms))
+	platforms := SupplierPlatforms()
+	existingByPlatform := make(map[string]struct{}, len(platforms))
 	for i := range groups {
 		group := groups[i]
 		if group.SupplierProfileID == nil || *group.SupplierProfileID != profile.ID {
@@ -1713,7 +1698,7 @@ func (s *SupplierService) ensureSupplierMarketplaceGroups(ctx context.Context, p
 		existingByPlatform[group.Platform] = struct{}{}
 	}
 
-	for _, platform := range supplierMarketplacePlatforms {
+	for _, platform := range platforms {
 		if _, ok := existingByPlatform[platform]; ok {
 			continue
 		}

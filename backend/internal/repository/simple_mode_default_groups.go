@@ -39,11 +39,6 @@ var defaultGroupSpecs = []defaultGroupSpec{
 		platform:             service.PlatformGemini,
 		supportedModelScopes: []string{"claude", "gemini_text", "gemini_image"},
 	},
-	{
-		name:                 "Antigravity 系列-余额",
-		platform:             service.PlatformAntigravity,
-		supportedModelScopes: []string{"gemini_text", "gemini_image", "claude"},
-	},
 }
 
 func ensureDefaultGroups(ctx context.Context, client *dbent.Client) error {

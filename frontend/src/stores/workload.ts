@@ -1,14 +1,8 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { AccountPlatform } from '@/types'
+import { isSelectablePlatform, platforms } from '@/constants/platforms'
 import { supplierAPI, type PlatformLoad, type Workload } from '@/api/supplier'
-
-export const platforms = [
-  { id: 'antigravity', name: 'Antigravity', color: '#3898ff' },
-  { id: 'anthropic', name: 'Claude', color: '#e17e5e' },
-  { id: 'openai', name: 'OpenAI', color: 'currentColor' },
-  { id: 'gemini', name: 'Gemini', color: '#6875ea' }
-] as const
 
 export function platformName(id: string) {
   return platforms.find(p => p.id === id)?.name ?? id
@@ -45,7 +39,8 @@ export const useWorkloadStore = defineStore('supplier-workload', () => {
     try {
       const result = await supplierAPI.workload(controller.signal)
       if (request === controller) {
-        data.value = result
+        // Older servers can still return retired rows. Keep the original usage totals.
+        data.value = { ...result, platforms: result.platforms.filter(row => isSelectablePlatform(row.platform)) }
         failed.value = false
       }
     } catch {

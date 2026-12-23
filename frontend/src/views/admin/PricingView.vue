@@ -46,7 +46,7 @@
                     <option value="openai">OpenAI</option>
                     <option value="anthropic">Claude</option>
                     <option value="gemini">Gemini</option>
-                    <option value="antigravity">Antigravity</option>
+                    <option v-if="row.platform === 'antigravity'" value="antigravity" disabled>Antigravity</option>
                   </select>
                 </td>
                 <td class="px-3 py-2.5">

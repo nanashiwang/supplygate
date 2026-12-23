@@ -17,7 +17,7 @@
         </div>
         <div class="relative">
           <div class="flex flex-wrap items-center gap-2">
-            <span v-for="item in services" :key="item.id" class="workspace-chip">
+            <span v-for="item in platforms" :key="item.id" class="workspace-chip">
               <PlatformIcon :platform="item.id" :style="{ color: item.color }" />{{ item.name }}
             </span>
           </div>
@@ -60,7 +60,7 @@ import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Activity, ArrowRight, ArrowUpRight, ChartColumn, ChartNoAxesCombined, Database, KeyRound, ListChecks, MessageSquareText, ReceiptText } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
-import { platforms } from '@/stores/workload'
+import { platforms } from '@/constants/platforms'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import PublicHeader from '@/components/layout/PublicHeader.vue'
 
@@ -68,7 +68,6 @@ const auth = useAuthStore()
 const app = useAppStore()
 const { t } = useI18n()
 const branded = computed(() => app.siteName === '星池' && !app.siteLogo)
-const services = platforms.filter(item => item.id !== 'antigravity')
 const homeContent = computed(() => app.cachedPublicSettings?.home_content?.trim() || '')
 const isHomeContentUrl = computed(() => /^https?:\/\//i.test(homeContent.value))
 const subtitle = computed(() => {

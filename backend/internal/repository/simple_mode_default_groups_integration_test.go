@@ -46,7 +46,9 @@ func TestEnsureDefaultGroups_CreatesMissingDefaults(t *testing.T) {
 	assertGroup("GPT 系列-余额", service.PlatformOpenAI, true)
 	assertGroup("Claude 系列-余额", service.PlatformAnthropic, false)
 	assertGroup("Gemini 系列-余额", service.PlatformGemini, false)
-	assertGroup("Antigravity 系列-余额", service.PlatformAntigravity, false)
+	exists, err := client.Group.Query().Where(group.PlatformEQ(service.PlatformAntigravity)).Exist(seedCtx)
+	require.NoError(t, err)
+	require.False(t, exists)
 
 	openAIGroup, err := client.Group.Query().Where(group.NameEQ("GPT 系列-余额"), group.DeletedAtIsNil()).Only(seedCtx)
 	require.NoError(t, err)

@@ -58,7 +58,7 @@
                 <span>{{ t('monitor.perTpm') }}<b>{{ row.available ? compact(row.tpm / row.available) : '—' }}</b></span>
               </span>
             </button>
-            <button class="workspace-box platform-load bg-gray-50 dark:bg-dark-900 md:col-span-2" :aria-pressed="!focus" @click="selectTrend(load.data.total)">
+            <button class="workspace-box platform-load bg-gray-50 dark:bg-dark-900" :aria-pressed="!focus" @click="selectTrend(load.data.total)">
               <strong class="text-sm">{{ t('workspace.total') }}</strong>
               <span class="readings">
                 <span>RPM<b>{{ formatRate(load.data.total.rpm) }}</b></span>

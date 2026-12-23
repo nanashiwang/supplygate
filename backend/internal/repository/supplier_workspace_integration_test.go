@@ -89,7 +89,11 @@ func TestSupplierWorkspaceOwnPoolLoadAndSettlement(t *testing.T) {
 	require.NoError(t, err)
 	snapshot, err := repo.Workload(ctx, supplierID)
 	require.NoError(t, err)
-	require.Len(t, snapshot.Platforms, 4)
+	var platforms []string
+	for _, row := range snapshot.Platforms {
+		platforms = append(platforms, row.Platform)
+	}
+	require.Equal(t, []string{"anthropic", "openai", "gemini"}, platforms)
 	require.Equal(t, int64(2), snapshot.Total.Accounts)
 	require.Equal(t, int64(1), snapshot.Total.Available)
 	require.Equal(t, int64(1), snapshot.Total.Limited)

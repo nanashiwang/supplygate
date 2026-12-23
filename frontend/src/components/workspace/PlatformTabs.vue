@@ -19,7 +19,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
-import { platforms, useWorkloadStore } from '@/stores/workload'
+import { platforms } from '@/constants/platforms'
+import { useWorkloadStore } from '@/stores/workload'
 
 const { t } = useI18n()
 const load = useWorkloadStore()

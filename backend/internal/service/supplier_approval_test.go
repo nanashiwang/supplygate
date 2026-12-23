@@ -152,7 +152,7 @@ func TestReviewProfile_ApprovedEnsuresMarketplaceGroups(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, SupplierStatusApproved, profile.Status)
-	require.Len(t, groupRepo.created, 3)
+	require.Len(t, groupRepo.created, 2)
 
 	createdByPlatform := make(map[string]Group, len(groupRepo.created))
 	for _, group := range groupRepo.created {
@@ -166,8 +166,21 @@ func TestReviewProfile_ApprovedEnsuresMarketplaceGroups(t *testing.T) {
 	}
 	require.Equal(t, "Acme Anthropic", createdByPlatform[PlatformAnthropic].Name)
 	require.Equal(t, "Acme Gemini", createdByPlatform[PlatformGemini].Name)
-	require.Equal(t, "Acme Antigravity", createdByPlatform[PlatformAntigravity].Name)
+	require.NotContains(t, createdByPlatform, PlatformAntigravity)
 	require.NotContains(t, createdByPlatform, PlatformOpenAI)
+}
+
+func TestSupplierPlatformChoices(t *testing.T) {
+	s := &SupplierService{}
+	for _, platform := range []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini} {
+		models, err := s.ListDefaultModels(platform, AccountTypeAPIKey)
+		require.NoError(t, err)
+		require.NotEmpty(t, models)
+	}
+	_, err := s.ListDefaultModels(PlatformAntigravity, AccountTypeOAuth)
+	require.ErrorIs(t, err, ErrSupplierAccountInvalid)
+	_, err = requiredCredentialKeys(PlatformAntigravity, AccountTypeOAuth, nil)
+	require.ErrorIs(t, err, ErrSupplierAccountInvalid)
 }
 
 var _ SupplierAccountRepository = (*supplierApprovalAccountRepo)(nil)

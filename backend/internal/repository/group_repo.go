@@ -227,8 +227,22 @@ func (r *groupRepository) List(ctx context.Context, params pagination.Pagination
 	return r.ListWithFilters(ctx, params, "", "", "", nil)
 }
 
+// Earlier installations seeded this empty pool. Keep existing bindings and
+// direct lookups intact, but don't offer the unused default in group pickers.
+func (r *groupRepository) listedGroups() *dbent.GroupQuery {
+	return r.client.Group.Query().Where(group.Not(group.And(
+		group.PlatformEQ(service.PlatformAntigravity),
+		group.NameEQ("Antigravity 系列-余额"),
+		group.SubscriptionTypeEQ(service.SubscriptionTypeStandard),
+		group.IsExclusiveEQ(false),
+		group.SupplierProfileIDIsNil(),
+		group.Not(group.HasAccountGroups()),
+		group.Not(group.HasAPIKeys()),
+	)))
+}
+
 func (r *groupRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, status, search string, isExclusive *bool) ([]service.Group, *pagination.PaginationResult, error) {
-	q := r.client.Group.Query()
+	q := r.listedGroups()
 
 	if platform != "" {
 		q = q.Where(group.PlatformEQ(platform))
@@ -387,7 +401,7 @@ func groupListOrder(params pagination.PaginationParams) []func(*entsql.Selector)
 }
 
 func (r *groupRepository) ListActive(ctx context.Context) ([]service.Group, error) {
-	groups, err := r.client.Group.Query().
+	groups, err := r.listedGroups().
 		Where(group.StatusEQ(service.StatusActive)).
 		Order(dbent.Asc(group.FieldSortOrder), dbent.Asc(group.FieldID)).
 		All(ctx)
@@ -417,7 +431,7 @@ func (r *groupRepository) ListActive(ctx context.Context) ([]service.Group, erro
 }
 
 func (r *groupRepository) ListActiveByPlatform(ctx context.Context, platform string) ([]service.Group, error) {
-	groups, err := r.client.Group.Query().
+	groups, err := r.listedGroups().
 		Where(group.StatusEQ(service.StatusActive), group.PlatformEQ(platform)).
 		Order(dbent.Asc(group.FieldSortOrder), dbent.Asc(group.FieldID)).
 		All(ctx)

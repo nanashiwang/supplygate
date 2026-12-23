@@ -233,7 +233,7 @@
               <label class="input-label mb-0">{{ t('admin.channels.form.platformConfig', '平台配置') }}</label>
               <div class="flex flex-wrap gap-2">
                 <label
-                  v-for="p in platformOrder"
+                  v-for="p in selectablePlatforms"
                   :key="p"
                   class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors"
                   :class="activePlatforms.includes(p)
@@ -602,6 +602,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isSelectablePlatform } from '@/constants/platforms'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
@@ -735,6 +736,10 @@ let abortController: AbortController | null = null
 
 // ── Platform config ──
 const platformOrder: GroupPlatform[] = ['anthropic', 'openai', 'gemini', 'antigravity']
+// Keep saved sections when editing an older channel, even if no longer offered.
+const selectablePlatforms = computed(() =>
+  platformOrder.filter(p => isSelectablePlatform(p) || form.platforms.some(section => section.platform === p))
+)
 
 // ── Helpers ──
 function formatDate(value: string): string {
