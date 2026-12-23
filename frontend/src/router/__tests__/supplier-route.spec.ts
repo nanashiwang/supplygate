@@ -62,7 +62,7 @@ describe('supplier routes', () => {
   it('offers the whole workspace without a separate supplier application', async () => {
     const { default: router } = await import('@/router')
     for (const path of ['/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
-      '/supplier/settlements', '/tickets']) {
+      '/supplier/settlements', '/supplier/withdrawals', '/supplier/balance', '/tickets']) {
       const route = router.resolve(path)
       expect(route.meta.requiresAuth).toBe(true)
       expect(route.meta.requiresAdmin).not.toBe(true)

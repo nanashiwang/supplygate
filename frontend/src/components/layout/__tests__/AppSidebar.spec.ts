@@ -100,11 +100,12 @@ describe('AppSidebar supplier registration navigation', () => {
     expect(componentSource).not.toContain('供应商入驻')
   })
 
-  it('keeps the platform example separate from the six contribution pages and buyer tools', async () => {
+  it('groups statements, withdrawals, and balance details under the Finance module', async () => {
     const sidebar = await renderSidebar('user')
+    expect(sidebar.text()).toContain('财务')
     expect(sidebar.findAll('nav a').map(link => link.attributes('href'))).toEqual([
       '/platform-usage', '/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
-      '/supplier/settlements', '/tickets'
+      '/supplier/settlements', '/supplier/withdrawals', '/supplier/balance', '/tickets'
     ])
     sidebar.unmount()
   })

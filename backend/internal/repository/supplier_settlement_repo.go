@@ -15,6 +15,11 @@ import (
 
 const supplierSettlementStatementColumns = `
 	s.id, s.supplier_id, s.period_start, s.period_end, s.status,
+	COALESCE(NULLIF(s.official_amount, 0), CASE WHEN s.request_count > 0 THEN (
+		SELECT COALESCE(SUM(` + supplierOfficialCostExpr + `), 0)
+		FROM usage_logs u
+		WHERE u.supplier_id = s.supplier_id AND u.created_at >= s.period_start AND u.created_at < s.period_end
+	) ELSE 0 END),
 	s.usage_amount, s.adjustment_amount, s.adjustment_reason, s.payable_amount,
 	s.request_count, s.input_tokens, s.output_tokens, s.total_tokens,
 	s.created_by, s.confirmed_by, s.confirmed_at, s.paid_by, s.paid_at, s.voided_by, s.voided_at,
@@ -126,18 +131,20 @@ func (r *supplierRepository) UpsertDraftSettlementStatement(ctx context.Context,
 	err := scanSingleRow(ctx, r.sql, `
 		WITH agg AS (
 			SELECT
+				COALESCE(SUM(`+supplierOfficialCostExpr+`), 0) AS official_amount,
 				COALESCE(SUM(`+supplierSettlementCostExpr+`), 0) AS usage_amount,
 				COUNT(*) AS request_count,
-				COALESCE(SUM(input_tokens), 0) AS input_tokens,
-				COALESCE(SUM(output_tokens), 0) AS output_tokens,
-				COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS total_tokens
-			FROM usage_logs
-			WHERE supplier_id = $1 AND created_at >= $2 AND created_at < $3
-			HAVING COUNT(*) FILTER (WHERE supplier_pricing->>'source' = 'pending') = 0
+				COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+				COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+				COALESCE(SUM(u.input_tokens + u.output_tokens + u.cache_creation_tokens + u.cache_read_tokens), 0) AS total_tokens
+			FROM usage_logs u
+			WHERE u.supplier_id = $1 AND u.created_at >= $2 AND u.created_at < $3
+			HAVING COUNT(*) FILTER (WHERE u.supplier_pricing->>'source' = 'pending') = 0
 		),
 		updated AS (
 			UPDATE supplier_settlement_statements s
-			SET usage_amount = agg.usage_amount,
+			SET official_amount = agg.official_amount,
+				usage_amount = agg.usage_amount,
 				adjustment_amount = 0,
 				adjustment_reason = '',
 				payable_amount = agg.usage_amount,
@@ -152,10 +159,10 @@ func (r *supplierRepository) UpsertDraftSettlementStatement(ctx context.Context,
 		),
 		inserted AS (
 			INSERT INTO supplier_settlement_statements (
-				supplier_id, period_start, period_end, status, usage_amount, adjustment_amount,
+				supplier_id, period_start, period_end, status, official_amount, usage_amount, adjustment_amount,
 				adjustment_reason, payable_amount, request_count, input_tokens, output_tokens, total_tokens, created_by
 			)
-			SELECT $1, $2, $3, $6, agg.usage_amount, 0, '', agg.usage_amount,
+			SELECT $1, $2, $3, $6, agg.official_amount, agg.usage_amount, 0, '', agg.usage_amount,
 				agg.request_count, agg.input_tokens, agg.output_tokens, agg.total_tokens, $4
 			FROM agg
 			WHERE $5 = 0
@@ -386,6 +393,7 @@ func scanSupplierSettlementStatement(scanner supplierSettlementScanner) (*servic
 		&item.PeriodStart,
 		&item.PeriodEnd,
 		&item.Status,
+		&item.OfficialAmount,
 		&item.UsageAmount,
 		&item.AdjustmentAmount,
 		&item.AdjustmentReason,

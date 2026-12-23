@@ -74,9 +74,9 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database,
-  KeyRound, Layers, ListChecks, MessageSquareText, ReceiptText, Server,
-  Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
+  Activity, ArrowLeftRight, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database,
+  KeyRound, Layers, ListChecks, MessageSquareText, ReceiptText, ScrollText, Server,
+  Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, Wallet, X
 } from '@lucide/vue'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
@@ -123,7 +123,7 @@ const sidebarCollapsed = computed(() => !isMobile.value && appStore.sidebarColla
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 
-const expandedGroups = ref<Set<string>>(new Set())
+const expandedGroups = ref<Set<string>>(new Set(['/supplier/finance']))
 
 // Public-settings flags go through the registry in utils/featureFlags.ts,
 // which handles the opt-in vs opt-out fallback when settings haven't loaded
@@ -142,7 +142,16 @@ const supplierNavItems = computed((): NavItem[] => [
   { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
   { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
   { path: '/supplier/usage', label: t('workspace.usage'), icon: ChartColumn },
-  { path: '/supplier/settlements', label: t('workspace.bills'), icon: ReceiptText },
+  {
+    path: '/supplier/finance',
+    label: t('workspace.finance'),
+    icon: Wallet,
+    children: [
+      { path: '/supplier/settlements', label: t('workspace.financeStatements'), icon: ReceiptText },
+      { path: '/supplier/withdrawals', label: t('workspace.financeWithdrawals'), icon: ArrowLeftRight },
+      { path: '/supplier/balance', label: t('workspace.financeBalance'), icon: ScrollText }
+    ]
+  },
   { path: '/tickets', label: t('workspace.tickets'), icon: MessageSquareText }
 ])
 
@@ -283,7 +292,7 @@ watch(isAdmin, (active) => { if (active) void adminSettingsStore.fetch() }, { im
 watch(isMobile, () => closeMobile())
 watch(() => route.path, () => {
   closeMobile()
-  for (const item of isAdmin.value ? adminNavItems.value : []) {
+  for (const item of isAdmin.value ? adminNavItems.value : supplierNavItems.value) {
     if (isGroupActive(item)) expandedGroups.value.add(item.path)
   }
 }, { immediate: true })

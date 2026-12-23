@@ -4,11 +4,27 @@
       <div class="workspace-heading">
         <div>
           <h1>月度对账</h1>
-          <p class="mt-1">按供给用户和自然月核对跑量。确认账单后，用户就能看到应付金额。</p>
+          <p class="mt-1">按供给用户和自然月核对跑量、审核提现申请与办理余额划转。</p>
         </div>
         <RouterLink :to="reportLink(selected?.user_id, month)" class="btn btn-secondary btn-sm"><ChartColumn />核对跑量</RouterLink>
       </div>
 
+      <div class="segment-group" role="tablist" aria-label="财务管理模块">
+        <button type="button" role="tab" :aria-selected="activeTab === 'statements'" :aria-pressed="activeTab === 'statements'" @click="activeTab = 'statements'">
+          结算单管理
+        </button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'withdrawals'" :aria-pressed="activeTab === 'withdrawals'" @click="activeTab = 'withdrawals'">
+          提现审核
+          <span v-if="pendingWithdrawals > 0" class="tab-badge">{{ pendingWithdrawals }}</span>
+        </button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'transfers'" :aria-pressed="activeTab === 'transfers'" @click="activeTab = 'transfers'">
+          余额划转
+        </button>
+      </div>
+
+      <AdminWithdrawalsPanel v-if="activeTab === 'withdrawals'" @update:pending="pendingWithdrawals = $event" />
+      <AdminBalanceTransfersPanel v-else-if="activeTab === 'transfers'" />
+      <template v-else>
       <div class="workspace-panel spectrum space-y-3">
         <div class="workspace-tools">
           <button class="btn btn-secondary select-provider" :disabled="resolving" @click="pick = true">
@@ -59,7 +75,8 @@
               <span v-if="item.received_at" class="workspace-caption">用户已确认到账</span>
               <span v-else-if="item.status === 'confirmed' && item.payout_requested_at" class="workspace-caption">用户已申请收款</span>
               <span class="workspace-caption">#{{ item.id }}</span>
-              <RouterLink class="workspace-tool ml-auto" :to="reportLink(item.supplier?.user_id, item.period_start.slice(0, 7))">核对跑量 <ArrowUpRight /></RouterLink>
+              <button type="button" class="workspace-tool ml-auto" @click="openAccounts(item)">账号明细</button>
+              <RouterLink class="workspace-tool" :to="reportLink(item.supplier?.user_id, item.period_start.slice(0, 7))">核对跑量 <ArrowUpRight /></RouterLink>
             </header>
             <div class="row">
               <div class="min-w-0">
@@ -98,8 +115,17 @@
         </div>
         <Pagination v-if="total > size" :page="page" :total="total" :page-size="size" :show-page-size-selector="false" @update:page="load" />
       </template>
+      </template>
     </div>
 
+    <FinanceAccountsModal
+      v-if="accountsModal.show"
+      :show="true"
+      :statement-id="accountsModal.statementId"
+      :statement-period="accountsModal.period"
+      admin
+      @close="accountsModal.show = false"
+    />
     <ProviderPicker v-if="pick" @pick="choose" @close="pick = false" />
     <StatementAction v-if="action" :action="action" :statement="target" :provider="selected"
       :month="target?.period_start.slice(0, 7) || month" :current-month="today.slice(0, 7)" @close="action = undefined" @done="done" />
@@ -114,6 +140,10 @@ import MetricCard from '@/components/workspace/MetricCard.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ProviderPicker from '@/components/admin/supply/ProviderPicker.vue'
 import StatementAction from '@/components/admin/supply/StatementAction.vue'
+import AdminWithdrawalsPanel from '@/components/admin/supply/AdminWithdrawalsPanel.vue'
+import AdminBalanceTransfersPanel from '@/components/admin/supply/AdminBalanceTransfersPanel.vue'
+import FinanceAccountsModal from '@/views/supplier/components/FinanceAccountsModal.vue'
+import { formatStatementPeriod, supplierFinanceAPI } from '@/api/supplierFinance'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { suppliersAPI, type SupplyProvider } from '@/api/admin/suppliers'
@@ -131,6 +161,18 @@ const statuses: Status[] = ['', ...totals, 'voided']
 const labels = { draft: '待确认', confirmed: '待付款', paid: '已付款', voided: '已作废' }
 const month = ref(/^\d{4}-(0[1-9]|1[0-2])$/.test(String(route.query.period_month)) ? String(route.query.period_month) : '')
 const status = ref<Status>(statuses.find(s => s === route.query.status) || '')
+const activeTab = ref<'statements' | 'withdrawals' | 'transfers'>(
+  route.query.tab === 'withdrawals' || route.query.tab === 'transfers' ? route.query.tab : 'statements'
+)
+const pendingWithdrawals = ref(0)
+const accountsModal = ref<{ show: boolean; statementId?: number; period?: string }>({ show: false })
+function openAccounts(item: SupplierSettlementStatement) {
+  accountsModal.value = {
+    show: true,
+    statementId: item.id,
+    period: formatStatementPeriod(item.period_start, item.period_end)
+  }
+}
 const selected = ref<SupplyProvider>()
 const resolving = ref(true)
 const invalidProvider = ref(false)
@@ -238,11 +280,28 @@ onMounted(async () => {
   } finally {
     resolving.value = false
   }
+  supplierFinanceAPI.adminListWithdrawals({ page: 1, page_size: 1, status: 'pending' })
+    .then(res => { pendingWithdrawals.value = res.pending_count ?? res.total ?? 0 })
+    .catch(() => {})
 })
 </script>
 
 <style scoped>
 .select-provider { max-width: 100%; }
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: #ef4444;
+}
 .month { width: 170px; min-width: 0; }
 .statements { display: grid; gap: 12px; font-variant-numeric: tabular-nums; font-size: 14px; }
 .statement, .empty { border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; }

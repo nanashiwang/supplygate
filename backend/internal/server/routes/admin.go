@@ -144,11 +144,25 @@ func registerSupplierAdminRoutes(admin *gin.RouterGroup, h *handler.Handlers, tr
 	supplierSettlementStatements := admin.Group("/supplier-settlement-statements")
 	{
 		supplierSettlementStatements.GET("", h.Admin.Supplier.ListSettlementStatements)
+		supplierSettlementStatements.GET("/:id/accounts", h.Admin.Supplier.StatementAccountBreakdown)
 		supplierSettlementStatements.POST("/generate", h.Admin.Supplier.GenerateSettlementStatement)
 		supplierSettlementStatements.POST("/:id/confirm", h.Admin.Supplier.ConfirmSettlementStatement)
 		supplierSettlementStatements.GET("/:id/payout", middleware.SecureSupplyTransport(trustedProxies), h.Admin.Supplier.GetPayout)
 		supplierSettlementStatements.POST("/:id/mark-paid", h.Admin.Supplier.MarkSettlementStatementPaid)
 		supplierSettlementStatements.POST("/:id/void", h.Admin.Supplier.VoidSettlementStatement)
+	}
+
+	supplierWithdrawals := admin.Group("/supplier-withdrawals")
+	{
+		supplierWithdrawals.GET("", h.Admin.Supplier.ListWithdrawals)
+		supplierWithdrawals.POST("/:id/mark-paid", h.Admin.Supplier.MarkWithdrawalPaid)
+		supplierWithdrawals.POST("/:id/reject", h.Admin.Supplier.RejectWithdrawal)
+	}
+
+	supplierBalanceTransfers := admin.Group("/supplier-balance-transfers")
+	{
+		supplierBalanceTransfers.GET("", h.Admin.Supplier.ListBalanceTransfers)
+		supplierBalanceTransfers.POST("", h.Admin.Supplier.CreateBalanceTransfer)
 	}
 }
 

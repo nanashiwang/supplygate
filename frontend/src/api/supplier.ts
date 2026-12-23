@@ -249,6 +249,7 @@ export interface SupplierSettlementStatement {
   period_start: string
   period_end: string
   status: SupplierSettlementStatus
+  official_amount?: number
   usage_amount: number
   adjustment_amount: number
   adjustment_reason?: string

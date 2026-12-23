@@ -1,239 +1,487 @@
 <template>
   <AppLayout>
-    <div class="workspace-report statements space-y-6">
+    <div class="workspace-report statements space-y-5">
       <div class="print-only">
-        <p>{{ app.siteName }} · {{ t('bills.summary') }} · {{ accountLabel(auth.user) }}</p>
+        <p>{{ app.siteName }} · {{ t('finance.statements.title') }} · {{ accountLabel(auth.user) }}</p>
         <div class="watermark" aria-hidden="true">{{ accountLabel(auth.user) }} · {{ t('bills.printLabel') }}</div>
       </div>
-      <WorkspaceHeading :title="t('workspace.bills')" :description="t('payout.subtitle')" />
-      <div class="no-print">
-        <div class="workspace-tools">
-          <div class="segment-group" role="group" :aria-label="t('bills.status')">
-            <button v-for="item in filters" :key="item" :aria-pressed="status === item" @click="status = item">
-              {{ t(item ? 'bills.' + item : 'common.all') }}
-            </button>
-          </div>
-          <div class="workspace-tools w-full sm:w-auto">
-            <input v-model="start" type="date" class="input" :aria-label="t('report.start')">
-            <span class="workspace-description">{{ t('report.to') }}</span>
-            <input v-model="end" type="date" class="input" :aria-label="t('report.end')">
-          </div>
-          <label class="workspace-search">
-            <Search />
-            <input v-model.trim="query" type="search" class="input" :aria-label="t('bills.search')" :placeholder="t('bills.search')">
-          </label>
-          <button v-if="hasFilters" class="workspace-tool" @click="reset">{{ t('bills.reset') }}</button>
-          <button class="btn btn-secondary ml-auto" :disabled="!filtered.length || loading || failed" @click="print">
-            <FileDown />{{ t('bills.print') }}
+
+      <div class="workspace-heading">
+        <div>
+          <h1>{{ t('finance.statements.title') }}</h1>
+          <p class="mt-1">{{ t('finance.statements.subtitle') }}</p>
+        </div>
+        <div class="workspace-tools no-print">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="!statements.length || loading || failed"
+            @click="print"
+          >
+            <Printer />{{ t('finance.statements.print') }}
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="loadAll">
+            <RefreshCw :class="{ 'animate-spin': loading }" />{{ t('finance.refresh') }}
           </button>
         </div>
-        <p v-if="invalidRange" role="alert" class="mt-2 text-sm text-red-600">{{ t('bills.rangeError') }}</p>
-        <p v-else class="workspace-caption mt-2">{{ t('bills.printHint') }}</p>
       </div>
-      <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
-      <EmptyState v-else-if="failed" :title="t('workspace.loadFailed')" :action-text="t('workspace.retry')" @action="loadStatements" />
-      <EmptyState v-else-if="!filtered.length" :icon="ReceiptText" :title="t(hasFilters ? 'workspace.noMatch' : 'bills.empty')" />
+
+      <div v-if="loading && !loaded" class="flex justify-center py-12">
+        <LoadingSpinner />
+      </div>
+      <EmptyState
+        v-else-if="failed"
+        :title="t('workspace.loadFailed')"
+        :action-text="t('workspace.retry')"
+        @action="loadAll"
+      />
       <template v-else>
-        <div class="workspace-grid three">
-          <MetricCard compact :label="t('bills.confirmed')" :value="formatAmount(summary.confirmed)" />
-          <MetricCard compact :label="t('bills.paid')" :value="formatAmount(summary.paid)" />
-          <MetricCard compact :label="t('bills.count')" :value="filtered.length" />
-        </div>
-        <div class="statement-list">
-          <article v-for="statement in filtered" :key="statement.id" class="statement">
-            <div class="flex items-center justify-between gap-2">
-              <h2 class="text-base font-semibold">
-                {{ statement.period_start.slice(0, 7) }} <span class="workspace-caption font-normal">#{{ statement.id }}</span>
-              </h2>
-              <span class="workspace-chip">
-                <i class="workspace-dot" :class="statement.status === 'paid' ? 'bg-emerald-500' : 'bg-amber-500'" />
-                {{ t('bills.' + statement.status) }}
-              </span>
+        <!-- Real-time Settlement Card -->
+        <section class="finance-card">
+          <header class="finance-card-head">
+            <h2>{{ t('finance.statements.realtimeTitle') }}</h2>
+            <span v-if="overview" class="workspace-caption tabular-nums">
+              {{ t('finance.statements.lastUpdated', { time: formatShortDateTime(overview.updated_at) }) }}
+            </span>
+          </header>
+          <div class="finance-card-body space-y-3">
+            <p class="finance-lead">{{ t('finance.statements.realtimeLead') }}</p>
+            <div class="overflow-x-auto">
+              <table class="finance-table w-full min-w-[640px] text-sm tabular-nums">
+                <thead>
+                  <tr>
+                    <th class="text-left">{{ t('finance.statements.colDate') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colCost') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colAccrued') }}</th>
+                    <th class="text-left">{{ t('finance.statements.colStatus') }}</th>
+                    <th class="text-left no-print">{{ t('finance.statements.colAction') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!overview?.realtime_days.length">
+                    <td colspan="5" class="py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+                      {{ t('finance.statements.realtimeEmpty') }}
+                    </td>
+                  </tr>
+                  <tr v-for="day in overview?.realtime_days" :key="day.date">
+                    <td class="font-medium">{{ day.date }}</td>
+                    <td class="text-right">{{ formatFinanceUSD(day.official_cost) }}</td>
+                    <td class="text-right font-semibold">{{ formatFinanceUSD(day.accrued_amount) }}</td>
+                    <td>
+                      <span class="finance-tag" :class="day.status === 'draft_pending' ? 'amber' : 'green'">
+                        {{ t(day.status === 'draft_pending' ? 'finance.statements.statusDraftPending' : 'finance.statements.statusAccrued') }}
+                      </span>
+                    </td>
+                    <td class="no-print">
+                      <button
+                        type="button"
+                        class="finance-link-btn"
+                        @click="openRealtimeAccounts(day.date)"
+                      >
+                        {{ t('finance.statements.accountDetails') }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <div class="workspace-caption mt-1">
-              {{ t('monitor.requestSummary', { count: formatCount(statement.request_count), tokens: formatCount(statement.total_tokens) }) }}
-            </div>
-            <dl class="my-4 grid grid-cols-2 gap-4 text-sm tabular-nums sm:grid-cols-4">
-              <div><dt>{{ t('bills.usage') }}</dt><dd>{{ formatAmount(statement.usage_amount) }}</dd></div>
-              <div><dt>{{ t('bills.adjustment') }}</dt><dd>{{ formatAmount(statement.adjustment_amount) }}</dd></div>
-              <div><dt>{{ t('bills.amount') }}</dt><dd class="font-semibold">{{ formatAmount(statement.payable_amount) }}</dd></div>
-              <div><dt>{{ t('bills.received') }}</dt><dd class="font-semibold">{{ formatAmount(statement.payment?.paid_amount ?? 0) }}</dd></div>
-            </dl>
-            <div class="workspace-caption space-y-1 border-t pt-3">
-              <p v-if="statement.adjustment_reason">{{ t('bills.note') }} · {{ statement.adjustment_reason }}</p>
-              <template v-if="statement.payment">
-                <p>{{ t('bills.payment') }} · {{ formatDateTime(statement.payment.paid_at) }}</p>
-                <p v-if="statement.payment.payment_reference">{{ t('bills.reference') }} · {{ statement.payment.payment_reference }}</p>
-                <p v-if="statement.payment.payment_note">{{ statement.payment.payment_note }}</p>
-              </template>
-              <p v-else>{{ t(statement.payout_requested_at ? 'payout.requested' : 'bills.waiting') }}</p>
-              <p v-if="statement.received_at">{{ t('payout.received') }} · {{ formatDateTime(statement.received_at) }}</p>
-            </div>
-            <div class="no-print mt-3 flex justify-end">
-              <button v-if="statement.status === 'confirmed' && !statement.payout_requested_at && statement.payable_amount > 0"
-                class="btn btn-primary btn-sm" @click="open(statement)">{{ t('payout.request') }}</button>
-              <button v-else-if="statement.status === 'paid' && statement.payment && !statement.received_at"
-                class="btn btn-secondary btn-sm" @click="open(statement)">{{ t('payout.acknowledge') }}</button>
-            </div>
-          </article>
-        </div>
-      </template>
-      <BaseDialog v-if="target" :show="true" :title="t(requesting ? 'payout.request' : 'payout.acknowledge')" width="narrow" @close="close">
-        <form id="payout-form" class="space-y-4 text-sm" autocomplete="off" @submit.prevent="submit">
-          <div class="flex items-center justify-between rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
-            <span>{{ target.period_start.slice(0, 7) }} · #{{ target.id }}</span>
-            <strong>{{ priceUSD(target.payment?.paid_amount ?? target.payable_amount) }}</strong>
           </div>
-          <fieldset v-if="requesting" class="space-y-3" :disabled="saving">
-            <label class="block">{{ t('payout.method') }}
-              <select v-model="payout.method" class="input mt-1">
-                <option value="contact">{{ t('payout.contact') }}</option>
-                <option value="paypal">PayPal</option><option value="wise">Wise</option>
-              </select>
-            </label>
-            <label class="block">{{ t('payout.recipient') }}
-              <input v-model.trim="payout.recipient" class="input mt-1" maxlength="80" required>
-            </label>
-            <label class="block">{{ t('payout.email') }}
-              <input v-model.trim="payout.email" type="email" class="input mt-1" maxlength="254" required>
-            </label>
-            <p class="workspace-caption leading-5">{{ t('payout.note') }}</p>
-            <label class="flex items-center gap-2"><input v-model="reviewed" type="checkbox" class="rounded" required>{{ t('payout.review') }}</label>
-          </fieldset>
-          <p v-else>{{ t('payout.paid') }}</p>
-          <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
-        </form>
-        <template #footer>
-          <button class="btn btn-secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</button>
-          <button class="btn btn-primary" form="payout-form" type="submit" :disabled="saving || (requesting && !reviewed)">
-            {{ t(requesting ? 'payout.request' : 'payout.acknowledge') }}
-          </button>
-        </template>
-      </BaseDialog>
+        </section>
+
+        <!-- Withdrawable Balance Stat Card + Formula -->
+        <section class="space-y-3">
+          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div class="finance-stat-card">
+              <div class="finance-stat-head">
+                <span class="finance-stat-title">{{ t('finance.withdrawableBalance') }}</span>
+                <div class="no-print flex items-center gap-3">
+                  <RouterLink to="/supplier/balance" class="finance-link">
+                    {{ t('finance.viewBalanceDetails') }}
+                  </RouterLink>
+                  <RouterLink to="/supplier/withdrawals" class="finance-link">
+                    {{ t('finance.goWithdraw') }}
+                  </RouterLink>
+                </div>
+              </div>
+              <div class="finance-stat-value tabular-nums">
+                {{ formatFinanceUSD(overview?.withdrawable_balance ?? 0) }}
+              </div>
+              <div class="finance-stat-foot">
+                {{ (overview?.withdrawable_balance ?? 0) > 0 ? t('finance.flooredToCent') : t('finance.noWithdrawableBalance') }}
+              </div>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <p class="finance-formula">{{ t('finance.statements.formulaLine1') }}</p>
+            <p class="finance-formula">{{ t('finance.statements.formulaLine2') }}</p>
+          </div>
+        </section>
+
+        <!-- Settlement Statements History Card -->
+        <section class="finance-card">
+          <header class="finance-card-head">
+            <h2>{{ t('finance.statements.listTitle') }}</h2>
+            <span class="workspace-caption tabular-nums">
+              {{ t('finance.statements.totalRecords', { total }) }}
+            </span>
+          </header>
+          <div class="finance-card-body space-y-4">
+            <div class="overflow-x-auto">
+              <table class="finance-table w-full min-w-[920px] text-sm tabular-nums">
+                <thead>
+                  <tr>
+                    <th class="text-left">{{ t('finance.statements.colId') }}</th>
+                    <th class="text-left">{{ t('finance.statements.colCreatedAt') }}</th>
+                    <th class="text-left">{{ t('finance.statements.colPeriod') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colCost') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colEarned') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colAdjustment') }}</th>
+                    <th class="text-right">{{ t('finance.statements.colSettledAmount') }}</th>
+                    <th class="text-left">{{ t('finance.statements.colStatus') }}</th>
+                    <th class="text-left no-print">{{ t('finance.statements.colAction') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!statements.length">
+                    <td colspan="9" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">
+                      {{ t('finance.statements.empty') }}
+                    </td>
+                  </tr>
+                  <tr v-for="st in statements" :key="st.id">
+                    <td class="font-medium">#{{ st.id }}</td>
+                    <td>{{ formatShortDateTime(st.created_at) }}</td>
+                    <td>{{ formatStatementPeriod(st.period_start, st.period_end) }}</td>
+                    <td class="text-right">{{ formatFinanceUSD(st.official_amount ?? st.usage_amount) }}</td>
+                    <td class="text-right">{{ formatFinanceUSD(st.usage_amount) }}</td>
+                    <td class="text-right">
+                      <template v-if="Math.abs(st.adjustment_amount) >= 0.00005">
+                        <span
+                          :class="st.adjustment_amount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'"
+                          :title="st.adjustment_reason || undefined"
+                        >
+                          {{ formatSignedFinanceUSD(st.adjustment_amount) }}
+                        </span>
+                        <div v-if="st.adjustment_reason" class="workspace-caption max-w-[160px] truncate" :title="st.adjustment_reason">
+                          {{ st.adjustment_reason }}
+                        </div>
+                      </template>
+                      <span v-else class="workspace-caption">—</span>
+                    </td>
+                    <td class="text-right font-semibold">{{ formatFinanceUSD(st.payable_amount) }}</td>
+                    <td>
+                      <span class="finance-tag green">
+                        {{ t(st.status === 'paid' ? 'finance.statements.statusPaid' : 'finance.statements.statusConfirmed') }}
+                      </span>
+                    </td>
+                    <td class="no-print">
+                      <button
+                        type="button"
+                        class="finance-link-btn"
+                        @click="openStatementAccounts(st)"
+                      >
+                        {{ t('finance.statements.accountDetails') }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination
+              v-if="total > pageSize"
+              class="no-print"
+              :page="page"
+              :total="total"
+              :page-size="pageSize"
+              :show-page-size-selector="false"
+              @update:page="loadPage"
+            />
+          </div>
+        </section>
+      </template>
+
+      <FinanceAccountsModal
+        v-if="accountModal.show"
+        :show="true"
+        :date="accountModal.date"
+        :statement-id="accountModal.statementId"
+        :statement-period="accountModal.statementPeriod"
+        @close="accountModal.show = false"
+      />
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { accountLabel } from '@/utils/loginName'
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileDown, ReceiptText, Search } from '@lucide/vue'
+import { Printer, RefreshCw } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
-import { formatAmount, formatCount } from '@/utils/supplierReport'
-import { formatDateTime } from '@/utils/format'
+import { accountLabel } from '@/utils/loginName'
 import { supplierAPI, type SupplierSettlementStatement } from '@/api/supplier'
-import BaseDialog from '@/components/common/BaseDialog.vue'
-import { priceUSD, supplyCatalogAPI, type SupplyPayout } from '@/api/supplyCatalog'
+import {
+  formatFinanceUSD,
+  formatShortDateTime,
+  formatSignedFinanceUSD,
+  formatStatementPeriod,
+  supplierFinanceAPI,
+  type SupplierFinanceOverview
+} from '@/api/supplierFinance'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import MetricCard from '@/components/workspace/MetricCard.vue'
-import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
+import Pagination from '@/components/common/Pagination.vue'
+import FinanceAccountsModal from './components/FinanceAccountsModal.vue'
 
 const { t } = useI18n()
 const app = useAppStore()
 const auth = useAuthStore()
+
 const loading = ref(true)
+const loaded = ref(false)
 const failed = ref(false)
+const overview = ref<SupplierFinanceOverview | null>(null)
 const statements = ref<SupplierSettlementStatement[]>([])
-const filters = ['', 'confirmed', 'paid'] as const
-const status = ref<typeof filters[number]>('')
-const start = ref('')
-const end = ref('')
-const query = ref('')
-const hasFilters = computed(() => Boolean(status.value || start.value || end.value || query.value))
-const invalidRange = computed(() => end.value && start.value > end.value)
-function reset() {
-  status.value = start.value = end.value = query.value = ''
+const page = ref(1)
+const pageSize = 20
+const total = ref(0)
+
+const accountModal = ref<{
+  show: boolean
+  date?: string
+  statementId?: number
+  statementPeriod?: string
+}>({ show: false })
+
+function openRealtimeAccounts(date: string) {
+  accountModal.value = { show: true, date }
 }
-const filtered = computed(() => statements.value.filter(item => {
-  if (invalidRange.value || (status.value && status.value !== item.status)) return false
-  // Bill periods use an exclusive end. Include each period touched by the selected days.
-  if (start.value && item.period_end.slice(0, 10) <= start.value) return false
-  if (end.value && item.period_start.slice(0, 10) > end.value) return false
-  const fields = [item.period_start.slice(0, 7), '#' + item.id, item.payment?.payment_reference]
-  return !query.value || fields.some(value => value?.toLowerCase().includes(query.value.toLowerCase()))
-}))
-const summary = computed(() => filtered.value.reduce((sum, item) => {
-  if (item.status === 'confirmed') sum.confirmed += item.payable_amount
-  if (item.status === 'paid') sum.paid += item.payment?.paid_amount ?? 0
-  return sum
-}, { confirmed: 0, paid: 0 }))
-const target = ref<SupplierSettlementStatement>()
-const requesting = computed(() => target.value?.status === 'confirmed')
-const saving = ref(false)
-const error = ref('')
-const reviewed = ref(false)
-const payout = ref<SupplyPayout>({ method: 'contact', recipient: '', email: '' })
-watch(payout, () => { reviewed.value = false }, { deep: true })
-function close() {
-  if (saving.value) return
-  target.value = undefined
-  payout.value = { method: 'contact', recipient: '', email: '' }
-  reviewed.value = false
-  error.value = ''
+
+function openStatementAccounts(st: SupplierSettlementStatement) {
+  accountModal.value = {
+    show: true,
+    statementId: st.id,
+    statementPeriod: formatStatementPeriod(st.period_start, st.period_end)
+  }
 }
-function open(statement: SupplierSettlementStatement) {
-  close()
-  target.value = statement
-}
-async function submit() {
-  if (saving.value || !target.value || (requesting.value && !reviewed.value)) return
-  saving.value = true
-  error.value = ''
-  try {
-    if (requesting.value) await supplyCatalogAPI.requestPayout(target.value.id, payout.value)
-    else await supplyCatalogAPI.acknowledge(target.value.id)
-    app.showSuccess(t(requesting.value ? 'payout.saved' : 'payout.received'))
-    saving.value = false
-    close()
-    await loadStatements()
-  } catch {
-    error.value = t('payout.failed')
-  } finally { saving.value = false }
-}
+
 function print() {
-  if (filtered.value.length && !loading.value && !failed.value) window.print()
+  if (statements.value.length && !loading.value && !failed.value) window.print()
 }
-async function loadStatements() {
+
+async function loadPage(nextPage = 1) {
   loading.value = true
   failed.value = false
+  page.value = nextPage
   try {
-    const first = await supplierAPI.listSettlementStatements(1, 100)
-    const items = first.items.slice()
-    for (let page = 2; page <= first.pages; page++) {
-      const data = await supplierAPI.listSettlementStatements(page, 100)
-      items.push(...data.items)
-    }
-    statements.value = items.filter(item => item.status === 'confirmed' || item.status === 'paid')
+    const res = await supplierAPI.listSettlementStatements(nextPage, pageSize)
+    statements.value = res.items.filter(item => item.status === 'confirmed' || item.status === 'paid')
+    total.value = res.total
   } catch {
     failed.value = true
   } finally {
     loading.value = false
   }
 }
-onMounted(loadStatements)
+
+async function loadAll() {
+  loading.value = true
+  failed.value = false
+  try {
+    const [ov, res] = await Promise.all([
+      supplierFinanceAPI.overview(),
+      supplierAPI.listSettlementStatements(page.value, pageSize)
+    ])
+    overview.value = ov
+    statements.value = res.items.filter(item => item.status === 'confirmed' || item.status === 'paid')
+    total.value = res.total
+    loaded.value = true
+  } catch {
+    failed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadAll()
+})
 </script>
 
 <style scoped>
-.statement-list { display: grid; gap: 12px; }
-.statement { border: 1px solid var(--line); padding: 20px 24px; border-radius: 14px; overflow-wrap: anywhere; }
-.statement dt { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
-.print-only { display: none; }
-@media (max-width: 639px) { .statement { padding: 14px; } }
-@media print {
-  .print-only { display: block; font-size: 12px; }
-  .watermark { position: fixed; top: 40%; left: 0; right: 0; text-align: center; transform: rotate(-25deg); font-size: 28px; color: #0002; pointer-events: none; z-index: 1; }
-  .no-print, :global(.workspace:has(.statements) .sidebar), :global(.workspace:has(.statements) .workspace-topbar) { display: none !important; }
-  :global(.workspace:has(.statements) .workspace-frame), :global(.workspace:has(.statements) .workspace-body) {
-    margin: 0; padding: 0; box-shadow: none; color: #000; background: #fff;
+.finance-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--elevation);
+  overflow: hidden;
+}
+.finance-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.finance-card-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.finance-card-body {
+  padding: 16px 20px;
+}
+.finance-lead {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.finance-stat-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--elevation);
+  padding: 16px 20px;
+}
+.finance-stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.finance-stat-title {
+  font-size: 14px;
+  color: var(--muted);
+}
+.finance-stat-value {
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 36px;
+  letter-spacing: -0.02em;
+}
+.finance-stat-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.finance-formula {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--muted);
+}
+.finance-link {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--primary-600, #2563eb);
+}
+.finance-link:hover {
+  text-decoration: underline;
+}
+.finance-link-btn {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--primary-600, #2563eb);
+  padding: 2px 6px;
+  border-radius: 6px;
+  transition: background 0.15s;
+}
+.finance-link-btn:hover {
+  background: var(--soft);
+}
+:global(.dark) .finance-link,
+:global(.dark) .finance-link-btn {
+  color: #60a5fa;
+}
+.finance-table {
+  border-collapse: collapse;
+}
+.finance-table th,
+.finance-table td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.finance-table th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--soft);
+  white-space: nowrap;
+}
+.finance-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.finance-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--soft) 55%, transparent);
+}
+.finance-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.finance-tag.green {
+  color: #047857;
+  background: #10b9811a;
+}
+.finance-tag.amber {
+  color: #b45309;
+  background: #f59e0b1a;
+}
+:global(.dark) .finance-tag.green {
+  color: #6ee7b7;
+}
+:global(.dark) .finance-tag.amber {
+  color: #fcd34d;
+}
+.print-only {
+  display: none;
+}
+@media (max-width: 767px) {
+  .finance-card-head,
+  .finance-card-body {
+    padding: 14px;
   }
-  .statements { --panel: #fff; --line: #ddd; --muted: #555; --ink: #111; padding: 0; }
-  .workspace-grid { grid-template-columns: repeat(3, 1fr); }
-  .statement-list { display: block; }
-  .statement { break-inside: avoid; padding: 12px; margin-bottom: 10px; }
-  .statement dl { grid-template-columns: repeat(4, 1fr); }
-  .statement dd { color: #111; }
+  .finance-stat-value {
+    font-size: 22px;
+  }
+}
+@media print {
+  .print-only {
+    display: block;
+    font-size: 12px;
+  }
+  .watermark {
+    position: fixed;
+    top: 40%;
+    left: 0;
+    right: 0;
+    text-align: center;
+    transform: rotate(-25deg);
+    font-size: 28px;
+    color: #0002;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .no-print,
+  :global(.workspace:has(.statements) .sidebar),
+  :global(.workspace:has(.statements) .workspace-topbar) {
+    display: none !important;
+  }
+  :global(.workspace:has(.statements) .workspace-frame),
+  :global(.workspace:has(.statements) .workspace-body) {
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    color: #000;
+    background: #fff;
+  }
 }
 </style>

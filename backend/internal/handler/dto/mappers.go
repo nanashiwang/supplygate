@@ -660,6 +660,7 @@ func SupplierSettlementStatementFromService(statement *service.SupplierSettlemen
 		PeriodStart:      statement.PeriodStart.In(timezone.Location()),
 		PeriodEnd:        statement.PeriodEnd.In(timezone.Location()),
 		Status:           statement.Status,
+		OfficialAmount:   statement.OfficialAmount,
 		UsageAmount:      statement.UsageAmount,
 		AdjustmentAmount: statement.AdjustmentAmount,
 		AdjustmentReason: statement.AdjustmentReason,

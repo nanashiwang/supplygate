@@ -93,7 +93,7 @@ const links = computed(() => auth.isAdmin ? [
   { label: 'workspace.pool', hint: 'supply.poolHint', icon: Database, to: '/supplier/accounts' },
   { label: 'workspace.tasks', hint: 'supply.taskHint', icon: ListChecks, to: '/supplier/tasks' },
   { label: 'workspace.usage', hint: 'supply.usageHint', icon: ChartColumn, to: '/supplier/usage' },
-  { label: 'workspace.bills', hint: 'supply.billHint', icon: ReceiptText, to: '/supplier/settlements' },
+  { label: 'workspace.finance', hint: 'supply.billHint', icon: ReceiptText, to: '/supplier/settlements' },
   { label: 'workspace.tickets', hint: 'supply.ticketHint', icon: MessageSquareText, to: '/tickets' }
 ])
 

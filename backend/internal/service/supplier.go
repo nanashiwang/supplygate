@@ -252,6 +252,7 @@ type SupplierSettlementStatement struct {
 	PeriodStart       time.Time                  `json:"period_start"`
 	PeriodEnd         time.Time                  `json:"period_end"`
 	Status            string                     `json:"status"`
+	OfficialAmount    float64                    `json:"official_amount"`
 	UsageAmount       float64                    `json:"usage_amount"`
 	AdjustmentAmount  float64                    `json:"adjustment_amount"`
 	AdjustmentReason  string                     `json:"adjustment_reason"`
@@ -311,6 +312,7 @@ type SupplierSettlementPaymentInput struct {
 }
 
 type SupplierRepository interface {
+	SupplierFinanceRepository
 	SupplyReport(context.Context, SupplyReportFilter) (*SupplyReport, error)
 	SupplyDetail(context.Context, int64, SupplyReportFilter) (*SupplyDetail, error)
 	CreateWorkspaceIfMissing(ctx context.Context, userID int64) error

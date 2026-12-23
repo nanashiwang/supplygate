@@ -488,8 +488,28 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/supplier/SettlementsView.vue'),
     meta: {
       requiresAuth: true,
-      title: 'Supplier Settlements',
-      titleKey: 'workspace.bills'
+      title: 'Statements',
+      titleKey: 'workspace.financeStatements'
+    }
+  },
+  {
+    path: '/supplier/withdrawals',
+    name: 'SupplierWithdrawals',
+    component: () => import('@/views/supplier/WithdrawalsView.vue'),
+    meta: {
+      requiresAuth: true,
+      title: 'Withdrawals',
+      titleKey: 'workspace.financeWithdrawals'
+    }
+  },
+  {
+    path: '/supplier/balance',
+    name: 'SupplierBalance',
+    component: () => import('@/views/supplier/BalanceView.vue'),
+    meta: {
+      requiresAuth: true,
+      title: 'Balance details',
+      titleKey: 'workspace.financeBalance'
     }
   },
   {
