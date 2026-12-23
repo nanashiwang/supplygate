@@ -647,7 +647,7 @@ export default {
     todayTotal: 'Today so far',
     perMinute: 'Current requests / min',
     tokensPerMinute: 'Current tokens / min',
-    liveAccounts: 'Simulated active',
+    liveAccounts: 'Live online',
     modelTrend: 'Usage by model',
     vendorTrend: 'Usage by provider',
     hint: '14 days of sample usage · Select a bar for details',

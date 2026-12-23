@@ -647,7 +647,7 @@ export default {
     todayTotal: '今日累计',
     perMinute: '当前每分钟请求',
     tokensPerMinute: '当前每分钟 Token',
-    liveAccounts: '模拟池实时在线',
+    liveAccounts: '实时在线',
     modelTrend: '模型用量分布',
     vendorTrend: '厂商用量分布',
     hint: '近 14 天模拟用量 · 点击柱形查看当天详情',

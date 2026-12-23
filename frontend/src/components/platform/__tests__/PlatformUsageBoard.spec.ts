@@ -23,6 +23,8 @@ describe('平台用量走势看板', () => {
     expect(view.get('.board-heading').text()).toContain('不代表平台实际用量或用户收益')
     expect(view.get('.live-clock').text()).toContain('14:30:00')
     expect(view.findAll('.measure')).toHaveLength(6)
+    expect(view.findAll('.measure')[5].text()).toContain('实时在线')
+    expect(view.findAll('.measure')[5].text()).not.toContain('模拟池')
     const bars = view.findAll('.day')
     expect(bars).toHaveLength(14)
     expect(bars[13].attributes('aria-pressed')).toBe('true')
