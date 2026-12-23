@@ -26,12 +26,12 @@
           </div>
           <div class="workspace-tools">
             <span v-if="dirty" class="text-xs text-amber-600">有未保存的修改</span>
-            <button v-else-if="live && changes.length" class="text-sm text-primary-600 hover:underline dark:text-primary-400" @click="live = false">
+            <button v-else-if="live && changes.length" class="pending-pill" @click="live = false">
               草稿中有 {{ changes.length }} 项待发布变更
             </button>
             <span v-else-if="live && catalog.published_at" class="workspace-caption">最近发布于 {{ new Date(catalog.published_at).toLocaleString() }}</span>
             <template v-if="!live">
-              <button class="btn btn-secondary btn-sm" :disabled="busy || !dirty" @click="save">保存草稿</button>
+              <button class="btn btn-sm" :class="dirty ? 'btn-primary' : 'btn-secondary'" :disabled="busy || !dirty" @click="save">保存草稿</button>
               <button class="btn btn-primary btn-sm" :disabled="busy || dirty || !canPublish" @click="publishing = true">发布报价</button>
             </template>
           </div>
@@ -50,10 +50,26 @@
           </select>
           <input v-model.trim="search" type="search" class="input min-w-0 flex-1 basis-44" aria-label="搜索报价" :placeholder="mode === 'subscription' ? '搜索订阅类型或型号' : '搜索类型、渠道、模型或条件'">
         </div>
-        <div v-if="unpricedShortcuts.length" class="workspace-tools">
-          <span class="workspace-caption">待定价</span>
-          <button v-for="group in unpricedShortcuts" :key="group.name" class="btn btn-secondary btn-sm"
-            :disabled="busy" @click="editRate(group.models)">设置 {{ group.name }} 订阅价格</button>
+        <div v-if="unpricedShortcuts.length" role="status" class="unpriced-banner">
+          <div class="flex min-w-0 items-start gap-2.5">
+            <AlertCircle :size="17" class="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div class="min-w-0 text-sm">
+              <p class="font-medium text-amber-900 dark:text-amber-200">
+                有 {{ unpricedShortcuts.length }} 个订阅类型待定价，前台「接入与报价」暂不展示
+              </p>
+              <p class="mt-0.5 text-xs text-amber-800/80 dark:text-amber-300/80">
+                {{ unpricedShortcuts.map(g => g.name + '（' + g.models.length + ' 个型号）').join(' · ') }} — 填好比例、保存草稿并发布后即对用户可见。
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button v-for="group in unpricedShortcuts" :key="group.name" class="btn btn-secondary btn-sm"
+              :disabled="busy" @click="editRate(group.models)">设置 {{ group.name }} 订阅价格</button>
+          </div>
+        </div>
+        <div v-if="!live && (dirty || canPublish)" role="status" class="publish-guide" :class="dirty ? 'publish-guide-save' : 'publish-guide-ready'">
+          <span v-if="dirty">步骤 1 / 2 · 修改暂存于浏览器，请先点击「保存草稿」，核对后再点击「发布报价」上线。</span>
+          <span v-else>步骤 2 / 2 · 草稿已保存，共有 {{ changes.length }} 项变更尚未上线 — 点击「发布报价」确认后才会在前台生效。</span>
         </div>
         <div v-if="!live" class="workspace-tools text-xs">
           <span class="workspace-caption">已勾选 {{ enabled.length }} 条型号明细 · 待补充 {{ unresolved }} 条</span>
@@ -198,7 +214,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { FileUp, Plus, RefreshCw } from '@lucide/vue'
+import { AlertCircle, FileUp, Plus, RefreshCw } from '@lucide/vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -462,6 +478,15 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warn))
 <style scoped>
 .segment-group button[aria-pressed=true] { color: var(--ink); font-weight: 600; }
 .segment-group button[aria-pressed=false] { color: var(--muted); }
+.pending-pill { display: inline-flex; align-items: center; padding: .28rem .7rem; border-radius: 999px; font-size: .78rem; font-weight: 600; background: #fef3c7; color: #92400e; }
+.dark .pending-pill { background: #451a03; color: #fcd34d; }
+.unpriced-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .85rem 1rem; border-radius: 12px; border: 1px solid #f59e0b55; background: #fffbeb; }
+.dark .unpriced-banner { border-color: #f59e0b44; background: #451a0345; }
+.publish-guide { padding: .65rem .9rem; border-radius: 10px; font-size: .8125rem; font-weight: 500; }
+.publish-guide-save { background: #fffbeb; border: 1px solid #f59e0b45; color: #92400e; }
+.dark .publish-guide-save { background: #451a0340; border-color: #f59e0b40; color: #fcd34d; }
+.publish-guide-ready { background: #ecfdf5; border: 1px solid #10b98145; color: #065f46; }
+.dark .publish-guide-ready { background: #064e3b40; border-color: #10b98140; color: #6ee7b7; }
 td, th { padding: .8rem .7rem; vertical-align: middle; }
 th { font-weight: 500; }
 tbody tr:hover { background: rgb(127 127 127 / .05); }

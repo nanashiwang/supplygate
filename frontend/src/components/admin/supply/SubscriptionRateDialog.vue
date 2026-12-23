@@ -15,7 +15,7 @@
       <p v-else-if="!initial" class="workspace-caption">当前比例不一致或尚未填写，请为此类型统一设置。</p>
       <p v-if="models.length === 1 && models[0].reference_cny" class="workspace-caption">表内参考价 {{ models[0].reference_cny }} 元人民币</p>
       <p class="workspace-description">
-        {{ restoring ? '将恢复至草稿，' : '' }}该比例适用于 {{ models.length }} 个型号，各自的官方基价保持不变。保存草稿并发布后生效。
+        {{ restoring ? '将恢复至草稿，' : '' }}该比例适用于 {{ models.length }} 个型号，各自的官方基价保持不变。流程：应用到草稿 → 保存草稿 → 发布报价后在前台生效。
       </p>
     </form>
     <template #footer>

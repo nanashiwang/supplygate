@@ -9,9 +9,18 @@
         <button v-for="m in modes" :key="m.id" class="mode-card" :aria-pressed="mode === m.id" @click="chooseMode(m.id)">
           <span class="flex items-center gap-2 font-semibold">
             <component :is="m.icon" :size="18" /> {{ t('market.' + m.id) }}
-            <Check v-if="mode === m.id" :size="17" class="ml-auto text-primary-600 dark:text-primary-400" />
+            <span v-if="market" class="mode-count">{{ modeSummary[m.id].countText }}</span>
+            <Check v-if="mode === m.id" :size="17" class="ml-auto shrink-0 text-primary-600 dark:text-primary-400" />
           </span>
           <span class="workspace-caption mt-2 block text-left leading-5">{{ t('market.' + m.id + 'Note') }}</span>
+          <span v-if="market && modeSummary[m.id].badges.length" class="mode-badges">
+            <span v-for="item in modeSummary[m.id].badges.slice(0, 4)" :key="item.name" class="mode-badge">
+              <PlatformIcon :platform="item.platform" size="xs" />{{ item.name }}
+            </span>
+            <span v-if="modeSummary[m.id].badges.length > 4" class="mode-badge">
+              {{ t('market.moreChannels', { n: modeSummary[m.id].badges.length - 4 }) }}
+            </span>
+          </span>
         </button>
       </section>
       <p v-if="paused" class="workspace-description">{{ t('supply.paused') }}</p>
@@ -23,6 +32,12 @@
         <SubscriptionOffers v-else-if="mode === 'subscription'" :offers="offers" :paused="paused" @select="selected = $event" />
         <template v-else>
           <div class="workspace-tools mb-4">
+            <div v-if="platforms.length > 1" class="segment-group" role="group" :aria-label="t('market.platformFilter')">
+              <button :aria-pressed="!platform" @click="platform = ''">{{ t('market.allPlatforms') }}</button>
+              <button v-for="item in platforms" :key="item" :aria-pressed="platform === item" @click="platform = item">
+                {{ platformName(item) }}
+              </button>
+            </div>
             <select v-model="channel" class="input w-48" :aria-label="t('market.channel')">
               <option value="">{{ t('market.allChannels') }}</option><option v-for="item in channels" :key="item">{{ item }}</option>
             </select>
@@ -81,9 +96,10 @@ import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
 import OfficialModelPrice from './components/OfficialModelPrice.vue'
 import SubscriptionOffers from './components/SubscriptionOffers.vue'
 import QuotedSupplyDialog from './components/QuotedSupplyDialog.vue'
-import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
+import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer, type SupplyProtocol } from '@/api/supplyCatalog'
 import { supplierAPI } from '@/api/supplier'
 import type { Account } from '@/types'
+import { subscriptionSeries } from '@/utils/subscriptionPricing'
 import { hasSupplyOAuthReturn, takeProjectReturn } from '@/utils/supplyOAuth'
 import { useAuthStore } from '@/stores'
 import { useWorkloadStore } from '@/stores/workload'
@@ -102,6 +118,7 @@ const market = ref<SupplyMarket>()
 const loading = ref(true)
 const error = ref('')
 const mode = ref<SupplyMode>(route.query.mode === 'api' ? 'api' : 'subscription')
+const platform = ref<SupplyProtocol | ''>('')
 const channel = ref('')
 const search = ref('')
 const page = ref(1)
@@ -110,14 +127,49 @@ const selected = ref<SupplyOffer>()
 const grant = ref<ProjectGrant>()
 const returningAccount = ref<Account>()
 const offers = computed(() => market.value?.offers.filter(q => q.mode === mode.value) || [])
-const channels = computed(() => Array.from(new Set(offers.value.map(q => q.channel))))
-const filtered = computed(() => offers.value.filter(q => (!channel.value || q.channel === channel.value) && [q.model, q.channel, q.condition].join(' ').toLowerCase().includes(search.value.toLowerCase())))
+const platforms = computed(() => Array.from(new Set(offers.value.map(q => q.platform))))
+const channels = computed(() => Array.from(new Set(offers.value.filter(q => !platform.value || q.platform === platform.value).map(q => q.channel))))
+const filtered = computed(() => offers.value.filter(q =>
+  (!platform.value || q.platform === platform.value) &&
+  (!channel.value || q.channel === channel.value) &&
+  [q.model, q.channel, q.condition, platformName(q.platform)].join(' ').toLowerCase().includes(search.value.toLowerCase())
+))
 const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
-watch([search, channel, mode], () => { page.value = 1 })
+const modeSummary = computed(() => {
+  const all = market.value?.offers || []
+  const subOffers = all.filter(q => q.mode === 'subscription')
+  const apiOffers = all.filter(q => q.mode === 'api')
+  const subBadges = subscriptionSeries(subOffers).map(g => ({ name: g.name, platform: g.models[0].platform }))
+  const apiMap = new Map<string, { name: string; platform: SupplyProtocol }>()
+  for (const q of apiOffers) {
+    if (!apiMap.has(q.channel)) apiMap.set(q.channel, { name: q.channel, platform: q.platform })
+  }
+  const apiBadges = Array.from(apiMap.values())
+  return {
+    subscription: {
+      countText: subBadges.length ? t('market.subscriptionSummary', { types: subBadges.length, models: subOffers.length }) : t('market.modeEmpty'),
+      badges: subBadges
+    },
+    api: {
+      countText: apiBadges.length ? t('market.apiSummary', { channels: apiBadges.length, models: apiOffers.length }) : t('market.modeEmpty'),
+      badges: apiBadges
+    }
+  }
+})
+function platformName(value: SupplyProtocol) {
+  if (value === 'openai') return 'OpenAI'
+  if (value === 'anthropic') return 'Anthropic'
+  return 'Google'
+}
+watch(platform, () => {
+  if (channel.value && !channels.value.includes(channel.value)) channel.value = ''
+})
+watch([search, channel, platform, mode], () => { page.value = 1 })
 let disposed = false
 
 function chooseMode(value: SupplyMode) {
   mode.value = value
+  platform.value = ''
   search.value = channel.value = ''
   void router.replace({ query: { mode: value } })
 }
@@ -140,6 +192,7 @@ async function load() {
     const data = await supplyCatalogAPI.market()
     if (disposed) return
     market.value = data
+    platform.value = ''
     channel.value = search.value = ''
     page.value = 1
     if (!route.query.mode && !offers.value.length && data.offers.length) mode.value = data.offers[0].mode
@@ -184,6 +237,11 @@ onBeforeUnmount(() => { disposed = true })
 <style scoped>
 .mode-card { padding: 1.1rem 1.25rem; border: 1px solid rgb(148 163 184 / 30%); border-radius: 14px; text-align: left; transition: border-color .15s ease; }
 .mode-card[aria-pressed="true"], .mode-card:hover { border-color: rgb(59 130 246 / 75%); background: rgb(59 130 246 / 5%); }
+.mode-count { font-size: .75rem; font-weight: 500; padding: .15rem .5rem; border-radius: 999px; background: rgb(148 163 184 / 14%); color: var(--muted); white-space: nowrap; }
+.mode-badges { margin-top: .65rem; display: flex; flex-wrap: wrap; gap: .375rem; }
+.mode-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .18rem .5rem; border-radius: 6px; border: 1px solid rgb(148 163 184 / 24%); background: var(--panel); font-size: .72rem; line-height: 1.2; color: var(--ink); }
+.segment-group > button { font-size: .8125rem; padding: .35rem .65rem; color: var(--muted); }
+.segment-group > button[aria-pressed="true"] { color: var(--ink); font-weight: 600; background: rgb(59 130 246 / 10%); }
 .price-line { padding: 1rem 0; display: grid; gap: 1rem; grid-template-columns: minmax(0, 2fr) 1.5fr 1fr 1fr 5rem; align-items: center; font-size: .875rem; border-top: 1px solid rgb(148 163 184 / 18%); }
 .headings { font-size: .75rem; border-top: none; padding: .5rem 0 1rem; }
 @media (max-width: 767px) {
