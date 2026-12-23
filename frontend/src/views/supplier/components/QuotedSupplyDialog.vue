@@ -4,6 +4,9 @@
       <p v-if="!secure" role="alert" class="text-rose-600">{{ t('supply.https') }}</p>
       <fieldset :disabled="busy || !secure" class="min-w-0 space-y-4">
         <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-dark-800">
+          <p v-if="rate" class="mb-2 flex justify-between font-medium">
+            {{ t('market.discount') }} <span class="tabular-nums">{{ subscriptionPercent(rate) }}</span>
+          </p>
           <p class="workspace-caption">{{ t('market.destination') }}</p>
           <p class="mt-1 break-all font-mono text-xs">{{ quote.base_url }}</p>
         </div>
@@ -28,7 +31,7 @@
           <div>
             <div class="mb-2 flex items-center justify-between">
               <h3 class="font-medium">{{ t('market.models') }} · {{ selected.length }} / {{ choices.length }}</h3>
-              <span class="workspace-caption">{{ t('market.discount') }}</span>
+              <span v-if="!rate" class="workspace-caption">{{ t('market.discount') }}</span>
             </div>
             <div class="max-h-48 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 dark:divide-dark-700 dark:border-dark-700">
               <label v-for="q in choices" :key="q.model" class="flex cursor-pointer items-center gap-2 px-3 py-2.5">
@@ -37,7 +40,7 @@
                   <span class="font-mono">{{ q.model }}</span>
                   <small v-if="q.condition" class="workspace-caption mt-1 block">{{ q.condition }}</small>
                 </span>
-                <span class="font-medium tabular-nums">{{ formatPercent(q.discount) }}</span>
+                <span v-if="!rate" class="font-medium tabular-nums">{{ formatPercent(q.discount) }}</span>
               </label>
             </div>
             <p class="workspace-caption mt-1">{{ t('market.limit') }}</p>
@@ -72,6 +75,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import { formatPercent, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { useAppStore } from '@/stores'
+import { subscriptionPercent, uniformRate } from '@/utils/subscriptionPricing'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
 import type { Account } from '@/types'
 
@@ -91,8 +95,9 @@ const expiry = ref('')
 const renewing = props.account?.approval_status === 'approved'
 const needsGrant = props.quote.auth === 'project' && !props.grant
 const choices = computed(() => props.market.offers.filter(q => q.mode === props.quote.mode && q.channel === props.quote.channel))
+const rate = computed(() => props.quote.mode === 'subscription' ? uniformRate(choices.value) : null)
 const selected = ref(props.account ? choices.value.filter(q => props.account?.supported_models?.includes(q.model)).map(q => q.model) : [props.quote.model])
-const needsReview = computed(() => choices.value.some(q => selected.value.includes(q.model) && (q.condition || props.market.offers.some(
+const needsReview = computed(() => props.quote.mode === 'subscription' || choices.value.some(q => selected.value.includes(q.model) && (q.condition || props.market.offers.some(
   other => other.auth === q.auth && other.base_url === q.base_url && other.model.toLowerCase() === q.model.toLowerCase() &&
     (other.discount !== q.discount || JSON.stringify(other.base) !== JSON.stringify(q.base))))))
 const ready = computed(() => !busy.value && secure && (needsGrant

@@ -23,7 +23,7 @@ const (
 
 var (
 	ErrCatalogChanged         = infraerrors.Conflict("SUPPLY_CATALOG_CHANGED", "报价已更新，请刷新后重新核对")
-	ErrSupplyQuoteUnavailable = infraerrors.Conflict("SUPPLY_QUOTE_UNAVAILABLE", "该渠道或模型暂无有效报价，请重新选择")
+	ErrSupplyQuoteUnavailable = infraerrors.Conflict("SUPPLY_QUOTE_UNAVAILABLE", "该接入方式或模型暂无有效报价，请重新选择")
 )
 
 // All bases are USD. Token prices are per million in the editor and API.
@@ -298,7 +298,7 @@ func normalizeQuote(q *SupplyQuote) error {
 	}
 	if q.Channel == "" || utf8.RuneCountInString(q.Channel) > 64 || utf8.RuneCountInString(q.Family) > 80 || utf8.RuneCountInString(q.Condition) > 160 ||
 		strings.IndexFunc(q.Channel+q.Family+q.Condition, unicode.IsControl) >= 0 {
-		return errors.New("请检查渠道名、系列和条件")
+		return errors.New("请检查订阅类型或 API 渠道名称及条件")
 	}
 	// usage_logs.model, requested_model and upstream_model are VARCHAR(100).
 	if q.Model != "" && (len(q.Model) > 100 || !supplyModelName.MatchString(q.Model)) {
@@ -395,12 +395,19 @@ func (s *SupplierService) PublishSupplyCatalog(ctx context.Context, revision int
 			return nil, invalidQuote(fmt.Sprintf("第 %d 行 · %s", i+1, q.Issue))
 		}
 		if seen[q.key()] {
-			return nil, invalidQuote("同一模式、渠道和模型只能启用一个报价")
+			return nil, invalidQuote("同一订阅类型或 API 渠道下，每个模型只能启用一个报价")
 		}
 		seen[q.key()] = true
 		k := quoteKey(q.Mode, q.Channel, "")
-		if p, ok := channels[k]; ok && (p.Platform != q.Platform || p.Auth != q.Auth || p.BaseURL != q.BaseURL || p.Channel != q.Channel) {
-			return nil, invalidQuote("同一渠道请使用一致的名称、授权方式与接口")
+		if p, ok := channels[k]; ok {
+			if p.Platform != q.Platform || p.Auth != q.Auth || p.BaseURL != q.BaseURL || p.Channel != q.Channel {
+				return nil, invalidQuote("同一订阅类型或 API 渠道请使用一致的名称、授权方式与接口")
+			}
+			// Subscription channels identify a series. Each model keeps its
+			// own official USD base, while the series has one payout rate.
+			if q.Mode == SupplyModeSubscription && *p.Discount != *q.Discount {
+				return nil, invalidQuote(fmt.Sprintf("订阅类型 %s 的所有型号须使用相同的结算比例", q.Channel))
+			}
 		}
 		channels[k] = q
 		q.ReferenceCNY, q.ReferenceUnit = nil, ""
@@ -500,10 +507,11 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 		if q == nil || q.Model != model || q.Channel != in.SupplyChannel || q.Platform != in.Platform || q.Auth != auth || q.BaseURL != in.Credentials["base_url"] || !s.quoteEndpointReady(*q) {
 			return ErrSupplyQuoteUnavailable
 		}
-		// When several offers share the same endpoint, the key alone cannot
-		// establish eligibility for a higher tier. Require operator dispatch.
-		if q.Condition != "" {
+		// A working credential alone cannot prove a subscription type,
+		// including when it is the only type offered for this model.
+		if q.Mode == SupplyModeSubscription || q.Condition != "" {
 			in.requireReview = true
+			continue
 		}
 		for _, other := range idx.book.Live {
 			if other.key() != q.key() && other.Auth == auth && other.BaseURL == q.BaseURL && strings.EqualFold(other.Model, q.Model) &&

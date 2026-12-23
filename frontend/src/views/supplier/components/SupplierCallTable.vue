@@ -11,7 +11,7 @@
       <table class="w-full text-left text-sm tabular-nums">
         <thead class="workspace-caption">
           <tr>
-            <th>{{ t('market.time') }}</th><th>{{ t('market.channel') }} / {{ t('market.model') }}</th>
+            <th>{{ t('market.time') }}</th><th>{{ t('market.source') }} / {{ t('market.model') }}</th>
             <th>{{ t('market.usage') }}</th><th>{{ t('market.official') }}</th>
             <th>{{ t('market.discount') }}</th><th>{{ t('market.settled') }}</th>
           </tr>

@@ -161,6 +161,82 @@ func TestSupplyCatalogRejectsAmbiguousOrUnapprovedOffers(t *testing.T) {
 	}
 }
 
+func TestSupplyCatalogSubscriptionSeriesRate(t *testing.T) {
+	s, _ := sampleCatalog()
+	q := sampleQuote()
+	q.Mode, q.Channel, q.Discount = SupplyModeSubscription, "Claude", floatPtr(0.6101)
+	b := q
+	b.Model, b.Manual, b.Discount = "sample-2", &SupplyBasePrice{Input: 3, Output: 15}, floatPtr(0.6696)
+	draft, err := s.SaveSupplyDraft(t.Context(), 0, []SupplyQuote{q, b})
+	require.NoError(t, err)
+	_, err = s.PublishSupplyCatalog(t.Context(), draft.Revision)
+	require.ErrorContains(t, err, "相同的结算比例")
+
+	code := q
+	code.Channel, code.Discount = "Claude Code", b.Discount
+	api1, api2 := q, b
+	api1.Mode, api2.Mode = SupplyModeAPI, SupplyModeAPI
+	b.Discount = q.Discount
+	submitCatalog(t, s, draft.Revision, q, b, code, api1, api2)
+	idx, err := s.settingService.supplyPrices(t.Context())
+	require.NoError(t, err)
+	for _, row := range []SupplyQuote{q, b, code, api1, api2} {
+		match := idx.prices[row.key()]
+		require.NotNil(t, match)
+		require.Equal(t, row.Discount, match.Discount)
+		require.Equal(t, row.Manual, match.Base)
+	}
+}
+
+func TestSupplyCatalogSubscriptionSettlement(t *testing.T) {
+	s, _ := sampleCatalog()
+	// Two subscriptions and an API key can serve exactly the same model.
+	// Billing must use the selected account's offer, independent of row order.
+	claude := sampleQuote()
+	claude.Platform, claude.BaseURL = PlatformAnthropic, "https://api.anthropic.com"
+	claude.Mode, claude.Channel, claude.Discount = SupplyModeSubscription, "Claude", floatPtr(0.6101)
+	code, api, gemini := claude, claude, claude
+	code.Channel, code.Discount = "Claude Code", floatPtr(0.6696)
+	api.Mode, api.Discount = SupplyModeAPI, floatPtr(0.9)
+	gemini.Platform, gemini.BaseURL = PlatformGemini, geminicli.AIStudioBaseURL
+	gemini.Channel, gemini.Discount = "Gemini", floatPtr(0.253)
+	rev := submitCatalog(t, s, 0, code, api, gemini, claude)
+
+	for _, tc := range []struct {
+		quote SupplyQuote
+		want  float64
+	}{{claude, 61.01}, {code, 66.96}, {gemini, 25.30}, {api, 90}} {
+		q := tc.quote
+		selection, err := selectWithSupplyPrices(t.Context(), s.settingService, q.Model, nil,
+			func(map[int64]struct{}) (*AccountSelectionResult, error) {
+				return &AccountSelectionResult{Account: quotedAccount(q)}, nil
+			})
+		require.NoError(t, err)
+		cost, snapshot := catalogUsage(selection.Account, &BillingService{}, q.Model,
+			UsageTokens{InputTokens: 15_000_000, OutputTokens: 10_000_000}, 0, "")
+		require.Equal(t, q.Channel, snapshot.Channel)
+		require.Equal(t, q.Mode, snapshot.SupplyMode)
+		require.Equal(t, rev, snapshot.Revision)
+		require.InDelta(t, 100, snapshot.OfficialUSD, 1e-9)
+		log := &UsageLog{ActualCost: cost.ActualCost}
+		applyCatalogUsage(log, snapshot)
+		require.InDelta(t, tc.want, *log.AccountStatsCost, 1e-9)
+		require.Equal(t, 1.0, *log.AccountRateMultiplier)
+	}
+}
+
+func TestSupplyCatalogSingleSubscriptionRequiresReview(t *testing.T) {
+	s, _ := sampleCatalog()
+	q := sampleQuote()
+	q.Mode, q.Channel = SupplyModeSubscription, "Example"
+	in := SupplierAccountInput{Name: "Example", Type: AccountTypeAPIKey, Platform: q.Platform,
+		ConnectionKind: "api", Authorized: true, SupportedModels: []string{q.Model},
+		SupplyMode: q.Mode, SupplyChannel: q.Channel, CatalogRevision: submitCatalog(t, s, 0, q),
+		Credentials: map[string]any{"base_url": q.BaseURL, "api_key": "fixture-project-only"}}
+	require.NoError(t, s.prepareSupplyInput(t.Context(), 12, &in))
+	require.True(t, in.requireReview)
+}
+
 func TestSupplyCatalogBindsModeChannelAndConsent(t *testing.T) {
 	ctx := t.Context()
 	s, _ := sampleCatalog()

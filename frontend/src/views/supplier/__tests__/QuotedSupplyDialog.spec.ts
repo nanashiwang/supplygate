@@ -43,7 +43,12 @@ describe('按渠道接入供给', () => {
     const wrapper = render({ ...q, mode })
     expect(wrapper.text()).not.toContain('hidden')
     expect(wrapper.find('input[type=number]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('62.5%')
+    if (mode === 'subscription') {
+      expect(wrapper.text().match(/62\.50%/g)).toHaveLength(1)
+      expect(wrapper.text()).toContain('market.review')
+    } else {
+      expect(wrapper.text().match(/62\.5%/g)).toHaveLength(2)
+    }
     const checks = wrapper.findAll('input[type="checkbox"]')
     await wrapper.get('input[type="password"]').setValue('dedicated-fixture')
     await wrapper.get('form').trigger('submit')

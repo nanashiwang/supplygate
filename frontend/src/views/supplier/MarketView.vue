@@ -20,6 +20,7 @@
         <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
         <EmptyState v-else-if="!market" :title="t('workspace.loadFailed')" :action-text="t('workspace.retry')" @action="load" />
         <EmptyState v-else-if="!offers.length" :icon="ListChecks" :title="t('market.paused')" :description="t('market.empty')" />
+        <SubscriptionOffers v-else-if="mode === 'subscription'" :offers="offers" :paused="paused" @select="selected = $event" />
         <template v-else>
           <div class="workspace-tools mb-4">
             <select v-model="channel" class="input w-48" :aria-label="t('market.channel')">
@@ -41,20 +42,7 @@
                 <p v-if="q.condition" class="workspace-caption mt-1">{{ q.condition }}</p>
                 <p v-if="q.auth === 'project'" class="workspace-caption mt-1">{{ t('market.project') }}</p>
               </div>
-              <div class="base tabular-nums">
-                <template v-if="q.base.per_request">{{ priceUSD(q.base.per_request) }} / {{ t('market.perRequest') }}</template>
-                <template v-else-if="q.base.per_image">{{ priceUSD(q.base.per_image) }} / {{ t('market.perImage') }}</template>
-                <template v-else>
-                  {{ priceUSD(q.base.input) }} / {{ priceUSD(q.base.output) }}
-                  <span class="workspace-caption block md:hidden">{{ t('market.unit') }}</span>
-                  <details v-if="q.base.cache_read || q.base.cache_write || q.base.image_output || q.base.long_context || q.base.priority_input" class="workspace-caption mt-1 space-y-1">
-                    <summary class="cursor-pointer">{{ t('market.extra') }}</summary>
-                    <p v-for="field in extra" :key="field.key"><template v-if="q.base[field.key]">{{ t('market.' + field.name) }} · {{ priceUSD(q.base[field.key] || 0) }}</template></p>
-                    <p v-if="q.base.priority_input">{{ t('market.priority') }} · {{ priceUSD(q.base.priority_input) }} / {{ priceUSD(q.base.priority_output || q.base.output) }}</p>
-                    <p v-if="q.base.long_context">{{ t('market.long', { n: q.base.long_context, input: q.base.long_input, output: q.base.long_output }) }}</p>
-                  </details>
-                </template>
-              </div>
+              <OfficialModelPrice class="base" :q="q" />
               <span class="ratio font-semibold tabular-nums">{{ formatPercent(q.discount) }}</span>
               <div class="income font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                 <span class="workspace-caption mr-1 md:hidden">{{ t('market.perDollar') }}</span>{{ priceUSD(q.discount) }}
@@ -90,6 +78,8 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import WorkspaceHeading from '@/components/workspace/WorkspaceHeading.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import OfficialModelPrice from './components/OfficialModelPrice.vue'
+import SubscriptionOffers from './components/SubscriptionOffers.vue'
 import QuotedSupplyDialog from './components/QuotedSupplyDialog.vue'
 import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI } from '@/api/supplier'
@@ -105,10 +95,6 @@ const auth = useAuthStore()
 const workload = useWorkloadStore()
 const paused = computed(() => !!auth.user?.supplier_status && !auth.user.has_supplier_access && auth.user.supplier_status !== 'approved')
 const modes = [{ id: 'subscription', icon: Cloud }, { id: 'api', icon: KeyRound }] as const
-const extra = [
-  { key: 'cache_read', name: 'read' }, { key: 'cache_write', name: 'write' }, { key: 'cache_hour', name: 'longWrite' },
-  { key: 'image_output', name: 'image' }
-] as const
 const provider = route.query.oauth === 'openai' || route.query.oauth === 'anthropic' || route.query.oauth === 'gemini' ? route.query.oauth : undefined
 const identity = ref(!paused.value && (hasSupplyOAuthReturn() || !!provider))
 const legacy = ref(false)

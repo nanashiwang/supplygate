@@ -95,7 +95,27 @@ describe('管理员定价设置', () => {
     await flushPromises()
     expect(publish).toHaveBeenCalledWith(6)
     expect(button('当前生效 2').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('tbody').text()).toContain('33%')
+    expect(wrapper.get('tbody').text()).toContain('33.00%')
+  })
+
+  it('搜索单个型号后修改整个订阅类型，保留其他系列、API 价格、型号基价和启用状态', async () => {
+    const second = { ...subscription, model: 'model-2', base: { ...api.base!, output: 8 } }
+    const inactive = { ...subscription, model: 'model-3', enabled: false }
+    const other = { ...subscription, channel: 'B', discount: 0.6696 }
+    const rows = [api, other, second, inactive, subscription]
+    const { wrapper, button, save } = await open({ ...book, draft: rows, live: [subscription, api, second, other] })
+    await button('订阅账号 2').trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.find('[aria-label="筛选渠道"]').exists()).toBe(false)
+    await wrapper.get('input[type=search]').setValue('model-2')
+    await button('编辑').trigger('click')
+    expect(wrapper.get('#quote-form').text()).toContain('3 个型号')
+    await wrapper.get('#quote-form input[type=number]').setValue('61.01')
+    await wrapper.get('#quote-form').trigger('submit')
+    expect(wrapper.get('tbody').text()).toContain('61.01%')
+    save.mockResolvedValue(book)
+    await button('保存草稿').trigger('click')
+    expect(save).toHaveBeenCalledWith(5, [api, other, ...[second, inactive, subscription].map(q => ({ ...q, discount: 0.6101 }))])
   })
 
   it('无生效报价时直接打开草稿，显示未补全的报价', async () => {
@@ -124,6 +144,6 @@ describe('管理员定价设置', () => {
     await button('编辑草稿').trigger('click')
     expect(wrapper.find('#quote-form').exists()).toBe(false)
     expect(wrapper.get('[role=alert]').text()).toContain('有多条')
-    expect(button('报价草稿 3').attributes('aria-pressed')).toBe('true')
+    expect(button('报价草稿 2').attributes('aria-pressed')).toBe('true')
   })
 })

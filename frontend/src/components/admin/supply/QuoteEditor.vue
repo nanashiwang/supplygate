@@ -8,13 +8,20 @@
             <option value="subscription">订阅账号</option>
           </select>
         </label>
-        <label>渠道
+        <label v-if="row.mode === 'subscription'">订阅类型
+          <input v-model.trim="row.channel" list="subscription-types" maxlength="64" class="input mt-1" placeholder="例如 Claude Code" required>
+          <datalist id="subscription-types"><option v-for="s in series" :key="s.name" :value="s.name" /></datalist>
+        </label>
+        <label v-else>API 渠道
           <input v-model.trim="row.channel" maxlength="64" class="input mt-1" placeholder="用户选择的渠道名称" required>
         </label>
         <label>模型 ID
           <input v-model.trim="row.model" class="input mt-1 font-mono" maxlength="100" placeholder="填写调用时的完整型号" :required="row.enabled">
         </label>
-        <label>结算比例（%）
+        <p v-if="inherited" class="workspace-caption self-center">
+          沿用 {{ row.channel }} 统一比例 {{ subscriptionPercent(inherited) }}，可在订阅类型旁编辑。
+        </p>
+        <label v-else>结算比例（%）
           <input v-model.number="percent" type="number" min="0.01" max="100" step="0.01" class="input mt-1" placeholder="例如 30" :required="row.enabled">
         </label>
       </div>
@@ -35,14 +42,14 @@
             Google Cloud 项目授权{{ catalog.project_ready ? '' : '（未配置）' }}
           </option>
           <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)">
-            {{ row.mode === 'api' ? 'API Key' : '渠道专用凭证' }} · {{ ep.platform }} · {{ ep.base_url }}
+            {{ row.mode === 'api' ? 'API Key' : '订阅专用凭证' }} · {{ ep.platform }} · {{ ep.base_url }}
           </option>
         </select>
       </label>
       <p v-if="!endpoint" class="workspace-caption">请核实服务方与接口地址。自定义渠道需先在服务器配置允许使用的地址。</p>
       <label v-if="endpoint && peers > 0" class="flex items-center gap-2">
         <input v-model="applyEndpoint" type="checkbox" class="rounded">
-        将接口同步至同渠道的另外 {{ peers }} 个未指定接口的草稿
+        将接口同步至同一{{ row.mode === 'api' ? '渠道' : '订阅类型' }}下另外 {{ peers }} 个未指定接口的草稿
       </label>
       <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -87,6 +94,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import { subscriptionPercent, subscriptionSeries } from '@/utils/subscriptionPricing'
 import { flowPrice, priceUSD, type SupplyBase, type SupplyCatalog, type SupplyProtocol, type SupplyQuote } from '@/api/supplyCatalog'
 
 const props = defineProps<{ quote: SupplyQuote; catalog: SupplyCatalog; creating: boolean }>()
@@ -94,7 +102,10 @@ const emit = defineEmits<{ close: []; save: [quote: SupplyQuote, applyEndpoint: 
 const row = ref({ ...props.quote })
 const error = ref('')
 const percent = ref<number | string>(props.quote.discount ? Number((props.quote.discount * 100).toFixed(2)) : '')
-const discount = computed(() => Math.round(Number(percent.value) * 100) / 10000)
+const series = computed(() => subscriptionSeries(props.catalog.draft))
+const inherited = computed(() => row.value.mode === 'subscription'
+  ? series.value.find(s => s.name === row.value.channel)?.discount : null)
+const discount = computed(() => inherited.value || Math.round(Number(percent.value) * 100) / 10000)
 const applyEndpoint = ref(false)
 const peers = computed(() => props.catalog.draft.filter(q => q !== props.quote && q.mode === row.value.mode && q.channel === row.value.channel && !q.base_url).length)
 const endpoint = ref(selectedEndpoint())
@@ -113,6 +124,12 @@ function selectedEndpoint() {
   return i < 0 ? '' : String(i)
 }
 function resetEndpoint() {
+  row.value.channel = ''
+  delete row.value.family
+  delete row.value.condition
+  delete row.value.reference_cny
+  delete row.value.reference_unit
+  percent.value = ''
   endpoint.value = ''
   selectEndpoint()
 }
@@ -131,7 +148,7 @@ function submit() {
   error.value = ''
   const q = { ...row.value, discount: discount.value || null }
   if (!q.channel || (q.model && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(q.model))) {
-    error.value = '请填写渠道及具体型号，不支持通配符。'
+    error.value = '请填写订阅类型或 API 渠道及具体型号，不支持通配符。'
     return
   }
   if (manual.value) {

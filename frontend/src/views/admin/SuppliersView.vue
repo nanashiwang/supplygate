@@ -44,13 +44,13 @@
               class="rounded-full px-2.5 py-0.5 text-xs font-medium"
               :class="autoDispatch ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'"
             >
-              {{ autoDispatch ? '新号直通调度池' : '新号先入候选池（推荐）' }}
+              {{ autoDispatch ? '符合条件的 API Key 直通调度池' : '新号先入候选池（推荐）' }}
             </span>
           </div>
           <p class="workspace-caption mt-1">
             {{
               autoDispatch
-                ? '检测通过后自动调度。有附加条件或同接口多档报价的账号需人工核对。'
+                ? '符合条件的 API Key 检测通过后自动调度。订阅账号和需核对资格的 API Key 先进入候选池。'
                 : '通过检测的新账号先进入候选池，由管理员选择开始调度。'
             }}
           </p>
@@ -61,7 +61,7 @@
           :disabled="policySaving"
           @click="toggleAutoDispatch"
         >
-          {{ policySaving ? '切换中...' : autoDispatch ? '改为先入候选池' : '开启新号直通调度池' }}
+          {{ policySaving ? '切换中...' : autoDispatch ? '改为先入候选池' : '开启 API Key 自动调度' }}
         </button>
       </div>
 
@@ -100,8 +100,8 @@
             <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
               {{
                 tab === 'candidate'
-                  ? '请核对渠道资格和适用条件，再将账号加入调度池。'
-                  : '已加入调度池的账号，仅接收已发布型号和渠道的调用。'
+                  ? '请核对订阅类型或 API 渠道及适用条件，再将账号加入调度池。'
+                  : '已加入调度池的账号，仅接收已有生效报价的模型调用。'
               }}
             </p>
           </div>
@@ -180,7 +180,7 @@
                 </th>
                 <th class="px-4 py-3">账号 / 模型</th>
                 <th class="px-4 py-3">供号用户</th>
-                <th class="px-4 py-3">{{ tab === 'dispatch' ? '渠道 / 运行状态' : '来源 / 状态' }}</th>
+                <th class="px-4 py-3">{{ tab === 'dispatch' ? '接入方式 / 运行状态' : '来源 / 状态' }}</th>
                 <th class="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
@@ -434,7 +434,7 @@
 
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
           <h3 class="text-sm font-medium">{{ sourceLabel(selectedAccount) }} · {{ selectedAccount.supply_channel || '旧版账号' }}</h3>
-          <p class="workspace-caption mt-1">{{ selectedAccount.supply_channel ? '按所选渠道和模型的已发布价格结算，可在「定价设置」中核对。' : '保留原有账号的结算规则。' }}</p>
+          <p class="workspace-caption mt-1">{{ selectedAccount.supply_channel ? '按订阅类型或 API 渠道及型号的已发布价格结算，可在「定价设置」中核对。' : '保留原有账号的结算规则。' }}</p>
         </div>
       </div>
 
@@ -604,7 +604,7 @@ async function toggleAutoDispatch() {
     const next = !autoDispatch.value
     const res = await adminAPI.suppliers.setPoolPolicy(next)
     autoDispatch.value = Boolean(res.auto_dispatch)
-    appStore.showSuccess(autoDispatch.value ? '已开启：新提交账号将直通调度池' : '已切换：新提交账号将先进入候选池')
+    appStore.showSuccess(autoDispatch.value ? '已开启符合条件的 API Key 自动调度' : '已切换：新提交账号将先进入候选池')
   } catch (err) {
     appStore.showError(extractApiErrorMessage(err, '更新入池策略失败'))
   } finally {

@@ -24,26 +24,24 @@ function workbook(edit?: (api: WorkSheet, subscription: WorkSheet) => void): Arr
 }
 
 describe('报价表导入', () => {
-  it('仅将两张报价表的原值加入未启用草稿。不同基数的人民币列均只供核对', async () => {
+  it('只导入 API 模型草稿，忽略平台订阅分档，人民币列只供核对', async () => {
     const rows = await parseSupplyWorkbook(workbook())
-    expect(rows).toHaveLength(4)
+    expect(rows).toHaveLength(2)
     expect(rows.every(q => !q.enabled && !q.base && !q.manual)).toBe(true)
     expect(rows[0]).toMatchObject({ mode: 'api', channel: 'OpenAI（小额）', discount: 0.375,
       base_url: 'https://api.openai.com/v1', reference_unit: 'USD', reference_cny: 9 })
     expect(rows[1]).toMatchObject({ mode: 'api', discount: 0.25, base_url: '', platform: '', reference_unit: 'CNY', reference_cny: 0.29 })
-    expect(rows[2]).toMatchObject({ mode: 'subscription', condition: '需审核', family: '示例系列', model: '',
-      discount: null, reference_cny: 12.34, reference_unit: 'USD', base_url: '' })
-    expect(rows[3].condition).toBe('另一项条件')
+    expect(rows.every(q => q.mode === 'api')).toBe(true)
   })
 
   it('重复导入不覆盖已核价的比例、已补全的订阅模型或管理员修改的启用状态', async () => {
     const incoming = await parseSupplyWorkbook(workbook())
-    const existing = [
+    const existing: typeof incoming = [
       { ...incoming[0], condition: '另行确认', discount: 0.99, enabled: true },
-      { ...incoming[2], model: 'real-model', discount: 0.125 }
+      { ...incoming[1], mode: 'subscription', discount: 0.125 }
     ]
     const rows = additions(existing, incoming)
-    expect(rows).toEqual([incoming[1], incoming[3]])
+    expect(rows).toEqual([incoming[1]])
     expect(existing[0]).toMatchObject({ enabled: true, discount: 0.99 })
     expect(additions(existing.concat(rows), incoming)).toEqual([])
   })
