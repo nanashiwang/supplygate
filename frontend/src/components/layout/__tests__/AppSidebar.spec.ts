@@ -37,10 +37,10 @@ describe('AppSidebar supplier registration navigation', () => {
     expect(componentSource).not.toContain('供应商入驻')
   })
 
-  it('uses exactly six contribution pages with no buyer or key navigation', () => {
+  it('keeps the platform example separate from the six contribution pages and buyer tools', () => {
     const block = componentSource.split('const supplierNavItems =')[1].split('const customMenuItemsForAdmin')[0]
     expect([...block.matchAll(/path: '([^']+)'/g)].map(m => m[1])).toEqual([
-      '/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
+      '/platform-usage', '/supplier/dashboard', '/supplier/accounts', '/supplier/tasks', '/supplier/usage',
       '/supplier/settlements', '/tickets'
     ])
     expect(componentSource).not.toContain('hasSupplierProfile')

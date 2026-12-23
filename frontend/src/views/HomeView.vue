@@ -28,6 +28,9 @@
               {{ t(auth.isAuthenticated ? 'home.goToDashboard' : 'supply.signIn') }} <ArrowRight :size="16" />
             </RouterLink>
             <RouterLink v-if="allowRegistration" to="/register" class="btn btn-secondary">{{ t('auth.createAccount') }}</RouterLink>
+            <RouterLink to="/platform-usage" class="btn btn-secondary">
+              <ChartNoAxesCombined :size="16" />{{ t('platformUsage.title') }}
+            </RouterLink>
           </div>
         </div>
       </section>
@@ -55,7 +58,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity, ArrowRight, ArrowUpRight, ChartColumn, Database, KeyRound, ListChecks, MessageSquareText, ReceiptText } from '@lucide/vue'
+import { Activity, ArrowRight, ArrowUpRight, ChartColumn, ChartNoAxesCombined, Database, KeyRound, ListChecks, MessageSquareText, ReceiptText } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
 import { platforms } from '@/stores/workload'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'

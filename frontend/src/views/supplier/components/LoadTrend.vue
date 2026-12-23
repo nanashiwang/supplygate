@@ -26,7 +26,13 @@
       <button v-else class="btn btn-secondary" @click="attempt++">{{ t('workspace.loadFailed') }} · {{ t('workspace.retry') }}</button>
     </div>
     <TrendChart v-else-if="values.some(Boolean)" :values="values" :labels="labels" :label="metrics[mode]" />
-    <EmptyState v-else :icon="ChartNoAxesCombined" :title="t('monitor.empty')" />
+    <EmptyState v-else :icon="ChartNoAxesCombined" :title="t('monitor.empty')">
+      <template #action>
+        <RouterLink to="/platform-usage" class="text-sm text-primary-600 hover:underline dark:text-primary-400">
+          {{ t('platformUsage.title') }} · {{ t('platformUsage.demo') }} →
+        </RouterLink>
+      </template>
+    </EmptyState>
   </section>
 </template>
 

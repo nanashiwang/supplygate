@@ -54,7 +54,7 @@ const poll = useIntervalFn(refresh, workloadRefresh, { immediate: false })
 watch([() => auth.user?.id, () => !auth.isAdmin, visibility],
   ([id, supplier, visible]) => {
     if (!supplier || !id) load.reset()
-    if (id && supplier && visible === 'visible') {
+    if (id && supplier && visible === 'visible' && route.name !== 'PlatformUsage') {
       refresh()
       poll.resume()
     } else poll.pause()

@@ -38,6 +38,16 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/platform-usage',
+    name: 'PlatformUsage',
+    component: () => import('@/views/PlatformUsageView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Platform usage trends',
+      titleKey: 'platformUsage.title'
+    }
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/auth/LoginView.vue'),

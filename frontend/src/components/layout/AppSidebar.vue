@@ -82,7 +82,7 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  Activity, Bell, ChartColumn, ChevronDown, CreditCard, Database, Folder,
+  Activity, Bell, ChartColumn, ChartNoAxesCombined, ChevronDown, CreditCard, Database, Folder,
   KeyRound, Layers, ListChecks, MessageSquareText, Network, Radio, ReceiptText, Server,
   Settings, ShieldCheck, ShoppingBag, Tag, UsersRound, X
 } from '@lucide/vue'
@@ -142,6 +142,7 @@ const flagOpsMonitoring = () => adminSettingsStore.opsMonitoringEnabled
 const flagAdminPayment = () => adminSettingsStore.paymentEnabled
 
 const supplierNavItems = computed((): NavItem[] => [
+  { path: '/platform-usage', label: t('platformUsage.title'), icon: ChartNoAxesCombined },
   { path: '/supplier/dashboard', label: t('monitor.title'), icon: Activity },
   { path: '/supplier/accounts', label: t('workspace.pool'), icon: Database },
   { path: '/supplier/tasks', label: t('workspace.tasks'), icon: ListChecks },
