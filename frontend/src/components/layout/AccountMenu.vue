@@ -31,9 +31,6 @@
         <button class="sidebar-link" @click="toggleTheme">
           <Sun v-if="isDark" /><Moon v-else />{{ t(isDark ? 'nav.lightMode' : 'nav.darkMode') }}
         </button>
-        <button class="sidebar-link" @click="setLocale(locale === 'zh' ? 'en' : 'zh')">
-          <Languages />{{ locale === 'zh' ? 'English' : '简体中文' }}
-        </button>
       </div>
       <p v-if="app.contactInfo" class="workspace-caption break-words border-t px-3 py-2">{{ t('common.contactSupport') }} · {{ app.contactInfo }}</p>
       <div class="border-t p-1">
@@ -50,12 +47,11 @@ import { computed, ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Building2, ChevronsUpDown, CircleUserRound, CreditCard, ExternalLink, KeyRound, Languages, LogOut, Moon, Sun, UserRound } from '@lucide/vue'
+import { Building2, ChevronsUpDown, CircleUserRound, CreditCard, ExternalLink, KeyRound, LogOut, Moon, Sun, UserRound } from '@lucide/vue'
 import { useAppStore, useAuthStore } from '@/stores'
-import { setLocale } from '@/i18n'
 
 defineProps<{ compact: boolean }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const app = useAppStore()

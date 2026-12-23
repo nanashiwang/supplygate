@@ -38,6 +38,7 @@
       <RouterLink v-else-if="!supplier" to="/keys" class="workspace-tool" :aria-label="t('workspace.gatewayKeys')">
         <BookOpen /><span class="hidden xl:inline">{{ t('workspace.gatewayKeys') }}</span>
       </RouterLink>
+      <LocaleSwitcher />
     </div>
     <PlatformTabs v-if="filterable && narrow" class="basis-full" />
   </header>
@@ -74,6 +75,7 @@ import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import { sanitizeUrl } from '@/utils/url'
 import OperationsGuide from '@/components/admin/supply/OperationsGuide.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import SubscriptionProgressMini from '@/components/common/SubscriptionProgressMini.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
 import PlatformTabs from '@/components/workspace/PlatformTabs.vue'
@@ -144,10 +146,11 @@ const shortcuts = computed(() => auth.isAdmin ? [
   .header-main .truncate { flex: 0 1 auto; min-width: 0; }
   .shortcut-tabs { flex: none; }
 }
-@container (max-width: 690px) {
+@container (max-width: 730px) {
   .shortcut-tabs a { gap: 4px; padding-inline: 7px; }
 }
 @container (max-width: 620px) {
+  .shortcut-tabs a { padding-inline: 5px; }
   .shortcut-tabs a svg { display: none; }
 }
 @container (max-width: 530px) {

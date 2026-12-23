@@ -1,9 +1,13 @@
 <template>
-  <div class="relative" ref="dropdownRef">
+  <div class="relative" ref="dropdownRef" @keydown.esc="closeDropdown">
     <button
+      ref="trigger"
+      type="button"
+      :aria-label="t('nav.switchLanguage')"
+      :aria-expanded="isOpen"
       @click="toggleDropdown"
       :disabled="switching"
-      class="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+      class="flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
       :title="currentLocale?.name"
     >
       <span class="text-base">{{ currentLocale?.flag }}</span>
@@ -24,6 +28,8 @@
         <button
           v-for="locale in availableLocales"
           :key="locale.code"
+          type="button"
+          :aria-pressed="locale.code === currentLocaleCode"
           :disabled="switching"
           @click="selectLocale(locale.code)"
           class="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700"
@@ -42,14 +48,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { setLocale, availableLocales } from '@/i18n'
 
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 
 const isOpen = ref(false)
+const trigger = ref<HTMLButtonElement>()
 const dropdownRef = ref<HTMLElement | null>(null)
 const switching = ref(false)
 
@@ -60,18 +67,22 @@ function toggleDropdown() {
   isOpen.value = !isOpen.value
 }
 
+function closeDropdown() {
+  if (!isOpen.value) return
+  isOpen.value = false
+  void nextTick(() => trigger.value?.focus())
+}
+
 async function selectLocale(code: string) {
-  if (switching.value || code === currentLocaleCode.value) {
-    isOpen.value = false
-    return
-  }
+  if (switching.value) return
+  if (code === currentLocaleCode.value) return closeDropdown()
   switching.value = true
   try {
     await setLocale(code)
-    isOpen.value = false
   } finally {
     switching.value = false
   }
+  closeDropdown()
 }
 
 function handleClickOutside(event: MouseEvent) {
