@@ -96,6 +96,11 @@ type SupplierAccountInput struct {
 	Credentials        map[string]any        `json:"credentials"`
 	Extra              map[string]any        `json:"extra"`
 	ProxyID            *int64                `json:"proxy_id"`
+	ProxyMode          string                `json:"proxy_mode,omitempty"`
+	CustomProxy        *SupplierProxyInput   `json:"custom_proxy,omitempty"`
+	resolvedProxy      *Proxy
+	existingProxyID    *int64
+	existingProxy      *Proxy
 	LoadFactor         *int                  `json:"load_factor"`
 	Priority           int                   `json:"priority"`
 	GroupIDs           []int64               `json:"group_ids"`
@@ -140,6 +145,7 @@ type supplierTestTokenPayload struct {
 	Platform        string   `json:"platform"`
 	Type            string   `json:"type"`
 	CredentialsHash string   `json:"credentials_hash"`
+	ProxyHash       string   `json:"proxy_hash,omitempty"`
 	SupportedModels []string `json:"supported_models"`
 	IssuedAtUnix    int64    `json:"iat"`
 	ExpiresAtUnix   int64    `json:"exp"`
@@ -369,6 +375,7 @@ type SupplierService struct {
 	accountRepo        SupplierAccountRepository
 	groupRepo          GroupRepository
 	proxyRepo          ProxyRepository
+	proxyProber        ProxyExitInfoProber
 	userService        *UserService
 	accountTestService *AccountTestService
 	billingService     *BillingService
@@ -635,6 +642,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 		Type:       strings.TrimSpace(input.Type),
 		SupplyMode: input.SupplyMode, SupplyChannel: input.SupplyChannel, CatalogRevision: input.CatalogRevision,
 		CredentialsHash: supplierCredentialsHash(input.Credentials),
+		ProxyHash:       supplierProxyHash(input.ProxyMode, input.resolvedProxy),
 		SupportedModels: models,
 		IssuedAtUnix:    now.Unix(),
 		ExpiresAtUnix:   expiresAt.Unix(),
@@ -653,6 +661,9 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	_, errMsg := parseTestSSEOutput(w.Body.String())
 	if err != nil || strings.TrimSpace(errMsg) != "" {
 		// 上游错误可能包含请求头或原始授权内容，不向浏览器转发。
+		if account != nil && account.Proxy != nil {
+			return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("模型 %s 验证失败，请检查自定义代理配置、服务授权、额度和模型权限", model))
+		}
 		return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("模型 %s 验证失败，请检查服务授权、额度和模型权限", model))
 	}
 	return nil
@@ -677,6 +688,10 @@ func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64
 		return nil, ErrSupplierAccountDenied
 	}
 	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
+	if isSupplierOwnedProxy(account) {
+		input.existingProxyID = account.ProxyID
+		input.existingProxy = account.Proxy
+	}
 	return s.testSupply(c, userID, "update", accountID, input)
 }
 
@@ -707,6 +722,14 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if err := s.validateSupplierAccountSuggestions(ctx, input); err != nil {
 		return nil, err
 	}
+	var resolvedProxyID *int64
+	var resolvedProxyEntity *Proxy
+	if input.ProxyMode == SupplyProxyModeCustom && input.resolvedProxy != nil {
+		resolvedProxyID, resolvedProxyEntity, err = s.resolveOrCreateSupplierProxy(ctx, profile.ID, input.resolvedProxy)
+		if err != nil {
+			return nil, err
+		}
+	}
 	expiresAt := unixSecondsPtrToTime(input.ExpiresAt)
 	now := time.Now()
 	// 直通入池（无需审核）：默认进入候选池（approved + schedulable=false），
@@ -727,7 +750,8 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 		Type:                 strings.TrimSpace(input.Type),
 		Credentials:          input.Credentials,
 		Extra:                input.Extra,
-		ProxyID:              input.ProxyID,
+		ProxyID:              resolvedProxyID,
+		Proxy:                resolvedProxyEntity,
 		Concurrency:          defaultSupplyAccountConcurrency,
 		LoadFactor:           nil,
 		Priority:             priority,
@@ -772,6 +796,10 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		return nil, ErrSupplierAccountDenied
 	}
 	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
+	if isSupplierOwnedProxy(account) {
+		input.existingProxyID = account.ProxyID
+		input.existingProxy = account.Proxy
+	}
 	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
 	}
@@ -803,6 +831,22 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		if account.ExpiresAt != nil && input.ExpiresAt == nil {
 			return nil, supplierAccountInvalid("请明确选择新的授权截止时间")
 		}
+		switch input.ProxyMode {
+		case SupplyProxyModeCustom:
+			pid, pEntity, err := s.resolveOrCreateSupplierProxy(ctx, profile.ID, input.resolvedProxy)
+			if err != nil {
+				return nil, err
+			}
+			account.ProxyID = pid
+			account.Proxy = pEntity
+		case SupplyProxyModeKeep:
+			// Preserve existing supplier proxy binding.
+		default:
+			if isSupplierOwnedProxy(account) {
+				account.ProxyID = nil
+				account.Proxy = nil
+			}
+		}
 		account.ExpiresAt = unixSecondsPtrToTime(input.ExpiresAt)
 		account.Credentials = input.Credentials
 		account.Extra = input.Extra
@@ -824,7 +868,20 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	account.Type = strings.TrimSpace(input.Type)
 	account.Credentials = input.Credentials
 	account.Extra = input.Extra
-	account.ProxyID = input.ProxyID
+	switch input.ProxyMode {
+	case SupplyProxyModeCustom:
+		pid, pEntity, err := s.resolveOrCreateSupplierProxy(ctx, profile.ID, input.resolvedProxy)
+		if err != nil {
+			return nil, err
+		}
+		account.ProxyID = pid
+		account.Proxy = pEntity
+	case SupplyProxyModeKeep:
+		// Preserve existing supplier proxy binding.
+	default:
+		account.ProxyID = nil
+		account.Proxy = nil
+	}
 	account.LoadFactor = nil
 	account.Priority = 50
 	if err := s.validateSupplierAccountSuggestions(ctx, input); err != nil {
@@ -1306,7 +1363,7 @@ func normalizeSupportedModels(models []string) []string {
 }
 
 func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int64) *Account {
-	return &Account{
+	account := &Account{
 		supplyPreflight:    input.oauthGrant,
 		ID:                 0,
 		Name:               strings.TrimSpace(input.Name),
@@ -1325,6 +1382,13 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		AutoPauseOnExpired: true,
 		ExpiresAt:          unixSecondsPtrToTime(input.ExpiresAt),
 	}
+	if input.resolvedProxy != nil {
+		transientProxyID := int64(-1)
+		cp := *input.resolvedProxy
+		account.ProxyID = &transientProxyID
+		account.Proxy = &cp
+	}
+	return account
 }
 
 func supplierCredentialsHash(credentials map[string]any) string {
@@ -1396,6 +1460,9 @@ func (s *SupplierService) validateSupplierTestToken(supplierID int64, operation 
 	}
 	if payload.CredentialsHash != supplierCredentialsHash(input.Credentials) {
 		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match credentials")
+	}
+	if payload.ProxyHash != "" && payload.ProxyHash != supplierProxyHash(input.ProxyMode, input.resolvedProxy) {
+		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match proxy configuration")
 	}
 	if !sameStringSlice(payload.SupportedModels, models) {
 		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match supported models")

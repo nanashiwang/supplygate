@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   cancelProject: vi.fn(),
   testAccount: vi.fn(),
   createAccount: vi.fn(),
+  testProxy: vi.fn(),
   billBreakdown: vi.fn(),
   dashboardRecent: vi.fn(),
   listAccounts: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('@/api/supplier', async (importOriginal) => {
       ...actual.supplierAPI,
       testAccount: mocks.testAccount,
       createAccount: mocks.createAccount,
+      testProxy: mocks.testProxy,
       billBreakdown: mocks.billBreakdown,
       dashboardRecent: mocks.dashboardRecent,
       listAccounts: mocks.listAccounts,
@@ -220,6 +222,58 @@ describe('Supply module views', () => {
     expect(wrapper.text()).not.toContain('sk-fail-secret-9999')
     // Failed key retained for retry
     expect((wrapper.get('#supply-keys').element as HTMLTextAreaElement).value).toBe('sk-fail-secret-9999')
+    wrapper.unmount()
+  })
+
+  it('SupplySubmitView supports CRS-style custom proxy quick-parse, connectivity test, and proxy submission', async () => {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=api&channel=OpenAI-%E5%B0%8F%E9%A2%9D&model=gpt-5')
+    mocks.testProxy.mockResolvedValueOnce({ success: true, ip_address: '8.8.8.8', country: 'US', latency_ms: 38 })
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tok-proxy', expires_at: '2099-01-01T00:00:00Z', models: ['gpt-5'], tested_at: '2026-12-23T00:00:00Z' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 502 })
+
+    const wrapper = mount(SupplySubmitView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('使用系统 IP')
+    await wrapper.get('input[type="radio"][value="custom"]').setValue(true)
+    const quickInput = wrapper.get('input[placeholder*="socks5://"]')
+    await quickInput.setValue('socks5://alice:pw123@8.8.8.8:1080')
+    await quickInput.trigger('input')
+    expect(wrapper.text()).toContain('已自动解析代理配置')
+    expect(wrapper.text()).toContain('socks5://8.8.8.8:1080')
+
+    const testBtn = wrapper.findAll('button').find(b => b.text().includes('测试代理'))!
+    await testBtn.trigger('click')
+    await flushPromises()
+    expect(mocks.testProxy).toHaveBeenCalledWith({
+      protocol: 'socks5',
+      host: '8.8.8.8',
+      port: 1080,
+      username: 'alice',
+      password: 'pw123'
+    })
+    expect(wrapper.text()).toContain('8.8.8.8')
+    expect(wrapper.text()).toContain('38ms')
+
+    await wrapper.get('#supply-keys').setValue('sk-proxy-key-8888')
+    await wrapper.get('input[type="checkbox"][required]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.testAccount).toHaveBeenCalledWith(expect.objectContaining({
+      proxy_mode: 'custom',
+      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'alice', password: 'pw123' }
+    }))
+    expect(mocks.createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      proxy_mode: 'custom',
+      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'alice', password: 'pw123' },
+      test_token: 'tok-proxy'
+    }))
     wrapper.unmount()
   })
 

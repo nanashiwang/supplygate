@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -544,11 +545,26 @@ func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplie
 
 	// A soft delete retains historical usage. Remove upstream authorization in
 	// the same transaction and recheck ownership under the row lock.
+	var cleanupProxyID *int64
 	if supplierID != nil {
+		existingAcc, err := txClient.Account.Query().Where(
+			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
+			dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.SupplierIDEQ(*supplierID),
+		).ForUpdate().Only(ctx)
+		if err != nil {
+			if dbent.IsNotFound(err) {
+				return service.ErrSupplierAccountDenied
+			}
+			return err
+		}
+		if existingAcc.ProxyID != nil {
+			pid := *existingAcc.ProxyID
+			cleanupProxyID = &pid
+		}
 		n, err := txClient.Account.Update().Where(
 			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
 			dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.SupplierIDEQ(*supplierID),
-		).SetSchedulable(false).SetCredentials(map[string]any{}).SetExtra(map[string]any{}).Save(ctx)
+		).SetSchedulable(false).ClearProxyID().SetCredentials(map[string]any{}).SetExtra(map[string]any{}).Save(ctx)
 		if err != nil {
 			return err
 		}
@@ -565,6 +581,25 @@ func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplie
 	}
 	if _, err := txClient.Account.Delete().Where(dbaccount.IDEQ(id)).Exec(ctx); err != nil {
 		return err
+	}
+	if supplierID != nil && cleanupProxyID != nil {
+		prefix := fmt.Sprintf("供号#%d · ", *supplierID)
+		remaining, countErr := txClient.Account.Query().Where(
+			dbaccount.ProxyIDEQ(*cleanupProxyID),
+			dbaccount.DeletedAtIsNil(),
+		).Count(ctx)
+		if countErr == nil && remaining == 0 {
+			if _, wipeErr := txClient.Proxy.Update().Where(
+				dbproxy.IDEQ(*cleanupProxyID),
+				dbproxy.NameHasPrefix(prefix),
+				dbproxy.DeletedAtIsNil(),
+			).ClearUsername().ClearPassword().SetStatus(service.StatusDisabled).Save(ctx); wipeErr == nil {
+				_, _ = txClient.Proxy.Delete().Where(
+					dbproxy.IDEQ(*cleanupProxyID),
+					dbproxy.NameHasPrefix(prefix),
+				).Exec(ctx)
+			}
+		}
 	}
 
 	if tx != nil {

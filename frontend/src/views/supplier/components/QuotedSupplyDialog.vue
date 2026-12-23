@@ -52,6 +52,13 @@
             {{ t('market.until') }}
             <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
           </label>
+          <SupplyProxyConfig
+            v-if="quote.auth === 'key'"
+            v-model="proxyConfig"
+            :existing-meta="existingProxyMeta"
+            :disabled="busy || !secure"
+            id-prefix="quoted-supply"
+          />
           <label class="flex items-start gap-2 text-xs leading-5">
             <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t('market.accept') }}
           </label>
@@ -74,11 +81,19 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import SupplyProxyConfig from './SupplyProxyConfig.vue'
 import { formatPercent, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { useAppStore } from '@/stores'
 import { subscriptionPercent, uniformRate } from '@/utils/subscriptionPricing'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
+import {
+  buildSupplierProxyPayload,
+  createDefaultProxyConfig,
+  isProxyConfigReady,
+  readAccountProxyMeta,
+  type SupplyProxyConfigValue
+} from '@/utils/supplyProxy'
 import type { Account } from '@/types'
 
 const props = defineProps<{ quote: SupplyOffer; market: SupplyMarket; account?: Account; grant?: ProjectGrant }>()
@@ -95,6 +110,8 @@ const busy = ref(false)
 const error = ref('')
 const expiry = ref('')
 const renewing = props.account?.approval_status === 'approved'
+const existingProxyMeta = computed(() => readAccountProxyMeta(props.account?.extra))
+const proxyConfig = ref<SupplyProxyConfigValue>(createDefaultProxyConfig(existingProxyMeta.value ? 'keep' : 'system'))
 const needsGrant = props.quote.auth === 'project' && !props.grant
 const choices = computed(() => props.market.offers.filter(q => q.mode === props.quote.mode && q.channel === props.quote.channel))
 const rate = computed(() => props.quote.mode === 'subscription' ? uniformRate(choices.value) : null)
@@ -104,7 +121,7 @@ const needsReview = computed(() => props.quote.mode === 'subscription' || choice
     (other.discount !== q.discount || JSON.stringify(other.base) !== JSON.stringify(q.base))))))
 const ready = computed(() => !busy.value && secure && (needsGrant
   ? consent.value && !!project.value
-  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || secret.value.length >= 8)))
+  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || (secret.value.length >= 8 && isProxyConfigReady(proxyConfig.value)))))
 let disposed = false
 let submitted = false
 watch(selected, () => { accepted.value = false }, { deep: true })
@@ -115,6 +132,7 @@ function close() {
 onBeforeUnmount(() => {
   disposed = true
   secret.value = ''
+  proxyConfig.value.password = ''
   if (!submitted && props.grant && !busy.value) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})
 })
 
@@ -135,13 +153,18 @@ async function submit() {
       error.value = t('supply.invalidExpiry')
       return
     }
+    const proxyPayload = q.auth === 'key' ? buildSupplierProxyPayload(proxyConfig.value) : null
+    if (q.auth === 'key' && !proxyPayload) {
+      error.value = t('supplyProxy.incomplete')
+      return
+    }
     const payload: SupplierAccountInput = {
       supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
       name: name.value, authorized: true, platform: q.platform,
       expires_at: until, supported_models: [...selected.value],
       ...(props.grant
         ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: props.grant.grant_id }
-        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: q.base_url, api_key: secret.value } })
+        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: q.base_url, api_key: secret.value }, ...(proxyPayload || {}) })
     }
     const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
     if (disposed) return
@@ -152,6 +175,7 @@ async function submit() {
     submitted = true
     if (disposed) return
     secret.value = ''
+    proxyConfig.value.password = ''
     app.showSuccess(t(renewing ? 'supply.renewed' : 'market.submitted'))
     emit('submitted', q.platform)
   } catch (cause) {

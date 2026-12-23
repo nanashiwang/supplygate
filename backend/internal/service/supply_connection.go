@@ -78,15 +78,28 @@ func prepareSupplyConnection(input *SupplierAccountInput) error {
 		return supplierAccountInvalid("请选择平台已核准的接口地址")
 	}
 	input.Credentials = map[string]any{"api_key": key, "base_url": selected.BaseURL}
-	return prepareSupplyParameters(input, key)
+	if err := prepareSupplyParameters(input, key); err != nil {
+		return err
+	}
+	return prepareSupplierProxy(context.Background(), input, false)
 }
 
 func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, input *SupplierAccountInput) error {
 	if input.ConnectionKind != "oauth" {
-		return prepareSupplyConnection(input)
+		if err := prepareSupplyConnection(input); err != nil {
+			return err
+		}
+		if input.resolvedProxy != nil {
+			if _, err := validateSupplierProxyHost(ctx, input.resolvedProxy.Host, true); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if !input.Authorized || input.Platform != PlatformGemini || input.Type != AccountTypeOAuth ||
-		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil {
+		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil ||
+		(strings.TrimSpace(input.ProxyMode) != "" && strings.ToLower(strings.TrimSpace(input.ProxyMode)) != SupplyProxyModeSystem) ||
+		input.CustomProxy != nil {
 		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
 	}
 	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)

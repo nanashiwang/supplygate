@@ -427,6 +427,7 @@
           <p v-else class="mt-2 text-sm text-gray-500">使用平台默认模型列表</p>
           <p class="mt-2 text-xs text-gray-500">
             账号并发上限 {{ selectedAccount.concurrency }}
+            <span> · 出口：{{ adminProxyLabel(selectedAccount) }}</span>
             <span v-if="selectedAccount.supplier_tested_at"> · 连通性验证通过于 {{ formatDateTime(selectedAccount.supplier_tested_at) }}</span>
             <span v-if="selectedAccount.expires_at"> · 授权截止 {{ formatDateTime(new Date(selectedAccount.expires_at * 1000).toISOString()) }}</span>
           </p>
@@ -468,6 +469,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound, RefreshCw } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import { formatProxyMetaSummary, readAccountProxyMeta } from '@/utils/supplyProxy'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
@@ -582,6 +584,17 @@ function modelSummary(account: Account) {
   if (!models.length) return '默认模型'
   if (models.length <= 3) return models.join(', ')
   return `${models.slice(0, 3).join(', ')} 等 ${models.length} 个模型`
+}
+
+function adminProxyLabel(account: Account) {
+  if (account.proxy?.host && account.proxy?.port) {
+    const proto = account.proxy.protocol || 'http'
+    const host = account.proxy.host.includes(':') && !account.proxy.host.startsWith('[') ? `[${account.proxy.host}]` : account.proxy.host
+    return `自定义代理 · ${proto}://${host}:${account.proxy.port}`
+  }
+  const meta = readAccountProxyMeta(account.extra)
+  if (meta) return `自定义代理 · ${formatProxyMetaSummary(meta)}`
+  return '系统 IP'
 }
 
 function formatDateTime(value?: string | null) {

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -239,6 +240,11 @@ func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Accou
 		update := accounts.client.Account.UpdateOneID(a.ID).Where(dbaccount.TypeEQ(a.Type), dbaccount.PlatformEQ(a.Platform)).
 			SetCredentials(a.Credentials).SetSupportedModels(a.SupportedModels).SetSupplierTestedModels(a.SupplierTestedModels).
 			SetSupplierTestedAt(*a.SupplierTestedAt).SetAutoPauseOnExpired(true)
+		if a.ProxyID != nil {
+			update.SetProxyID(*a.ProxyID)
+		} else {
+			update.ClearProxyID()
+		}
 		if a.SupplyMode() != "" && !a.Schedulable {
 			update.SetSchedulable(false)
 		}
@@ -248,8 +254,27 @@ func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Accou
 		if err := update.Exec(ctx); err != nil {
 			return err
 		}
-		if _, err := accounts.sql.ExecContext(ctx, "UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb) || jsonb_build_object('supply_authorized_at',$2::text) WHERE id=$1", a.ID, a.Extra["supply_authorized_at"]); err != nil {
-			return err
+		patch := map[string]any{"supply_authorized_at": a.Extra["supply_authorized_at"]}
+		if mode, ok := a.Extra["supply_proxy_mode"].(string); ok && mode != "" {
+			patch["supply_proxy_mode"] = mode
+		}
+		if info, ok := a.Extra["supply_proxy"]; ok && info != nil {
+			patch["supply_proxy"] = info
+			patchJSON, err := json.Marshal(patch)
+			if err != nil {
+				return err
+			}
+			if _, err := accounts.sql.ExecContext(ctx, "UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb) || $2::jsonb WHERE id=$1", a.ID, string(patchJSON)); err != nil {
+				return err
+			}
+		} else {
+			patchJSON, err := json.Marshal(patch)
+			if err != nil {
+				return err
+			}
+			if _, err := accounts.sql.ExecContext(ctx, "UPDATE accounts SET extra=(COALESCE(extra,'{}'::jsonb) - 'supply_proxy') || $2::jsonb WHERE id=$1", a.ID, string(patchJSON)); err != nil {
+				return err
+			}
 		}
 		return enqueueSchedulerOutbox(ctx, accounts.sql, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, buildSchedulerGroupPayload(a.GroupIDs))
 	})

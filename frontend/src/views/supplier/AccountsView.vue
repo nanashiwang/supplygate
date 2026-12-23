@@ -144,6 +144,9 @@
                         : t('pool.moreModels', { n: account.supported_models.length - 2 }) }}
                     </button>
                   </div>
+                  <div v-if="account.type === 'apikey'" class="workspace-caption mt-1 font-mono text-[11px]">
+                    {{ proxyCaption(account) }}
+                  </div>
                   <div v-if="account.expires_at" class="workspace-caption mt-1">
                     {{ t('supply.validUntil') }} {{ formatDateTime(new Date(account.expires_at * 1000).toISOString()) }}
                   </div>
@@ -262,6 +265,7 @@ import { useAppStore, useAuthStore } from '@/stores'
 import type { Account, ChannelModelPricing } from '@/types'
 import { formatCount } from '@/utils/supplierReport'
 import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/utils/supplierAccountRuntime'
+import { formatProxyMetaSummary, readAccountProxyMeta } from '@/utils/supplyProxy'
 
 const accounts = ref<Account[]>([])
 const summary = ref<SupplierAccountsSummary | null>(null)
@@ -349,6 +353,12 @@ function runtimeInfoClass(tone: SupplierRuntimeTone): string {
   if (tone === 'danger') return 'text-red-600 dark:text-red-400'
   if (tone === 'warning') return 'text-amber-600 dark:text-amber-400'
   return 'text-gray-500 dark:text-dark-400'
+}
+
+function proxyCaption(account: Account): string {
+  const meta = readAccountProxyMeta(account.extra)
+  if (meta) return `${t('supplyProxy.badgeCustom')} · ${formatProxyMetaSummary(meta)}`
+  return t('supplyProxy.badgeSystem')
 }
 
 const { t } = useI18n()

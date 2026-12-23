@@ -258,6 +258,13 @@
                     </div>
                   </div>
 
+                  <!-- Outbound Proxy IP (System IP vs Custom Proxy IP, CRS style) -->
+                  <SupplyProxyConfig
+                    v-model="proxyConfig"
+                    :disabled="busy || paused || !secure"
+                    id-prefix="supply-submit"
+                  />
+
                   <!-- Consent -->
                   <label class="supply-consent">
                     <input v-model="accepted" type="checkbox" required class="mt-0.5 rounded" />
@@ -364,6 +371,13 @@
                   : t('market.supplyForm.summaryQuantityKeys', { count: parsedKeys.keys.length }) }}
               </dd>
             </div>
+            <div v-if="activeOffer?.auth !== 'project'" class="summary-row">
+              <dt>{{ t('market.supplyForm.summaryProxy') }}</dt>
+              <dd class="max-w-[190px] truncate text-right font-medium">
+                <template v-if="proxyConfig.mode === 'system'">{{ t('supplyProxy.system') }}</template>
+                <span v-else class="font-mono text-xs">{{ proxySummary || t('supplyProxy.incomplete') }}</span>
+              </dd>
+            </div>
             <div class="summary-row">
               <dt>{{ t('market.supplyForm.summaryNotes') }}</dt>
               <dd class="max-w-[180px] truncate text-right">{{ notes.trim() || t('market.supplyForm.summaryEmpty') }}</dd>
@@ -405,9 +419,17 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import SupplyProxyConfig from './components/SupplyProxyConfig.vue'
 import { formatPercent, priceUSD, supplyCatalogAPI, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
+import {
+  buildSupplierProxyPayload,
+  createDefaultProxyConfig,
+  formatProxyConfigSummary,
+  isProxyConfigReady,
+  type SupplyProxyConfigValue
+} from '@/utils/supplyProxy'
 import { useAppStore, useAuthStore } from '@/stores'
 import { useWorkloadStore } from '@/stores/workload'
 
@@ -443,6 +465,7 @@ const keysInput = ref('')
 const showKeys = ref(false)
 const expiry = ref('')
 const notes = ref('')
+const proxyConfig = ref<SupplyProxyConfigValue>(createDefaultProxyConfig('system'))
 const accepted = ref(false)
 const projectId = ref('')
 const projectConsent = ref(false)
@@ -546,6 +569,8 @@ const perDollarSummary = computed(() => {
   return min === max ? priceUSD(min) : `${priceUSD(min)} ~ ${priceUSD(max)}`
 })
 
+const proxySummary = computed(() => formatProxyConfigSummary(proxyConfig.value))
+
 const canSubmit = computed(() => {
   if (busy.value || paused.value || !secure || !activeOffer.value) return false
   if (activeOffer.value.auth === 'project') {
@@ -557,7 +582,8 @@ const canSubmit = computed(() => {
     selectedModels.value.length > 0 &&
     parsedKeys.value.keys.length > 0 &&
     parsedKeys.value.keys.length <= maxBatchKeys &&
-    !parsedKeys.value.invalidLength
+    !parsedKeys.value.invalidLength &&
+    isProxyConfigReady(proxyConfig.value)
   )
 })
 
@@ -677,6 +703,12 @@ async function handleSubmit() {
     return
   }
 
+  const proxyPayload = buildSupplierProxyPayload(proxyConfig.value)
+  if (!proxyPayload) {
+    error.value = t('supplyProxy.incomplete')
+    return
+  }
+
   const keys = parsedKeys.value.keys
   const baseName = accountName.value.trim()
   const noteVal = notes.value.trim()
@@ -705,7 +737,8 @@ async function handleSubmit() {
         type: 'apikey',
         credentials: { base_url: offer.base_url, api_key: key },
         expires_at: until,
-        supported_models: [...selectedModels.value]
+        supported_models: [...selectedModels.value],
+        ...proxyPayload
       }
       const receipt = await supplierAPI.testAccount(payload)
       if (!receipt?.test_token) throw new Error()
@@ -717,7 +750,10 @@ async function handleSubmit() {
       const errObj = cause as { reason?: string; message?: string }
       const expired = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(errObj?.reason || '')
       const rawMsg = expired ? t('market.expired') : errObj?.message
-      const safeMsg = rawMsg && !rawMsg.includes(key) ? rawMsg : t('market.failed')
+      const proxySecret = proxyPayload.custom_proxy?.password
+      const safeMsg = rawMsg && !rawMsg.includes(key) && (!proxySecret || !rawMsg.includes(proxySecret))
+        ? rawMsg
+        : t('market.failed')
       failedKeys.push(key)
       results.value.push({ key, masked: maskKey(key), name: itemName, status: 'error', message: safeMsg })
     }
@@ -755,6 +791,7 @@ onMounted(loadMarket)
 onBeforeUnmount(() => {
   disposed = true
   keysInput.value = ''
+  proxyConfig.value.password = ''
 })
 </script>
 

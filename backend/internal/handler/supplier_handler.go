@@ -167,6 +167,26 @@ func (h *SupplierHandler) GetDefaultPricing(c *gin.Context) {
 	response.Success(c, items)
 }
 
+func (h *SupplierHandler) TestProxy(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var req service.SupplierProxyInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请检查代理配置格式")
+		return
+	}
+	result, err := h.supplierService.TestSupplierProxy(c.Request.Context(), subject.UserID, req)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, result)
+}
+
 func (h *SupplierHandler) TestAccount(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {

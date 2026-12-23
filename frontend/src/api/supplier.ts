@@ -2,6 +2,7 @@ import type { SupplyMode } from './supplyCatalog'
 import { apiClient } from './client'
 import type { Account, PaginatedResponse, AccountPlatform, AccountType, Group, Proxy, CreateAccountRequest, UsageLog, ChannelModelPricing } from '@/types'
 import type { TrendParams, TrendResponse, ModelStatsResponse } from './usage'
+import type { SupplierProxyPayload, SupplyProxyMode } from '@/utils/supplyProxy'
 
 export type SupplierStatus = 'pending' | 'approved' | 'rejected'
 
@@ -89,6 +90,8 @@ export interface SupplierAccountInput {
   credentials?: Record<string, unknown>
   extra?: Record<string, unknown>
   proxy_id?: number | null
+  proxy_mode?: SupplyProxyMode
+  custom_proxy?: SupplierProxyPayload
   load_factor?: number | null
   priority?: number
   group_ids?: number[]
@@ -105,6 +108,17 @@ export interface SupplierAccountPretestResult {
   expires_at: string
   models: string[]
   tested_at: string
+}
+
+export interface SupplierProxyTestResult {
+  success: boolean
+  message?: string
+  latency_ms?: number
+  ip_address?: string
+  country?: string
+  country_code?: string
+  region?: string
+  city?: string
 }
 
 export interface SupplierUsageSummary {
@@ -485,6 +499,13 @@ export const supplierAPI = {
   async testAccount(input: SupplierAccountInput | CreateAccountRequest): Promise<SupplierAccountPretestResult> {
     const { data } = await apiClient.post<SupplierAccountPretestResult>('/supplier/accounts/test', input, {
       timeout: 120000
+    })
+    return data
+  },
+
+  async testProxy(input: SupplierProxyPayload): Promise<SupplierProxyTestResult> {
+    const { data } = await apiClient.post<SupplierProxyTestResult>('/supplier/proxy/test', input, {
+      timeout: 30000
     })
     return data
   },

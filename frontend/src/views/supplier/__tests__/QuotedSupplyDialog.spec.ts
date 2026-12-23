@@ -5,7 +5,7 @@ import type { SupplierAccountInput } from '@/api/supplier'
 import QuotedSupplyDialog from '../components/QuotedSupplyDialog.vue'
 
 const api = vi.hoisted(() => ({
-  testAccount: vi.fn(), createAccount: vi.fn(), testAccountUpdate: vi.fn(), updateAccount: vi.fn(),
+  testAccount: vi.fn(), createAccount: vi.fn(), testAccountUpdate: vi.fn(), updateAccount: vi.fn(), testProxy: vi.fn(),
   startProject: vi.fn(), beginProjectOAuth: vi.fn(), cancelProject: vi.fn(), showSuccess: vi.fn()
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -134,5 +134,48 @@ describe('按渠道接入供给', () => {
     await wrapper.get('form').trigger('submit')
     expect(api.startProject).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('支持自定义代理 IP 快捷解析与续期保留原代理', async () => {
+    const wrapper = render({ ...q, mode: 'api' })
+    await wrapper.get('input[type="password"]').setValue('dedicated-fixture')
+    await wrapper.get('input[type="radio"][value="custom"]').setValue(true)
+    const quick = wrapper.get('input[placeholder="supplyProxy.quickPlaceholder"]')
+    await quick.setValue('socks5://u1:p1@8.8.8.8:1080')
+    await quick.trigger('input')
+    await wrapper.findAll('input[type="checkbox"]').at(-1)!.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.testAccount).toHaveBeenCalledWith(expect.objectContaining({
+      proxy_mode: 'custom',
+      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'u1', password: 'p1' }
+    }))
+    expect(api.createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      proxy_mode: 'custom',
+      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'u1', password: 'p1' }
+    }))
+    wrapper.unmount()
+
+    api.testAccountUpdate.mockResolvedValueOnce({ test_token: 'renew-token' })
+    const renew = mount(QuotedSupplyDialog, {
+      props: {
+        quote: { ...q, mode: 'api' },
+        account: {
+          id: 99, name: 'Existing', platform: 'openai', type: 'apikey', approval_status: 'approved',
+          supported_models: ['test-model'],
+          extra: { supply_proxy_mode: 'custom', supply_proxy: { protocol: 'http', host: '1.2.3.4', port: 8080, has_auth: false } }
+        } as any,
+        market: { revision: 7, configured: true, offers: [{ ...q, mode: 'api' }] }
+      },
+      global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } }
+    })
+    expect((renew.get('input[type="radio"][value="keep"]').element as HTMLInputElement).checked).toBe(true)
+    await renew.get('input[type="password"]').setValue('renewed-fixture')
+    await renew.findAll('input[type="checkbox"]').at(-1)!.setValue(true)
+    await renew.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.testAccountUpdate).toHaveBeenCalledWith(99, expect.objectContaining({ proxy_mode: 'keep' }))
+    expect(api.updateAccount).toHaveBeenCalledWith(99, expect.objectContaining({ proxy_mode: 'keep' }))
+    renew.unmount()
   })
 })

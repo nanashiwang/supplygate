@@ -162,6 +162,12 @@
           {{ t(renewing && account?.expires_at ? 'supply.renewUntil' : 'supply.expiry') }}
           <input v-model="expiry" :required="renewing && !!account?.expires_at" class="input max-w-full sm:w-auto" type="datetime-local" />
         </label>
+        <SupplyProxyConfig
+          v-model="proxyConfig"
+          :existing-meta="existingProxyMeta"
+          :disabled="saving || !secure"
+          id-prefix="legacy-supply"
+        />
         <label class="notice cursor-pointer">
           <input v-model="authorized" required type="checkbox" class="mt-0.5 shrink-0 accent-gray-900" />
           <span>{{ t('supply.consent') }}</span>
@@ -187,9 +193,17 @@ import { ArrowRight, Check, Cloud, KeyRound, Plus, ShieldCheck, X } from '@lucid
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import SupplierRates from './SupplierRates.vue'
+import SupplyProxyConfig from './SupplyProxyConfig.vue'
 import { supplierAPI, type SupplierAccountInput, type SupplyEndpoint, type SupplyKind, type SupplyOAuthPlatform, type SupplyOAuthProvider } from '@/api/supplier'
 import { useAppStore } from '@/stores'
 import { beginSupplyOAuth, supplyCallbackURL, takeSupplyOAuthReturn } from '@/utils/supplyOAuth'
+import {
+  buildSupplierProxyPayload,
+  createDefaultProxyConfig,
+  isProxyConfigReady,
+  readAccountProxyMeta,
+  type SupplyProxyConfigValue
+} from '@/utils/supplyProxy'
 import { platformName } from '@/stores/workload'
 import type { Account, AccountPlatform, ChannelModelPricing } from '@/types'
 
@@ -251,13 +265,15 @@ const selectedModels = ref<string[]>([...(props.account?.supported_models ?? [])
 const availableModels = computed(() => models.value.filter(id => !selectedModels.value.includes(id)))
 const suggestedModels = computed(() => availableModels.value.slice(0, 8))
 const expiry = ref('')
+const existingProxyMeta = computed(() => readAccountProxyMeta(props.account?.extra))
+const proxyConfig = ref<SupplyProxyConfigValue>(createDefaultProxyConfig(existingProxyMeta.value ? 'keep' : 'system'))
 const authorized = ref(false)
 const step = ref(1)
 const error = ref('')
 const saving = ref(false)
 const canContinue = computed(() => {
   if (saving.value || !secure) return false
-  if (step.value === 2 && (!selectedModels.value.length || !authorized.value)) return false
+  if (step.value === 2 && (!selectedModels.value.length || !authorized.value || !isProxyConfigReady(proxyConfig.value))) return false
   if (!isOAuth.value) return !!baseUrl.value
   return canAuthorize.value && oauthConsent.value && step.value === 1
 })
@@ -354,6 +370,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unmounted = true
   secret.value = ''
+  proxyConfig.value.password = ''
   oauthConsent.value = false
 })
 
@@ -436,12 +453,18 @@ async function proceed() {
   }
   saving.value = true
   try {
+    const proxyPayload = buildSupplierProxyPayload(proxyConfig.value)
+    if (!proxyPayload) {
+      error.value = t('supplyProxy.incomplete')
+      return
+    }
     const payload: SupplierAccountInput = {
       authorized: true, name: name.value, connection_kind: 'api',
       platform: platform.value,
       type: 'apikey', credentials: { api_key: secret.value, base_url: baseUrl.value },
       supported_models: [...selectedModels.value],
-      expires_at: expiresAt
+      expires_at: expiresAt,
+      ...proxyPayload
     }
     const id = accountId
     const test = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
@@ -450,11 +473,15 @@ async function proceed() {
     if (id) await supplierAPI.updateAccount(id, payload)
     else await supplierAPI.createAccount(payload)
     secret.value = ''
+    proxyConfig.value.password = ''
     app.showSuccess(t(renewing ? 'supply.renewed' : id ? 'supplierQuote.resubmitted' : 'supplierQuote.created'))
     emit('submitted', platform.value)
   } catch (cause) {
     const { message } = cause as { message?: string }
-    error.value = message && !message.includes(secret.value) ? message : t('supply.submitFailed')
+    const proxySecret = proxyConfig.value.password
+    error.value = message && !message.includes(secret.value) && (!proxySecret || !message.includes(proxySecret))
+      ? message
+      : t('supply.submitFailed')
   } finally {
     saving.value = false
   }

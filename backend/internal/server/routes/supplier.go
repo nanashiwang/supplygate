@@ -61,6 +61,7 @@ func RegisterSupplierRoutes(
 		secure.POST("/oauth/complete", h.Supplier.CompleteSupplyOAuth)
 		secure.GET("/oauth/links/:id/models", h.Supplier.PersonalModels)
 		secure.POST("/oauth/links/:id/invoke", h.Supplier.InvokePersonalModel)
+		secure.POST("/proxy/test", h.Supplier.TestProxy)
 		secure.POST("/accounts/test", h.Supplier.TestAccount)
 		secure.POST("/accounts/:id/test", h.Supplier.TestAccountUpdate)
 		secure.POST("/accounts", h.Supplier.CreateAccount)
