@@ -891,7 +891,6 @@ export default {
     guideHelp: '需要协助时，提交工单并在原工单中跟进回复。',
     apiDocs: '开发 API',
     navigation: '工作台导航',
-    admin: '管理工作台',
     personal: '个人工作台',
     platforms: '平台负载',
     inUse: '{count} 在用',

@@ -891,7 +891,6 @@ export default {
     guideHelp: 'Open a ticket for help and track replies in the same thread.',
     apiDocs: 'API guide',
     navigation: 'Workspace navigation',
-    admin: 'Admin workspace',
     personal: 'Personal workspace',
     platforms: 'Platform load',
     inUse: '{count} live',

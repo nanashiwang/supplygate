@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import zh from '@/i18n/locales/zh'
+import { defaultSiteName } from '@/utils/siteName'
 import { useAdminSettingsStore, useAuthStore } from '@/stores'
 import AppSidebar from '../AppSidebar.vue'
 
@@ -45,12 +46,10 @@ describe('AppSidebar custom SVG styles', () => {
 })
 
 describe('AppSidebar header styles', () => {
-  it.each(['user', 'admin'] as const)('shows the workspace caption only to admins (%s)', async (role) => {
+  it.each(['user', 'admin'] as const)('shows only the site name beside the logo (%s)', async (role) => {
     const sidebar = await renderSidebar(role)
-    const brand = sidebar.get('.sidebar-brand')
-    expect(brand.get('.font-semibold').text()).not.toBe('')
-    expect(brand.find('.workspace-caption').exists()).toBe(role === 'admin')
-    if (role === 'admin') expect(brand.get('.workspace-caption').text()).toBe('管理工作台')
+    expect(sidebar.get('.sidebar-brand').text()).toBe(defaultSiteName)
+    expect(sidebar.find('.sidebar-header .workspace-caption').exists()).toBe(false)
     sidebar.unmount()
   })
 

@@ -34,16 +34,13 @@
           </div>
         </div>
       </section>
-      <section id="quick-start" class="space-y-3">
-        <h2 v-if="auth.isAdmin" class="workspace-section">{{ t('workspace.admin') }}</h2>
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <RouterLink v-for="item in links" :key="item.label" :to="item.to" class="entry-card">
-            <div class="flex items-center justify-between gap-2 text-sm font-semibold">
-              <component :is="item.icon" :size="17" /> <span class="flex-1">{{ t(item.label) }}</span><ArrowUpRight :size="15" />
-            </div>
-            <p class="workspace-description mt-3">{{ t(item.hint) }}</p>
-          </RouterLink>
-        </div>
+      <section id="quick-start" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <RouterLink v-for="item in links" :key="item.label" :to="item.to" class="entry-card">
+          <div class="flex items-center justify-between gap-2 text-sm font-semibold">
+            <component :is="item.icon" :size="17" /> <span class="flex-1">{{ t(item.label) }}</span><ArrowUpRight :size="15" />
+          </div>
+          <p class="workspace-description mt-3">{{ t(item.hint) }}</p>
+        </RouterLink>
       </section>
     </main>
     <footer class="workspace-caption flex flex-wrap items-center justify-between gap-2 border-t px-5 py-4">
