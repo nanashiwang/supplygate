@@ -56,6 +56,15 @@ describe('AppSidebar header styles', () => {
   })
 })
 
+describe('侧栏底部', () => {
+  it.each(['user', 'admin'] as const)('%s 的侧栏底部只保留账号菜单', async (role) => {
+    const sidebar = await renderSidebar(role)
+    expect(sidebar.find('.sidebar-bottom > account-menu-stub:only-child').exists()).toBe(true)
+    expect(sidebar.find('.sidebar-header version-badge-stub').exists()).toBe(role === 'admin')
+    sidebar.unmount()
+  })
+})
+
 describe('管理员导航', () => {
   it('在运营概览下方高亮平台用量走势，保留独立的真实平台统计', async () => {
     const sidebar = await renderSidebar('admin')

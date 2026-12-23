@@ -61,14 +61,6 @@
 
     <div class="sidebar-bottom">
       <AccountMenu :compact="sidebarCollapsed" />
-      <div v-if="!sidebarCollapsed" class="sidebar-footer">
-        <Layers :size="16" />
-        <div class="min-w-0">
-          <div class="text-[10px] leading-3 text-gray-500 dark:text-dark-400">POWERED BY</div>
-          <div class="truncate text-[11px] font-medium leading-3">StarPool · Sub2API</div>
-        </div>
-        <span v-if="appStore.siteVersion" class="ml-auto text-[10px] tabular-nums">v{{ appStore.siteVersion }}</span>
-      </div>
     </div>
   </aside>
   <Transition name="fade">
@@ -309,22 +301,10 @@ watch(() => route.path, () => {
 .sidebar-svg-icon :deep(svg) {
   display: block;
 }
-.sidebar-bottom { display: grid; gap: 9px; padding: 8px 16px 16px; }
-.account-summary, .sidebar-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-}
-.account-summary:hover { background: var(--soft); }
-.sidebar-footer { background: transparent; color: var(--muted); padding: 7px 9px; }
+.sidebar-bottom { padding: 8px 16px 16px; }
 .compact { width: 64px; }
 .compact .sidebar-header { padding: 0 16px; }
 .compact .sidebar-bottom { padding-inline: 8px; }
 .compact .sidebar-link { justify-content: center; }
 @media (max-width: 1023px) { .sidebar { width: min(288px, 90vw); } }
-@media (max-height: 680px) { .sidebar-footer, .account-summary { display: none; } }
 </style>
