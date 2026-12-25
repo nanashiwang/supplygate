@@ -139,6 +139,12 @@ func (_c *APIKeyCreate) SetIPBlacklist(v []string) *APIKeyCreate {
 	return _c
 }
 
+// SetPoolScopes sets the "pool_scopes" field.
+func (_c *APIKeyCreate) SetPoolScopes(v []string) *APIKeyCreate {
+	_c.mutation.SetPoolScopes(v)
+	return _c
+}
+
 // SetQuota sets the "quota" field.
 func (_c *APIKeyCreate) SetQuota(v float64) *APIKeyCreate {
 	_c.mutation.SetQuota(v)
@@ -547,6 +553,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 		_spec.SetField(apikey.FieldIPBlacklist, field.TypeJSON, value)
 		_node.IPBlacklist = value
 	}
+	if value, ok := _c.mutation.PoolScopes(); ok {
+		_spec.SetField(apikey.FieldPoolScopes, field.TypeJSON, value)
+		_node.PoolScopes = value
+	}
 	if value, ok := _c.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)
 		_node.Quota = value
@@ -844,6 +854,24 @@ func (u *APIKeyUpsert) UpdateIPBlacklist() *APIKeyUpsert {
 // ClearIPBlacklist clears the value of the "ip_blacklist" field.
 func (u *APIKeyUpsert) ClearIPBlacklist() *APIKeyUpsert {
 	u.SetNull(apikey.FieldIPBlacklist)
+	return u
+}
+
+// SetPoolScopes sets the "pool_scopes" field.
+func (u *APIKeyUpsert) SetPoolScopes(v []string) *APIKeyUpsert {
+	u.Set(apikey.FieldPoolScopes, v)
+	return u
+}
+
+// UpdatePoolScopes sets the "pool_scopes" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdatePoolScopes() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldPoolScopes)
+	return u
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (u *APIKeyUpsert) ClearPoolScopes() *APIKeyUpsert {
+	u.SetNull(apikey.FieldPoolScopes)
 	return u
 }
 
@@ -1280,6 +1308,27 @@ func (u *APIKeyUpsertOne) UpdateIPBlacklist() *APIKeyUpsertOne {
 func (u *APIKeyUpsertOne) ClearIPBlacklist() *APIKeyUpsertOne {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.ClearIPBlacklist()
+	})
+}
+
+// SetPoolScopes sets the "pool_scopes" field.
+func (u *APIKeyUpsertOne) SetPoolScopes(v []string) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetPoolScopes(v)
+	})
+}
+
+// UpdatePoolScopes sets the "pool_scopes" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdatePoolScopes() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdatePoolScopes()
+	})
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (u *APIKeyUpsertOne) ClearPoolScopes() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearPoolScopes()
 	})
 }
 
@@ -1918,6 +1967,27 @@ func (u *APIKeyUpsertBulk) UpdateIPBlacklist() *APIKeyUpsertBulk {
 func (u *APIKeyUpsertBulk) ClearIPBlacklist() *APIKeyUpsertBulk {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.ClearIPBlacklist()
+	})
+}
+
+// SetPoolScopes sets the "pool_scopes" field.
+func (u *APIKeyUpsertBulk) SetPoolScopes(v []string) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetPoolScopes(v)
+	})
+}
+
+// UpdatePoolScopes sets the "pool_scopes" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdatePoolScopes() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdatePoolScopes()
+	})
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (u *APIKeyUpsertBulk) ClearPoolScopes() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearPoolScopes()
 	})
 }
 

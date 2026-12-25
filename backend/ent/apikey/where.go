@@ -605,6 +605,16 @@ func IPBlacklistNotNil() predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotNull(FieldIPBlacklist))
 }
 
+// PoolScopesIsNil applies the IsNil predicate on the "pool_scopes" field.
+func PoolScopesIsNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldIsNull(FieldPoolScopes))
+}
+
+// PoolScopesNotNil applies the NotNil predicate on the "pool_scopes" field.
+func PoolScopesNotNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotNull(FieldPoolScopes))
+}
+
 // QuotaEQ applies the EQ predicate on the "quota" field.
 func QuotaEQ(v float64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldQuota, v))

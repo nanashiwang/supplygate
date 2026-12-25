@@ -21,6 +21,7 @@ export async function list(
     search?: string
     status?: string
     group_id?: number | string
+    pool_scope?: string
     sort_by?: string
     sort_order?: 'asc' | 'desc'
   },
@@ -65,10 +66,13 @@ export async function create(
   ipBlacklist?: string[],
   quota?: number,
   expiresInDays?: number,
-  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number }
+  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
+  poolScopes?: string[]
 ): Promise<ApiKey> {
   const payload: CreateApiKeyRequest = { name }
-  if (groupId !== undefined) {
+  if (poolScopes !== undefined) {
+    payload.pool_scopes = poolScopes
+  } else if (groupId !== undefined) {
     payload.group_id = groupId
   }
   if (customKey) {

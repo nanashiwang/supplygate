@@ -82,12 +82,17 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 	if k == nil {
 		return nil
 	}
+	poolScopes := k.PoolScopes
+	if poolScopes == nil {
+		poolScopes = []string{}
+	}
 	out := &APIKey{
 		ID:            k.ID,
 		UserID:        k.UserID,
 		Key:           k.Key,
 		Name:          k.Name,
 		GroupID:       k.GroupID,
+		PoolScopes:    poolScopes,
 		Status:        k.Status,
 		IPWhitelist:   k.IPWhitelist,
 		IPBlacklist:   k.IPBlacklist,

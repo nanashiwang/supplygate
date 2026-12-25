@@ -190,6 +190,24 @@ func (_u *APIKeyUpdate) ClearIPBlacklist() *APIKeyUpdate {
 	return _u
 }
 
+// SetPoolScopes sets the "pool_scopes" field.
+func (_u *APIKeyUpdate) SetPoolScopes(v []string) *APIKeyUpdate {
+	_u.mutation.SetPoolScopes(v)
+	return _u
+}
+
+// AppendPoolScopes appends value to the "pool_scopes" field.
+func (_u *APIKeyUpdate) AppendPoolScopes(v []string) *APIKeyUpdate {
+	_u.mutation.AppendPoolScopes(v)
+	return _u
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (_u *APIKeyUpdate) ClearPoolScopes() *APIKeyUpdate {
+	_u.mutation.ClearPoolScopes()
+	return _u
+}
+
 // SetQuota sets the "quota" field.
 func (_u *APIKeyUpdate) SetQuota(v float64) *APIKeyUpdate {
 	_u.mutation.ResetQuota()
@@ -624,6 +642,17 @@ func (_u *APIKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.IPBlacklistCleared() {
 		_spec.ClearField(apikey.FieldIPBlacklist, field.TypeJSON)
 	}
+	if value, ok := _u.mutation.PoolScopes(); ok {
+		_spec.SetField(apikey.FieldPoolScopes, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPoolScopes(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, apikey.FieldPoolScopes, value)
+		})
+	}
+	if _u.mutation.PoolScopesCleared() {
+		_spec.ClearField(apikey.FieldPoolScopes, field.TypeJSON)
+	}
 	if value, ok := _u.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)
 	}
@@ -974,6 +1003,24 @@ func (_u *APIKeyUpdateOne) AppendIPBlacklist(v []string) *APIKeyUpdateOne {
 // ClearIPBlacklist clears the value of the "ip_blacklist" field.
 func (_u *APIKeyUpdateOne) ClearIPBlacklist() *APIKeyUpdateOne {
 	_u.mutation.ClearIPBlacklist()
+	return _u
+}
+
+// SetPoolScopes sets the "pool_scopes" field.
+func (_u *APIKeyUpdateOne) SetPoolScopes(v []string) *APIKeyUpdateOne {
+	_u.mutation.SetPoolScopes(v)
+	return _u
+}
+
+// AppendPoolScopes appends value to the "pool_scopes" field.
+func (_u *APIKeyUpdateOne) AppendPoolScopes(v []string) *APIKeyUpdateOne {
+	_u.mutation.AppendPoolScopes(v)
+	return _u
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (_u *APIKeyUpdateOne) ClearPoolScopes() *APIKeyUpdateOne {
+	_u.mutation.ClearPoolScopes()
 	return _u
 }
 
@@ -1440,6 +1487,17 @@ func (_u *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err erro
 	}
 	if _u.mutation.IPBlacklistCleared() {
 		_spec.ClearField(apikey.FieldIPBlacklist, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.PoolScopes(); ok {
+		_spec.SetField(apikey.FieldPoolScopes, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedPoolScopes(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, apikey.FieldPoolScopes, value)
+		})
+	}
+	if _u.mutation.PoolScopesCleared() {
+		_spec.ClearField(apikey.FieldPoolScopes, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)

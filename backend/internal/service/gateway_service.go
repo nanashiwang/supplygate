@@ -2295,6 +2295,9 @@ func (s *GatewayService) listSchedulableAccounts(ctx context.Context, groupID *i
 			if acc.Platform == PlatformAntigravity && !acc.IsMixedSchedulingEnabled() {
 				continue
 			}
+			if !MatchesPoolScopes(ctx, &acc) {
+				continue
+			}
 			filtered = append(filtered, acc)
 		}
 		slog.Debug("account_scheduling_list_mixed",
@@ -2331,6 +2334,7 @@ func (s *GatewayService) listSchedulableAccounts(ctx context.Context, groupID *i
 			"error", err)
 		return nil, useMixed, err
 	}
+	accounts = FilterAccountsByPoolScopes(ctx, accounts)
 	slog.Debug("account_scheduling_list_single",
 		"group_id", derefGroupID(groupID),
 		"platform", platform,
@@ -2407,6 +2411,9 @@ func (s *GatewayService) isAccountInGroup(account *Account, groupID *int64) bool
 // Admin all-pool keys (groupID == nil with AllPoolScheduling) may reuse any active account in the pool.
 func (s *GatewayService) isAccountAllowedForGroup(ctx context.Context, account *Account, groupID *int64) bool {
 	if account == nil {
+		return false
+	}
+	if !MatchesPoolScopes(ctx, account) {
 		return false
 	}
 	if groupID == nil && IsAllPoolScheduling(ctx) {

@@ -33,6 +33,7 @@ func NewAPIKeyHandler(apiKeyService *service.APIKeyService) *APIKeyHandler {
 type CreateAPIKeyRequest struct {
 	Name          string   `json:"name" binding:"required"`
 	GroupID       *int64   `json:"group_id"`        // nullable
+	PoolScopes    []string `json:"pool_scopes"`     // 关联号池种类列表，为空表示全部号池
 	CustomKey     *string  `json:"custom_key"`      // 可选的自定义key
 	IPWhitelist   []string `json:"ip_whitelist"`    // IP 白名单
 	IPBlacklist   []string `json:"ip_blacklist"`    // IP 黑名单
@@ -66,11 +67,33 @@ func (n *nullableInt64) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// nullableStringSlice distinguishes an omitted JSON field from an explicit null or array value.
+type nullableStringSlice struct {
+	Set   bool
+	Value []string
+}
+
+func (n *nullableStringSlice) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		n.Value = nil
+		return nil
+	}
+	var v []string
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.Value = v
+	return nil
+}
+
 // UpdateAPIKeyRequest represents the update API key request payload
 type UpdateAPIKeyRequest struct {
-	Name        string        `json:"name"`
-	GroupID     nullableInt64 `json:"group_id"`
-	Status      string        `json:"status" binding:"omitempty,oneof=active inactive"`
+	Name        string              `json:"name"`
+	GroupID     nullableInt64       `json:"group_id"`
+	PoolScopes  nullableStringSlice `json:"pool_scopes"`
+	Status      string              `json:"status" binding:"omitempty,oneof=active inactive"`
 	IPWhitelist []string      `json:"ip_whitelist"` // IP 白名单
 	IPBlacklist []string      `json:"ip_blacklist"` // IP 黑名单
 	Quota       *float64      `json:"quota"`        // 配额限制 (USD), 0=无限制
@@ -115,6 +138,9 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 		if err == nil {
 			filters.GroupID = &gid
 		}
+	}
+	if poolScope := strings.TrimSpace(c.Query("pool_scope")); poolScope != "" {
+		filters.PoolScope = poolScope
 	}
 
 	keys, result, err := h.apiKeyService.List(c.Request.Context(), subject.UserID, params, filters)
@@ -178,6 +204,7 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 	svcReq := service.CreateAPIKeyRequest{
 		Name:          req.Name,
 		GroupID:       req.GroupID,
+		PoolScopes:    req.PoolScopes,
 		CustomKey:     req.CustomKey,
 		IPWhitelist:   req.IPWhitelist,
 		IPBlacklist:   req.IPBlacklist,
@@ -245,6 +272,10 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 		} else {
 			svcReq.GroupID = req.GroupID.Value
 		}
+	}
+	if req.PoolScopes.Set {
+		svcReq.HasPoolScopes = true
+		svcReq.PoolScopes = req.PoolScopes.Value
 	}
 	if req.Status != "" {
 		svcReq.Status = &req.Status

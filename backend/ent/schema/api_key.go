@@ -57,6 +57,9 @@ func (APIKey) Fields() []ent.Field {
 		field.JSON("ip_blacklist", []string{}).
 			Optional().
 			Comment("Blocked IPs/CIDRs"),
+		field.JSON("pool_scopes", []string{}).
+			Optional().
+			Comment("Bound account pool scopes, e.g. [\"anthropic:subscription\", \"openai:api\"]; empty means all pools"),
 
 		// ========== Quota fields ==========
 		// Quota limit in USD (0 = unlimited)

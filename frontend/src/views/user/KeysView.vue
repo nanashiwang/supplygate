@@ -20,10 +20,10 @@
               @search="onFilterChange"
             />
             <Select
-              :model-value="filterGroupId"
-              class="w-48"
-              :options="groupFilterOptions"
-              @update:model-value="onGroupFilterChange"
+              :model-value="filterPoolScope"
+              class="w-52"
+              :options="poolFilterOptions"
+              @update:model-value="onPoolFilterChange"
             />
             <Select
               :model-value="filterStatus"
@@ -106,22 +106,32 @@
             </div>
           </template>
 
-          <template #cell-group="{ row }">
+          <template #cell-pool="{ row }">
             <div class="group/dropdown relative">
               <button
-                :ref="(el) => setGroupButtonRef(row.id, el)"
-                @click="openGroupSelector(row)"
-                class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
+                :ref="(el) => setPoolButtonRef(row.id, el)"
+                type="button"
+                @click.stop="openPoolSelector(row)"
+                class="-mx-2 -my-1 flex max-w-[320px] cursor-pointer flex-wrap items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
                 :title="t('keys.clickToChangeGroup')"
               >
-                <GroupBadge
-                  v-if="row.group"
-                  :name="row.group.name"
-                  :platform="row.group.platform"
-                  :subscription-type="row.group.subscription_type"
-                  :rate-multiplier="row.group.rate_multiplier"
-                  :user-rate-multiplier="userGroupRates[row.group.id]"
-                />
+                <template v-if="normalizePoolScopes(row.pool_scopes).length > 0">
+                  <span
+                    v-for="scope in normalizePoolScopes(row.pool_scopes)"
+                    :key="scope"
+                    class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+                    :class="poolBadgeClass(scope)"
+                  >
+                    <span class="h-1.5 w-1.5 rounded-full" :class="poolDotClass(scope)" />
+                    {{ poolShortLabel(scope) }}
+                  </span>
+                </template>
+                <span
+                  v-else-if="row.group"
+                  class="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-200"
+                >
+                  {{ t('keys.poolLegacyPrefix') }} · {{ row.group.name }}
+                </span>
                 <span
                   v-else
                   class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
@@ -129,9 +139,8 @@
                   <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   {{ t('keys.allPoolBadge') }}
                 </span>
-                <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
                 <svg
-                  class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
+                  class="h-3.5 w-3.5 shrink-0 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -417,77 +426,106 @@
           />
         </div>
 
-        <div>
-          <label class="input-label">{{ t('keys.groupLabel') }}</label>
-          <p class="workspace-caption mb-2">{{ selectedScopeHint }}</p>
-          <Select
-            v-model="formData.group_id"
-            :options="groupOptions"
-            :placeholder="t('keys.selectGroup')"
-            :searchable="true"
-            :search-placeholder="t('keys.searchGroup')"
-            data-tour="key-form-group"
+        <div data-tour="key-form-group" class="space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <label class="input-label mb-0">{{ t('keys.poolLabel') }}</label>
+            <span class="text-xs text-gray-500 dark:text-dark-400">{{ t('keys.poolMultiSelectHint') }}</span>
+          </div>
+
+          <button
+            type="button"
+            data-testid="pool-option-all"
+            @click="formData.pool_scopes = []"
+            class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-all"
+            :class="
+              formData.pool_scopes.length === 0
+                ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30 dark:border-emerald-500/70 dark:bg-emerald-950/30'
+                : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800/50 dark:hover:border-dark-600'
+            "
           >
-            <template #selected="{ option }">
-              <span
-                v-if="option && (option as unknown as GroupOption).isAllPool"
-                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {{ (option as unknown as GroupOption).label }}
-              </span>
-              <GroupBadge
-                v-else-if="option && (option as unknown as GroupOption).platform"
-                :name="(option as unknown as GroupOption).label"
-                :platform="(option as unknown as GroupOption).platform!"
-                :subscription-type="(option as unknown as GroupOption).subscriptionType!"
-                :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="(option as unknown as GroupOption).userRate"
-              />
-              <span v-else class="text-gray-400">{{ t('keys.selectGroup') }}</span>
-            </template>
-            <template #option="{ option, selected }">
-              <div
-                v-if="(option as unknown as GroupOption).isAllPool"
-                class="flex w-full items-start justify-between gap-2 py-0.5"
-              >
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-                      <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      {{ (option as unknown as GroupOption).label }}
-                    </span>
-                  </div>
-                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {{ (option as unknown as GroupOption).description }}
-                  </p>
-                </div>
-                <Icon v-if="selected" name="check" size="sm" class="mt-0.5 shrink-0 text-primary-500" :stroke-width="2" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full bg-emerald-500" />
+                <span class="text-sm font-medium text-gray-900 dark:text-white">{{ t('keys.allPoolLabel') }}</span>
               </div>
-              <div v-else class="flex w-full items-center justify-between gap-2">
-                <GroupOptionItem
-                  class="min-w-0 flex-1"
-                  :name="(option as unknown as GroupOption).label"
-                  :platform="(option as unknown as GroupOption).platform!"
-                  :subscription-type="(option as unknown as GroupOption).subscriptionType!"
-                  :rate-multiplier="(option as unknown as GroupOption).rate"
-                  :user-rate-multiplier="(option as unknown as GroupOption).userRate"
-                  :description="(option as unknown as GroupOption).description"
-                  :selected="selected"
-                />
-                <span
-                  class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+              <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ t('keys.allPoolDescription') }}</p>
+            </div>
+            <Icon
+              v-if="formData.pool_scopes.length === 0"
+              name="check"
+              size="sm"
+              class="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+              :stroke-width="2.5"
+            />
+          </button>
+
+          <div class="space-y-2 rounded-xl border border-gray-200/90 bg-gray-50/60 p-3 dark:border-dark-700 dark:bg-dark-800/40">
+            <div class="space-y-1.5">
+              <div class="text-xs font-medium text-gray-500 dark:text-dark-400">{{ t('keys.poolSubscriptionGroup') }}</div>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  v-for="opt in subscriptionPoolOptions"
+                  :key="opt.id"
+                  type="button"
+                  :data-testid="`pool-option-${opt.id}`"
+                  :aria-pressed="formData.pool_scopes.includes(opt.id)"
+                  @click="toggleFormPoolScope(opt.id)"
+                  class="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all"
                   :class="
-                    (option as unknown as GroupOption).isSupplierGroup
-                      ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
-                      : 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                    formData.pool_scopes.includes(opt.id)
+                      ? 'border-primary-500 bg-primary-50 text-primary-700 ring-1 ring-primary-500/30 dark:border-primary-500/80 dark:bg-primary-900/30 dark:text-primary-200'
+                      : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200 dark:hover:border-dark-600'
                   "
                 >
-                  {{ (option as unknown as GroupOption).isSupplierGroup ? t('keys.supplierGroupTag') : t('keys.unifiedPoolTag') }}
-                </span>
+                  <span class="flex items-center gap-1.5 truncate">
+                    <span class="h-2 w-2 shrink-0 rounded-full" :class="poolDotClass(opt.id)" />
+                    <span class="truncate">{{ t(opt.labelKey) }}</span>
+                  </span>
+                  <Icon
+                    v-if="formData.pool_scopes.includes(opt.id)"
+                    name="check"
+                    size="xs"
+                    class="shrink-0 text-primary-600 dark:text-primary-400"
+                    :stroke-width="2.5"
+                  />
+                </button>
               </div>
-            </template>
-          </Select>
+            </div>
+
+            <div class="space-y-1.5 pt-1">
+              <div class="text-xs font-medium text-gray-500 dark:text-dark-400">{{ t('keys.poolApiGroup') }}</div>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  v-for="opt in apiPoolOptions"
+                  :key="opt.id"
+                  type="button"
+                  :data-testid="`pool-option-${opt.id}`"
+                  :aria-pressed="formData.pool_scopes.includes(opt.id)"
+                  @click="toggleFormPoolScope(opt.id)"
+                  class="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all"
+                  :class="
+                    formData.pool_scopes.includes(opt.id)
+                      ? 'border-primary-500 bg-primary-50 text-primary-700 ring-1 ring-primary-500/30 dark:border-primary-500/80 dark:bg-primary-900/30 dark:text-primary-200'
+                      : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200 dark:hover:border-dark-600'
+                  "
+                >
+                  <span class="flex items-center gap-1.5 truncate">
+                    <span class="h-2 w-2 shrink-0 rounded-full" :class="poolDotClass(opt.id)" />
+                    <span class="truncate">{{ t(opt.labelKey) }}</span>
+                  </span>
+                  <Icon
+                    v-if="formData.pool_scopes.includes(opt.id)"
+                    name="check"
+                    size="xs"
+                    class="shrink-0 text-primary-600 dark:text-primary-400"
+                    :stroke-width="2.5"
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p class="workspace-caption">{{ selectedScopeHint }}</p>
         </div>
 
         <!-- Custom Key Section (only for create) -->
@@ -977,11 +1015,12 @@
       :api-key="selectedKey?.key || ''"
       :base-url="publicSettings?.api_base_url || ''"
       :platform="selectedKey?.group?.platform || null"
+      :pool-scopes="selectedKey?.pool_scopes || []"
       :allow-messages-dispatch="selectedKey?.group?.allow_messages_dispatch || false"
       @close="closeUseKeyModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
+    <!-- CCS Client Selection Dialog -->
     <BaseDialog
       :show="showCcsClientSelect"
       :title="t('keys.ccsClientSelect.title')"
@@ -991,47 +1030,52 @@
       <div class="space-y-4">
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.ccsClientSelect.description') }}
-	        </p>
-	        <div class="grid gap-3" :class="pendingCcsRow?.group ? 'grid-cols-2' : 'grid-cols-3'">
-	          <button
-	            @click="handleCcsClientSelect('claude')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.claudeCode')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.claudeCodeDesc')
-	            }}</span>
-	          </button>
-	          <button
-	            v-if="!pendingCcsRow?.group"
-	            @click="handleCcsClientSelect('codex')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.codexCli')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.codexCliDesc')
-	            }}</span>
-	          </button>
-	          <button
-	            @click="handleCcsClientSelect('gemini')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="sparkles" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.geminiCli')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.geminiCliDesc')
-	            }}</span>
-	          </button>
-	        </div>
-	      </div>
+        </p>
+        <div
+          class="grid gap-3"
+          :class="pendingCcsPlatforms.length === 2 ? 'grid-cols-2' : 'grid-cols-3'"
+        >
+          <button
+            v-if="pendingCcsPlatforms.includes('anthropic')"
+            @click="handleCcsClientSelect('claude')"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              t('keys.ccsClientSelect.claudeCode')
+            }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+              t('keys.ccsClientSelect.claudeCodeDesc')
+            }}</span>
+          </button>
+          <button
+            v-if="pendingCcsPlatforms.includes('openai')"
+            @click="handleCcsClientSelect('codex')"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              t('keys.ccsClientSelect.codexCli')
+            }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+              t('keys.ccsClientSelect.codexCliDesc')
+            }}</span>
+          </button>
+          <button
+            v-if="pendingCcsPlatforms.includes('gemini')"
+            @click="handleCcsClientSelect('gemini')"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon name="sparkles" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              t('keys.ccsClientSelect.geminiCli')
+            }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+              t('keys.ccsClientSelect.geminiCliDesc')
+            }}</span>
+          </button>
+        </div>
+      </div>
       <template #footer>
         <div class="flex justify-end">
           <button @click="closeCcsClientSelect" class="btn btn-secondary">
@@ -1041,95 +1085,98 @@
       </template>
     </BaseDialog>
 
-    <!-- Group Selector Dropdown (Teleported to body to avoid overflow clipping) -->
+    <!-- Pool Selector Popover (Teleported to body to avoid overflow clipping) -->
     <Teleport to="body">
       <div
-        v-if="groupSelectorKeyId !== null && dropdownPosition"
+        v-if="poolSelectorKeyId !== null && dropdownPosition"
         ref="dropdownRef"
-        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] w-max min-w-[380px] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
+        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] w-[360px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
         style="pointer-events: auto !important;"
         :style="{
           top: dropdownPosition.top !== undefined ? dropdownPosition.top + 'px' : undefined,
           bottom: dropdownPosition.bottom !== undefined ? dropdownPosition.bottom + 'px' : undefined,
           left: dropdownPosition.left + 'px'
         }"
+        @click.stop
       >
-        <!-- Search box -->
-        <div class="border-b border-gray-100 p-2 dark:border-dark-700">
-          <div class="relative">
-            <svg class="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-            <input
-              v-model="groupSearchQuery"
-              type="text"
-              class="w-full rounded-lg border border-gray-200 bg-gray-50 py-1.5 pl-8 pr-3 text-sm text-gray-900 placeholder-gray-400 outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 dark:border-dark-600 dark:bg-dark-700 dark:text-white dark:placeholder-gray-500 dark:focus:border-primary-600 dark:focus:ring-primary-600"
-              :placeholder="t('keys.searchGroup')"
-              @click.stop
-            />
-          </div>
-        </div>
-        <!-- Group list -->
-        <div class="max-h-80 overflow-y-auto p-1.5">
+        <div class="space-y-3 p-3">
           <button
-            v-for="option in filteredGroupOptions"
-            :key="option.value ?? 'all-pool'"
-            @click="changeGroup(selectedKeyForGroup!, option.value)"
-            :class="[
-              'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors',
-              'border-b border-gray-100 last:border-0 dark:border-dark-700',
-              selectedKeyForGroup?.group_id === option.value ||
-              (!selectedKeyForGroup?.group_id && option.value === null)
-                ? 'bg-primary-50 dark:bg-primary-900/20'
-                : 'hover:bg-gray-100 dark:hover:bg-dark-700'
-            ]"
-            :title="option.description || undefined"
+            type="button"
+            @click="draftPoolScopes = []"
+            class="flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors"
+            :class="
+              draftPoolScopes.length === 0
+                ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-500/70 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-700 dark:text-gray-200 dark:hover:bg-dark-700'
+            "
           >
-            <div v-if="option.isAllPool" class="flex w-full items-start justify-between gap-2">
-              <div class="min-w-0 flex-1">
-                <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {{ option.label }}
-                </span>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ option.description }}</p>
-              </div>
-              <Icon
-                v-if="!selectedKeyForGroup?.group_id && option.value === null"
-                name="check"
-                size="sm"
-                class="mt-0.5 shrink-0 text-primary-500"
-                :stroke-width="2"
-              />
-            </div>
-            <template v-else>
-              <GroupOptionItem
-                class="min-w-0 flex-1"
-                :name="option.label"
-                :platform="option.platform!"
-                :subscription-type="option.subscriptionType!"
-                :rate-multiplier="option.rate"
-                :user-rate-multiplier="option.userRate"
-                :description="option.description"
-                :selected="
-                  selectedKeyForGroup?.group_id === option.value ||
-                  (!selectedKeyForGroup?.group_id && option.value === null)
-                "
-              />
-              <span
-                class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+            <span class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full bg-emerald-500" />
+              {{ t('keys.allPoolLabel') }}
+            </span>
+            <Icon v-if="draftPoolScopes.length === 0" name="check" size="xs" :stroke-width="2.5" />
+          </button>
+
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">{{ t('keys.poolSubscriptionGroup') }}</div>
+            <div class="grid grid-cols-1 gap-1.5">
+              <button
+                v-for="opt in subscriptionPoolOptions"
+                :key="opt.id"
+                type="button"
+                @click="toggleDraftPoolScope(opt.id)"
+                class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors"
                 :class="
-                  option.isSupplierGroup
-                    ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
-                    : 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                  draftPoolScopes.includes(opt.id)
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-500/70 dark:bg-primary-900/30 dark:text-primary-200'
+                    : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-700 dark:text-gray-200 dark:hover:bg-dark-700'
                 "
               >
-                {{ option.isSupplierGroup ? t('keys.supplierGroupTag') : t('keys.unifiedPoolTag') }}
-              </span>
-            </template>
-          </button>
-          <!-- Empty state when search has no results -->
-          <div v-if="filteredGroupOptions.length === 0" class="py-4 text-center text-sm text-gray-400 dark:text-gray-500">
-            {{ t('keys.noGroupFound') }}
+                <span class="flex items-center gap-2">
+                  <span class="h-2 w-2 rounded-full" :class="poolDotClass(opt.id)" />
+                  {{ t(opt.labelKey) }}
+                </span>
+                <Icon v-if="draftPoolScopes.includes(opt.id)" name="check" size="xs" :stroke-width="2.5" />
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">{{ t('keys.poolApiGroup') }}</div>
+            <div class="grid grid-cols-1 gap-1.5">
+              <button
+                v-for="opt in apiPoolOptions"
+                :key="opt.id"
+                type="button"
+                @click="toggleDraftPoolScope(opt.id)"
+                class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors"
+                :class="
+                  draftPoolScopes.includes(opt.id)
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-500/70 dark:bg-primary-900/30 dark:text-primary-200'
+                    : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-700 dark:text-gray-200 dark:hover:bg-dark-700'
+                "
+              >
+                <span class="flex items-center gap-2">
+                  <span class="h-2 w-2 rounded-full" :class="poolDotClass(opt.id)" />
+                  {{ t(opt.labelKey) }}
+                </span>
+                <Icon v-if="draftPoolScopes.includes(opt.id)" name="check" size="xs" :stroke-width="2.5" />
+              </button>
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 border-t border-gray-100 pt-2.5 dark:border-dark-700">
+            <button type="button" class="btn btn-secondary btn-sm" @click="closePoolSelectorPopover">
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="savingInlinePools"
+              @click="saveInlinePools"
+            >
+              {{ savingInlinePools ? t('keys.saving') : t('common.save') }}
+            </button>
           </div>
         </div>
       </div>
@@ -1147,22 +1194,29 @@ import { useRoute, useRouter } from 'vue-router'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
 const { t } = useI18n()
-import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
+import { keysAPI, authAPI, usageAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
-	import DataTable from '@/components/common/DataTable.vue'
-	import Pagination from '@/components/common/Pagination.vue'
-	import BaseDialog from '@/components/common/BaseDialog.vue'
-	import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-	import EmptyState from '@/components/common/EmptyState.vue'
-	import Select from '@/components/common/Select.vue'
-	import SearchInput from '@/components/common/SearchInput.vue'
-	import Icon from '@/components/icons/Icon.vue'
-	import UseKeyModal from '@/components/keys/UseKeyModal.vue'
-	import EndpointPopover from '@/components/keys/EndpointPopover.vue'
-	import GroupBadge from '@/components/common/GroupBadge.vue'
-	import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
-	import type { ApiKey, Group, PublicSettings, SubscriptionType, GroupPlatform } from '@/types'
+import DataTable from '@/components/common/DataTable.vue'
+import Pagination from '@/components/common/Pagination.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import Select from '@/components/common/Select.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import Icon from '@/components/icons/Icon.vue'
+import UseKeyModal from '@/components/keys/UseKeyModal.vue'
+import EndpointPopover from '@/components/keys/EndpointPopover.vue'
+import {
+  POOL_SCOPE_OPTIONS,
+  getPoolScopeOption,
+  isValidPoolScope,
+  normalizePoolScopes,
+  poolScopePlatforms,
+  type PoolScope,
+  type PoolScopePlatform
+} from '@/constants/poolScopes'
+import type { ApiKey, PublicSettings } from '@/types'
 import type { Column } from '@/components/common/types'
 import type { BatchApiKeyUsageStats } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
@@ -1175,27 +1229,49 @@ const formatDateTimeLocal = (isoDate: string): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-interface GroupOption {
-  value: number | null
-  label: string
-  description: string | null
-  rate: number
-  userRate: number | null
-  subscriptionType: SubscriptionType | null
-  platform: GroupPlatform | null
-  isAllPool?: boolean
-  isSupplierGroup?: boolean
-  [key: string]: unknown
-}
-
 const appStore = useAppStore()
 const onboardingStore = useOnboardingStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
+const subscriptionPoolOptions = POOL_SCOPE_OPTIONS.filter((opt) => opt.mode === 'subscription')
+const apiPoolOptions = POOL_SCOPE_OPTIONS.filter((opt) => opt.mode === 'api')
+
+const poolShortLabel = (scope: PoolScope): string => {
+  const opt = getPoolScopeOption(scope)
+  return opt ? t(opt.shortLabelKey) : scope
+}
+
+const poolFullLabel = (scope: PoolScope): string => {
+  const opt = getPoolScopeOption(scope)
+  return opt ? t(opt.labelKey) : scope
+}
+
+const poolDotClass = (scope: PoolScope): string => {
+  const opt = getPoolScopeOption(scope)
+  switch (opt?.platform) {
+    case 'anthropic':
+      return 'bg-amber-500'
+    case 'openai':
+      return 'bg-emerald-500'
+    case 'gemini':
+      return 'bg-sky-500'
+    default:
+      return 'bg-gray-400'
+  }
+}
+
+const poolBadgeClass = (scope: PoolScope): string => {
+  const opt = getPoolScopeOption(scope)
+  if (opt?.mode === 'subscription') {
+    return 'bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+  }
+  return 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+}
+
 const columns = computed<Column[]>(() => [
   { key: 'name', label: t('common.name'), sortable: true },
   { key: 'key', label: t('keys.apiKey'), sortable: false },
-  { key: 'group', label: t('keys.group'), sortable: false },
+  { key: 'pool', label: t('keys.poolColumn'), sortable: false },
   { key: 'usage', label: t('keys.usage'), sortable: false },
   { key: 'rate_limit', label: t('keys.rateLimitColumn'), sortable: false },
   { key: 'expires_at', label: t('keys.expiresAt'), sortable: true },
@@ -1206,13 +1282,12 @@ const columns = computed<Column[]>(() => [
 ])
 
 const apiKeys = ref<ApiKey[]>([])
-const groups = ref<Group[]>([])
 const loading = ref(false)
 const submitting = ref(false)
+const savingInlinePools = ref(false)
 const now = ref(new Date())
 let resetTimer: ReturnType<typeof setInterval> | null = null
 const usageStats = ref<Record<string, BatchApiKeyUsageStats>>({})
-const userGroupRates = ref<Record<number, number>>({})
 
 const pagination = ref({
   page: 1,
@@ -1228,7 +1303,7 @@ const sortState = ref({
 // Filter state
 const filterSearch = ref('')
 const filterStatus = ref('')
-const filterGroupId = ref<string | number>('')
+const filterPoolScope = ref('')
 
 const showCreateModal = ref(false)
 const showEditModal = ref(false)
@@ -1240,30 +1315,30 @@ const showCcsClientSelect = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
-const groupSelectorKeyId = ref<number | null>(null)
+const poolSelectorKeyId = ref<number | null>(null)
+const draftPoolScopes = ref<PoolScope[]>([])
 const publicSettings = ref<PublicSettings | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
 const dropdownPosition = ref<{ top?: number; bottom?: number; left: number } | null>(null)
-const groupButtonRefs = ref<Map<number, HTMLElement>>(new Map())
+const poolButtonRefs = ref<Map<number, HTMLElement>>(new Map())
 let abortController: AbortController | null = null
 
-// Get the currently selected key for group change
-const selectedKeyForGroup = computed(() => {
-  if (groupSelectorKeyId.value === null) return null
-  return apiKeys.value.find((k) => k.id === groupSelectorKeyId.value) || null
+const selectedKeyForPool = computed(() => {
+  if (poolSelectorKeyId.value === null) return null
+  return apiKeys.value.find((k) => k.id === poolSelectorKeyId.value) || null
 })
 
-const setGroupButtonRef = (keyId: number, el: Element | ComponentPublicInstance | null) => {
+const setPoolButtonRef = (keyId: number, el: Element | ComponentPublicInstance | null) => {
   if (el instanceof HTMLElement) {
-    groupButtonRefs.value.set(keyId, el)
+    poolButtonRefs.value.set(keyId, el)
   } else {
-    groupButtonRefs.value.delete(keyId)
+    poolButtonRefs.value.delete(keyId)
   }
 }
 
 const formData = ref({
   name: '',
-  group_id: null as number | null,
+  pool_scopes: [] as PoolScope[],
   status: 'active' as 'active' | 'inactive',
   use_custom_key: false,
   custom_key: '',
@@ -1305,10 +1380,10 @@ const statusOptions = computed(() => [
 ])
 
 // Filter dropdown options
-const groupFilterOptions = computed(() => [
-  { value: '', label: t('keys.allGroups') },
-  { value: 0, label: t('keys.allPoolBadge') },
-  ...groups.value.map((g) => ({ value: g.id, label: g.name }))
+const poolFilterOptions = computed(() => [
+  { value: '', label: t('keys.allPoolFilter') },
+  { value: 'all', label: t('keys.allPoolBadge') },
+  ...POOL_SCOPE_OPTIONS.map((opt) => ({ value: opt.id, label: t(opt.labelKey) }))
 ])
 
 const statusFilterOptions = computed(() => [
@@ -1324,8 +1399,8 @@ const onFilterChange = () => {
   loadApiKeys()
 }
 
-const onGroupFilterChange = (value: string | number | boolean | null) => {
-  filterGroupId.value = value as string | number
+const onPoolFilterChange = (value: string | number | boolean | null) => {
+  filterPoolScope.value = String(value ?? '')
   onFilterChange()
 }
 
@@ -1334,58 +1409,27 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
   onFilterChange()
 }
 
-// Convert groups to Select options format: All-Pool first, then platform unified pools, then single-provider groups
-const groupOptions = computed<GroupOption[]>(() => {
-  const unified = groups.value.filter((g) => !g.supplier_profile_id)
-  const supplier = groups.value.filter((g) => !!g.supplier_profile_id)
-  const mapGroup = (group: Group): GroupOption => ({
-    value: group.id,
-    label: group.name,
-    description: group.description,
-    rate: group.rate_multiplier,
-    userRate: userGroupRates.value[group.id] ?? null,
-    subscriptionType: group.subscription_type,
-    platform: group.platform,
-    isAllPool: false,
-    isSupplierGroup: !!group.supplier_profile_id
-  })
-  return [
-    {
-      value: null,
-      label: t('keys.allPoolLabel'),
-      description: t('keys.allPoolDescription'),
-      rate: 1,
-      userRate: null,
-      subscriptionType: null,
-      platform: null,
-      isAllPool: true,
-      isSupplierGroup: false
-    },
-    ...unified.map(mapGroup),
-    ...supplier.map(mapGroup)
-  ]
-})
+const toggleScopeList = (current: PoolScope[], scope: PoolScope): PoolScope[] => {
+  if (current.includes(scope)) {
+    return normalizePoolScopes(current.filter((item) => item !== scope))
+  }
+  return normalizePoolScopes([...current, scope])
+}
+
+const toggleFormPoolScope = (scope: PoolScope) => {
+  formData.value.pool_scopes = toggleScopeList(formData.value.pool_scopes, scope)
+}
+
+const toggleDraftPoolScope = (scope: PoolScope) => {
+  draftPoolScopes.value = toggleScopeList(draftPoolScopes.value, scope)
+}
 
 const selectedScopeHint = computed(() => {
-  if (formData.value.group_id === null) {
+  if (formData.value.pool_scopes.length === 0) {
     return t('keys.allPoolScope')
   }
-  const selected = groups.value.find((group) => group.id === formData.value.group_id)
-  if (selected?.supplier_profile_id) {
-    return t('workspace.groupScope')
-  }
-  return t('keys.unifiedPoolScope')
-})
-
-// Group dropdown search
-const groupSearchQuery = ref('')
-const filteredGroupOptions = computed(() => {
-  const query = groupSearchQuery.value.trim().toLowerCase()
-  if (!query) return groupOptions.value
-  return groupOptions.value.filter((opt) => {
-    return opt.label.toLowerCase().includes(query) ||
-      (opt.description && opt.description.toLowerCase().includes(query))
-  })
+  const pools = formData.value.pool_scopes.map((scope) => poolFullLabel(scope)).join('、')
+  return t('keys.selectedPoolsScope', { count: formData.value.pool_scopes.length, pools })
 })
 
 const copyToClipboard = async (text: string, keyId: number) => {
@@ -1415,13 +1459,13 @@ const loadApiKeys = async () => {
     const filters: {
       search?: string
       status?: string
-      group_id?: number | string
+      pool_scope?: string
       sort_by?: string
       sort_order?: 'asc' | 'desc'
     } = {}
     if (filterSearch.value) filters.search = filterSearch.value
     if (filterStatus.value) filters.status = filterStatus.value
-    if (filterGroupId.value !== '') filters.group_id = filterGroupId.value
+    if (filterPoolScope.value !== '') filters.pool_scope = filterPoolScope.value
     filters.sort_by = sortState.value.sort_by
     filters.sort_order = sortState.value.sort_order
 
@@ -1460,39 +1504,20 @@ const loadApiKeys = async () => {
 
 const route = useRoute()
 const router = useRouter()
-const loadGroups = async () => {
-  try {
-    groups.value = await userGroupsAPI.getAvailable()
-    if (route.query.pool === 'all') {
-      await router.replace({ path: '/keys' })
-      formData.value.group_id = null
-      formData.value.name = t('keys.allPoolBadge')
-      showCreateModal.value = true
-      return
-    }
-    const targetGroupRaw = route.query.group ?? route.query.supply
-    if (targetGroupRaw) {
-      const groupId = Number(targetGroupRaw)
-      const selected = groups.value.find((group) => group.id === groupId)
-      await router.replace({ path: '/keys' })
-      if (!selected) {
-        appStore.showError(t('workspace.unavailableGroup'))
-        return
-      }
-      formData.value.group_id = selected.id
-      formData.value.name = selected.name.slice(0, 70)
-      showCreateModal.value = true
-    }
-  } catch (error) {
-    console.error('Failed to load groups:', error)
+const handleCreateQueryIntent = async () => {
+  const poolQuery = typeof route.query.pool === 'string' ? route.query.pool.trim() : ''
+  if (!poolQuery) return
+  await router.replace({ path: '/keys' })
+  if (poolQuery === 'all') {
+    formData.value.pool_scopes = []
+    formData.value.name = t('keys.allPoolBadge')
+    showCreateModal.value = true
+    return
   }
-}
-
-const loadUserGroupRates = async () => {
-  try {
-    userGroupRates.value = await userGroupsAPI.getUserGroupRates()
-  } catch (error) {
-    console.error('Failed to load user group rates:', error)
+  if (isValidPoolScope(poolQuery)) {
+    formData.value.pool_scopes = [poolQuery]
+    formData.value.name = poolFullLabel(poolQuery)
+    showCreateModal.value = true
   }
 }
 
@@ -1538,7 +1563,7 @@ const editKey = (key: ApiKey) => {
   const hasExpiration = !!key.expires_at
   formData.value = {
     name: key.name,
-    group_id: key.group_id,
+    pool_scopes: normalizePoolScopes(key.pool_scopes),
     status: key.status === 'quota_exhausted' || key.status === 'expired' ? 'inactive' : key.status,
     use_custom_key: false,
     custom_key: '',
@@ -1571,57 +1596,72 @@ const toggleKeyStatus = async (key: ApiKey) => {
   }
 }
 
-const openGroupSelector = (key: ApiKey) => {
-  if (groupSelectorKeyId.value === key.id) {
-    groupSelectorKeyId.value = null
-    dropdownPosition.value = null
-  } else {
-    const buttonEl = groupButtonRefs.value.get(key.id)
-    if (buttonEl) {
-      const rect = buttonEl.getBoundingClientRect()
-      const dropdownEstHeight = 400 // estimated max dropdown height
-      const spaceBelow = window.innerHeight - rect.bottom
-      const spaceAbove = rect.top
+const openPoolSelector = (key: ApiKey) => {
+  if (poolSelectorKeyId.value === key.id) {
+    closePoolSelectorPopover()
+    return
+  }
+  const buttonEl = poolButtonRefs.value.get(key.id)
+  if (buttonEl) {
+    const rect = buttonEl.getBoundingClientRect()
+    const dropdownEstHeight = 380
+    const spaceBelow = window.innerHeight - rect.bottom
+    const spaceAbove = rect.top
+    const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - 372))
 
-      if (spaceBelow < dropdownEstHeight && spaceAbove > spaceBelow) {
-        // Not enough space below, pop upward
-        dropdownPosition.value = {
-          bottom: window.innerHeight - rect.top + 4,
-          left: rect.left
-        }
-      } else {
-        // Default: pop downward
-        dropdownPosition.value = {
-          top: rect.bottom + 4,
-          left: rect.left
-        }
+    if (spaceBelow < dropdownEstHeight && spaceAbove > spaceBelow) {
+      dropdownPosition.value = {
+        bottom: window.innerHeight - rect.top + 4,
+        left: clampedLeft
+      }
+    } else {
+      dropdownPosition.value = {
+        top: rect.bottom + 4,
+        left: clampedLeft
       }
     }
-    groupSelectorKeyId.value = key.id
-    groupSearchQuery.value = ''
   }
+  poolSelectorKeyId.value = key.id
+  draftPoolScopes.value = normalizePoolScopes(key.pool_scopes)
 }
 
-const changeGroup = async (key: ApiKey, newGroupId: number | null) => {
-  groupSelectorKeyId.value = null
+const closePoolSelectorPopover = () => {
+  poolSelectorKeyId.value = null
   dropdownPosition.value = null
-  if (key.group_id === newGroupId) return
+}
 
+const saveInlinePools = async () => {
+  const target = selectedKeyForPool.value
+  if (!target || savingInlinePools.value) return
+
+  const nextScopes = normalizePoolScopes(draftPoolScopes.value)
+  const prevScopes = normalizePoolScopes(target.pool_scopes)
+  const unchanged =
+    !target.group_id &&
+    nextScopes.length === prevScopes.length &&
+    nextScopes.every((scope, idx) => scope === prevScopes[idx])
+  if (unchanged) {
+    closePoolSelectorPopover()
+    return
+  }
+
+  savingInlinePools.value = true
   try {
-    await keysAPI.update(key.id, { group_id: newGroupId })
+    await keysAPI.update(target.id, { pool_scopes: nextScopes })
     appStore.showSuccess(t('keys.groupChangedSuccess'))
+    closePoolSelectorPopover()
     loadApiKeys()
   } catch (error) {
     appStore.showError(t('keys.failedToChangeGroup'))
+  } finally {
+    savingInlinePools.value = false
   }
 }
 
-const closeGroupSelector = (event: MouseEvent) => {
+const closePoolSelector = (event: MouseEvent) => {
   const target = event.target as HTMLElement
-  // Check if click is inside the dropdown or the trigger button
   if (!target.closest('.group\\/dropdown') && !dropdownRef.value?.contains(target)) {
-    groupSelectorKeyId.value = null
-    dropdownPosition.value = null
+    closePoolSelectorPopover()
   }
 }
 
@@ -1683,7 +1723,7 @@ const handleSubmit = async () => {
     if (showEditModal.value && selectedKey.value) {
       await keysAPI.update(selectedKey.value.id, {
         name: formData.value.name,
-        group_id: formData.value.group_id,
+        pool_scopes: normalizePoolScopes(formData.value.pool_scopes),
         status: formData.value.status,
         ip_whitelist: ipWhitelist,
         ip_blacklist: ipBlacklist,
@@ -1698,13 +1738,14 @@ const handleSubmit = async () => {
       const customKey = formData.value.use_custom_key ? formData.value.custom_key : undefined
       await keysAPI.create(
         formData.value.name,
-        formData.value.group_id,
+        null,
         customKey,
         ipWhitelist,
         ipBlacklist,
         quota,
         expiresInDays,
-        rateLimitData
+        rateLimitData,
+        normalizePoolScopes(formData.value.pool_scopes)
       )
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
@@ -1749,7 +1790,7 @@ const closeModals = () => {
   selectedKey.value = null
   formData.value = {
     name: '',
-    group_id: null,
+    pool_scopes: [],
     status: 'active',
     use_custom_key: false,
     custom_key: '',
@@ -1829,22 +1870,32 @@ const resetRateLimitUsage = async () => {
   }
 }
 
+const rowAllowedPlatforms = (row: ApiKey | null): PoolScopePlatform[] => {
+  if (!row) return ['openai', 'anthropic', 'gemini']
+  const scopes = normalizePoolScopes(row.pool_scopes)
+  if (scopes.length > 0) {
+    return poolScopePlatforms(scopes)
+  }
+  const legacyPlatform = row.group?.platform
+  if (legacyPlatform === 'openai' || legacyPlatform === 'anthropic' || legacyPlatform === 'gemini') {
+    return [legacyPlatform]
+  }
+  if (legacyPlatform === 'antigravity') {
+    return ['anthropic', 'gemini']
+  }
+  return ['openai', 'anthropic', 'gemini']
+}
+
+const pendingCcsPlatforms = computed<PoolScopePlatform[]>(() => rowAllowedPlatforms(pendingCcsRow.value))
+
 const importToCcswitch = (row: ApiKey) => {
-  if (!row.group) {
+  const platforms = rowAllowedPlatforms(row)
+  if (platforms.length > 1) {
     pendingCcsRow.value = row
     showCcsClientSelect.value = true
     return
   }
-  const platform = row.group.platform
-
-  // For antigravity platform, show client selection dialog
-  if (platform === 'antigravity') {
-    pendingCcsRow.value = row
-    showCcsClientSelect.value = true
-    return
-  }
-
-  // For other platforms, execute directly
+  const platform = platforms[0]
   executeCcsImport(row, platform === 'gemini' ? 'gemini' : platform === 'openai' ? 'codex' : 'claude')
 }
 
@@ -1956,15 +2007,14 @@ function formatResetTime(resetAt: string | null): string {
 
 onMounted(() => {
   loadApiKeys()
-  loadGroups()
-  loadUserGroupRates()
+  void handleCreateQueryIntent()
   loadPublicSettings()
-  document.addEventListener('click', closeGroupSelector)
+  document.addEventListener('click', closePoolSelector)
   resetTimer = setInterval(() => { now.value = new Date() }, 60000)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('click', closeGroupSelector)
+  document.removeEventListener('click', closePoolSelector)
   if (resetTimer) clearInterval(resetTimer)
 })
 </script>

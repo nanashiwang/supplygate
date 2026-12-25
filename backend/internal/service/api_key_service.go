@@ -151,6 +151,7 @@ type APIKeyAuthCacheInvalidator interface {
 type CreateAPIKeyRequest struct {
 	Name        string   `json:"name"`
 	GroupID     *int64   `json:"group_id"`
+	PoolScopes  []string `json:"pool_scopes"`
 	CustomKey   *string  `json:"custom_key"`   // 可选的自定义key
 	IPWhitelist []string `json:"ip_whitelist"` // IP 白名单
 	IPBlacklist []string `json:"ip_blacklist"` // IP 黑名单
@@ -167,10 +168,12 @@ type CreateAPIKeyRequest struct {
 
 // UpdateAPIKeyRequest 更新API Key请求
 type UpdateAPIKeyRequest struct {
-	Name        *string  `json:"name"`
-	GroupID     *int64   `json:"group_id"`
-	ClearGroup  bool     `json:"-"` // 显式清空分组，切换为管理员全号池统一 Key
-	Status      *string  `json:"status"`
+	Name          *string  `json:"name"`
+	GroupID       *int64   `json:"group_id"`
+	ClearGroup    bool     `json:"-"` // 显式清空分组，切换为管理员全号池统一 Key
+	PoolScopes    []string `json:"pool_scopes"`
+	HasPoolScopes bool     `json:"-"` // 显式更新关联号池（空数组表示全部号池，并清除历史分组绑定）
+	Status        *string  `json:"status"`
 	IPWhitelist []string `json:"ip_whitelist"` // IP 白名单（空数组清空）
 	IPBlacklist []string `json:"ip_blacklist"` // IP 黑名单（空数组清空）
 
@@ -381,6 +384,14 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 	}
 
+	poolScopes, err := NormalizeAndValidatePoolScopes(req.PoolScopes)
+	if err != nil {
+		return nil, err
+	}
+	if len(poolScopes) > 0 && req.GroupID != nil {
+		return nil, ErrPoolScopeGroupConflict
+	}
+
 	// 验证分组权限（如果指定了分组）
 	if req.GroupID != nil {
 		group, err := s.groupRepo.GetByID(ctx, *req.GroupID)
@@ -435,6 +446,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		Key:         key,
 		Name:        req.Name,
 		GroupID:     req.GroupID,
+		PoolScopes:  poolScopes,
 		Status:      StatusActive,
 		IPWhitelist: req.IPWhitelist,
 		IPBlacklist: req.IPBlacklist,
@@ -575,6 +587,21 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		apiKey.Name = *req.Name
 	}
 
+	if req.HasPoolScopes {
+		poolScopes, err := NormalizeAndValidatePoolScopes(req.PoolScopes)
+		if err != nil {
+			return nil, err
+		}
+		if len(poolScopes) > 0 && req.GroupID != nil {
+			return nil, ErrPoolScopeGroupConflict
+		}
+		apiKey.PoolScopes = poolScopes
+		if req.GroupID == nil {
+			apiKey.GroupID = nil
+			apiKey.Group = nil
+		}
+	}
+
 	if req.ClearGroup {
 		apiKey.GroupID = nil
 		apiKey.Group = nil
@@ -595,6 +622,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		}
 
 		apiKey.GroupID = req.GroupID
+		if !req.HasPoolScopes {
+			apiKey.PoolScopes = nil
+		}
 	}
 
 	if req.Status != nil {

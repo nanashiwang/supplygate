@@ -114,6 +114,8 @@ type APIKeyMutation struct {
 	appendip_whitelist []string
 	ip_blacklist       *[]string
 	appendip_blacklist []string
+	pool_scopes        *[]string
+	appendpool_scopes  []string
 	quota              *float64
 	addquota           *float64
 	quota_used         *float64
@@ -736,6 +738,71 @@ func (m *APIKeyMutation) ResetIPBlacklist() {
 	m.ip_blacklist = nil
 	m.appendip_blacklist = nil
 	delete(m.clearedFields, apikey.FieldIPBlacklist)
+}
+
+// SetPoolScopes sets the "pool_scopes" field.
+func (m *APIKeyMutation) SetPoolScopes(s []string) {
+	m.pool_scopes = &s
+	m.appendpool_scopes = nil
+}
+
+// PoolScopes returns the value of the "pool_scopes" field in the mutation.
+func (m *APIKeyMutation) PoolScopes() (r []string, exists bool) {
+	v := m.pool_scopes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPoolScopes returns the old "pool_scopes" field's value of the APIKey entity.
+// If the APIKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *APIKeyMutation) OldPoolScopes(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPoolScopes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPoolScopes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPoolScopes: %w", err)
+	}
+	return oldValue.PoolScopes, nil
+}
+
+// AppendPoolScopes adds s to the "pool_scopes" field.
+func (m *APIKeyMutation) AppendPoolScopes(s []string) {
+	m.appendpool_scopes = append(m.appendpool_scopes, s...)
+}
+
+// AppendedPoolScopes returns the list of values that were appended to the "pool_scopes" field in this mutation.
+func (m *APIKeyMutation) AppendedPoolScopes() ([]string, bool) {
+	if len(m.appendpool_scopes) == 0 {
+		return nil, false
+	}
+	return m.appendpool_scopes, true
+}
+
+// ClearPoolScopes clears the value of the "pool_scopes" field.
+func (m *APIKeyMutation) ClearPoolScopes() {
+	m.pool_scopes = nil
+	m.appendpool_scopes = nil
+	m.clearedFields[apikey.FieldPoolScopes] = struct{}{}
+}
+
+// PoolScopesCleared returns if the "pool_scopes" field was cleared in this mutation.
+func (m *APIKeyMutation) PoolScopesCleared() bool {
+	_, ok := m.clearedFields[apikey.FieldPoolScopes]
+	return ok
+}
+
+// ResetPoolScopes resets all changes to the "pool_scopes" field.
+func (m *APIKeyMutation) ResetPoolScopes() {
+	m.pool_scopes = nil
+	m.appendpool_scopes = nil
+	delete(m.clearedFields, apikey.FieldPoolScopes)
 }
 
 // SetQuota sets the "quota" field.
@@ -1524,7 +1591,7 @@ func (m *APIKeyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *APIKeyMutation) Fields() []string {
-	fields := make([]string, 0, 23)
+	fields := make([]string, 0, 24)
 	if m.created_at != nil {
 		fields = append(fields, apikey.FieldCreatedAt)
 	}
@@ -1557,6 +1624,9 @@ func (m *APIKeyMutation) Fields() []string {
 	}
 	if m.ip_blacklist != nil {
 		fields = append(fields, apikey.FieldIPBlacklist)
+	}
+	if m.pool_scopes != nil {
+		fields = append(fields, apikey.FieldPoolScopes)
 	}
 	if m.quota != nil {
 		fields = append(fields, apikey.FieldQuota)
@@ -1624,6 +1694,8 @@ func (m *APIKeyMutation) Field(name string) (ent.Value, bool) {
 		return m.IPWhitelist()
 	case apikey.FieldIPBlacklist:
 		return m.IPBlacklist()
+	case apikey.FieldPoolScopes:
+		return m.PoolScopes()
 	case apikey.FieldQuota:
 		return m.Quota()
 	case apikey.FieldQuotaUsed:
@@ -1679,6 +1751,8 @@ func (m *APIKeyMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldIPWhitelist(ctx)
 	case apikey.FieldIPBlacklist:
 		return m.OldIPBlacklist(ctx)
+	case apikey.FieldPoolScopes:
+		return m.OldPoolScopes(ctx)
 	case apikey.FieldQuota:
 		return m.OldQuota(ctx)
 	case apikey.FieldQuotaUsed:
@@ -1788,6 +1862,13 @@ func (m *APIKeyMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetIPBlacklist(v)
+		return nil
+	case apikey.FieldPoolScopes:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPoolScopes(v)
 		return nil
 	case apikey.FieldQuota:
 		v, ok := value.(float64)
@@ -2017,6 +2098,9 @@ func (m *APIKeyMutation) ClearedFields() []string {
 	if m.FieldCleared(apikey.FieldIPBlacklist) {
 		fields = append(fields, apikey.FieldIPBlacklist)
 	}
+	if m.FieldCleared(apikey.FieldPoolScopes) {
+		fields = append(fields, apikey.FieldPoolScopes)
+	}
 	if m.FieldCleared(apikey.FieldExpiresAt) {
 		fields = append(fields, apikey.FieldExpiresAt)
 	}
@@ -2057,6 +2141,9 @@ func (m *APIKeyMutation) ClearField(name string) error {
 		return nil
 	case apikey.FieldIPBlacklist:
 		m.ClearIPBlacklist()
+		return nil
+	case apikey.FieldPoolScopes:
+		m.ClearPoolScopes()
 		return nil
 	case apikey.FieldExpiresAt:
 		m.ClearExpiresAt()
@@ -2110,6 +2197,9 @@ func (m *APIKeyMutation) ResetField(name string) error {
 		return nil
 	case apikey.FieldIPBlacklist:
 		m.ResetIPBlacklist()
+		return nil
+	case apikey.FieldPoolScopes:
+		m.ResetPoolScopes()
 		return nil
 	case apikey.FieldQuota:
 		m.ResetQuota()

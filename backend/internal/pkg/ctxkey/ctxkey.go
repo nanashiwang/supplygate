@@ -59,6 +59,9 @@ const (
 	// AllPoolScheduling 标识管理员统一全号池 Key（group_id 为空），允许跨全部分组调度对应平台所有已批准账号。
 	AllPoolScheduling Key = "ctx_all_pool_scheduling"
 
+	// PoolScopes 标识当前 Key 绑定的号池种类范围（如 anthropic:subscription、openai:api）；为空表示全部号池。
+	PoolScopes Key = "ctx_pool_scopes"
+
 	// DefaultPlatform 为未绑定分组的全号池 Key 提供默认协议平台提示（如 /v1beta 路由默认指向 gemini，且保留混合调度）。
 	DefaultPlatform Key = "ctx_default_platform"
 

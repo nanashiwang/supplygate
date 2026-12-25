@@ -478,6 +478,7 @@ import { useAppStore } from '@/stores'
 import type { Account } from '@/types'
 import type { SupplierProfile, SupplierStatus } from '@/api'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import { deriveAccountPoolScope } from '@/constants/poolScopes'
 
 type AdminSupplierTab = 'candidate' | 'dispatch' | 'profiles' | 'oauth'
 
@@ -708,12 +709,8 @@ async function dispatchFromDetail() {
 }
 
 function goCreateKey(account: Account) {
-  const group = account.group_ids?.[0]
-  if (!group) {
-    void router.push({ path: '/keys', query: { pool: 'all' } })
-    return
-  }
-  void router.push({ path: '/keys', query: { group } })
+  const scope = deriveAccountPoolScope(account)
+  void router.push({ path: '/keys', query: { pool: scope || 'all' } })
 }
 
 // Profiles

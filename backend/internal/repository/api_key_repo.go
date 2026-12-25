@@ -58,6 +58,9 @@ func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) erro
 	if len(key.IPBlacklist) > 0 {
 		builder.SetIPBlacklist(key.IPBlacklist)
 	}
+	if len(key.PoolScopes) > 0 {
+		builder.SetPoolScopes(key.PoolScopes)
+	}
 
 	created, err := builder.Save(ctx)
 	if err == nil {
@@ -129,6 +132,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 			apikey.FieldStatus,
 			apikey.FieldIPWhitelist,
 			apikey.FieldIPBlacklist,
+			apikey.FieldPoolScopes,
 			apikey.FieldQuota,
 			apikey.FieldQuotaUsed,
 			apikey.FieldExpiresAt,
@@ -258,6 +262,11 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey) erro
 	} else {
 		builder.ClearIPBlacklist()
 	}
+	if len(key.PoolScopes) > 0 {
+		builder.SetPoolScopes(key.PoolScopes)
+	} else {
+		builder.ClearPoolScopes()
+	}
 
 	affected, err := builder.Save(ctx)
 	if err != nil {
@@ -321,6 +330,22 @@ func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, param
 			q = q.Where(apikey.GroupIDIsNil())
 		} else {
 			q = q.Where(apikey.GroupIDEQ(*filters.GroupID))
+		}
+	}
+	if scope := strings.ToLower(strings.TrimSpace(filters.PoolScope)); scope != "" {
+		if scope == service.PoolScopeFilterAll {
+			q = q.Where(apikey.GroupIDIsNil(), func(s *entsql.Selector) {
+				s.Where(entsql.Or(
+					entsql.IsNull(s.C(apikey.FieldPoolScopes)),
+					entsql.ExprP(fmt.Sprintf("%s = '[]'::jsonb", s.C(apikey.FieldPoolScopes))),
+				))
+			})
+		} else if service.IsValidPoolScope(scope) {
+			q = q.Where(apikey.GroupIDIsNil(), func(s *entsql.Selector) {
+				s.Where(entsql.P(func(b *entsql.Builder) {
+					b.Ident(s.C(apikey.FieldPoolScopes)).WriteString(" @> ").Arg(fmt.Sprintf("[%q]", scope)).WriteString("::jsonb")
+				}))
+			})
 		}
 	}
 
@@ -629,6 +654,7 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		CreatedAt:     m.CreatedAt,
 		UpdatedAt:     m.UpdatedAt,
 		GroupID:       m.GroupID,
+		PoolScopes:    m.PoolScopes,
 		Quota:         m.Quota,
 		QuotaUsed:     m.QuotaUsed,
 		ExpiresAt:     m.ExpiresAt,

@@ -6,25 +6,25 @@
     @close="emit('close')"
   >
     <div class="space-y-4">
-      <!-- All-Pool Unified Key Banner + Platform Switcher -->
+      <!-- Bound Pool / All-Pool Banner + Platform Switcher -->
       <div
         v-if="!platform"
         class="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-800/60 dark:bg-emerald-900/20"
       >
         <div>
           <p class="text-sm font-medium text-emerald-900 dark:text-emerald-100">
-            {{ t('keys.useKeyModal.allPoolTitle') }}
+            {{ boundPoolsSummary ? t('keys.useKeyModal.boundPoolsTitle', { pools: boundPoolsSummary }) : t('keys.useKeyModal.allPoolTitle') }}
           </p>
           <p class="mt-1 text-xs leading-5 text-emerald-800 dark:text-emerald-200">
-            {{ t('keys.useKeyModal.allPoolDescription') }}
+            {{ boundPoolsSummary ? t('keys.useKeyModal.boundPoolsDescription') : t('keys.useKeyModal.allPoolDescription') }}
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="availablePlatforms.length > 1" class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-medium text-emerald-900/80 dark:text-emerald-200/80">
             {{ t('keys.useKeyModal.allPoolPlatformLabel') }}:
           </span>
           <button
-            v-for="item in allPoolPlatforms"
+            v-for="item in availablePlatforms"
             :key="item.id"
             type="button"
             @click="selectedAllPoolPlatform = item.id"
@@ -158,6 +158,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { getPoolScopeOption, normalizePoolScopes, poolScopePlatforms } from '@/constants/poolScopes'
 import type { GroupPlatform } from '@/types'
 
 interface Props {
@@ -165,6 +166,7 @@ interface Props {
   apiKey: string
   baseUrl: string
   platform: GroupPlatform | null
+  poolScopes?: string[]
   allowMessagesDispatch?: boolean
 }
 
@@ -201,6 +203,29 @@ const allPoolPlatforms: Array<{ id: 'openai' | 'anthropic' | 'gemini'; label: st
   { id: 'anthropic', label: 'Claude' },
   { id: 'gemini', label: 'Gemini' }
 ]
+
+const normalizedPoolScopes = computed(() => normalizePoolScopes(props.poolScopes))
+
+const boundPoolsSummary = computed(() => {
+  if (normalizedPoolScopes.value.length === 0) return ''
+  return normalizedPoolScopes.value
+    .map((scope) => {
+      const opt = getPoolScopeOption(scope)
+      return opt ? t(opt.labelKey) : scope
+    })
+    .join(' / ')
+})
+
+const availablePlatforms = computed(() => {
+  const allowed = new Set(poolScopePlatforms(normalizedPoolScopes.value))
+  return allPoolPlatforms.filter((item) => allowed.has(item.id))
+})
+
+watch(availablePlatforms, (platforms) => {
+  if (platforms.length > 0 && !platforms.some((item) => item.id === selectedAllPoolPlatform.value)) {
+    selectedAllPoolPlatform.value = platforms[0].id
+  }
+}, { immediate: true })
 
 const effectivePlatform = computed<GroupPlatform>(() => props.platform ?? selectedAllPoolPlatform.value)
 

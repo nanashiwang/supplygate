@@ -60,9 +60,13 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			return
 		}
 
-		// 管理员全号池统一 Key（未绑定单一分组）：启用跨分组全号池调度上下文。
+		// 管理员全号池/指定号池 Key（未绑定单一分组）：启用跨分组号池调度上下文。
 		if apiKey.GroupID == nil && apiKey.User.IsAdmin() {
-			c.Request = c.Request.WithContext(service.WithAllPoolScheduling(c.Request.Context()))
+			ctx := service.WithAllPoolScheduling(c.Request.Context())
+			if len(apiKey.PoolScopes) > 0 {
+				ctx = service.WithPoolScopes(ctx, apiKey.PoolScopes)
+			}
+			c.Request = c.Request.WithContext(ctx)
 		}
 
 		// 简易模式：跳过余额和订阅检查
