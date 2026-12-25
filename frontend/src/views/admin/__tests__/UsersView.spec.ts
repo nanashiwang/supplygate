@@ -132,8 +132,6 @@ describe('admin UsersView', () => {
           UserEditModal: true,
           UserApiKeysModal: true,
           UserAllowedGroupsModal: true,
-          UserBalanceModal: true,
-          UserBalanceHistoryModal: true,
           GroupReplaceModal: true,
           Icon: true,
           Teleport: true
@@ -150,6 +148,7 @@ describe('admin UsersView', () => {
     expect(visibleColumns).not.toContain('concurrency')
     expect(visibleColumns).toContain('login_name')
     expect(visibleColumns).not.toContain('email')
+    expect(visibleColumns).not.toContain('balance')
 
     await wrapper.get('[data-test="sort-last-used"]').trigger('click')
     await flushPromises()

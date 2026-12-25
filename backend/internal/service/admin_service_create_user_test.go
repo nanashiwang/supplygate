@@ -20,7 +20,6 @@ func TestAdminService_CreateUser_Success(t *testing.T) {
 		Password:      "strong-pass",
 		Username:      "tester",
 		Notes:         "note",
-		Balance:       12.5,
 		AllowedGroups: []int64{3, 5},
 	}
 
@@ -32,7 +31,7 @@ func TestAdminService_CreateUser_Success(t *testing.T) {
 	require.Equal(t, input.Username, user.Username)
 	require.Equal(t, input.Username, user.LoginName)
 	require.Equal(t, input.Notes, user.Notes)
-	require.Equal(t, input.Balance, user.Balance)
+	require.Zero(t, user.Balance, "ordinary users have no consumer balance")
 	require.Zero(t, user.Concurrency, "ordinary users have no caller limit")
 	require.Equal(t, input.AllowedGroups, user.AllowedGroups)
 	require.Equal(t, RoleUser, user.Role)

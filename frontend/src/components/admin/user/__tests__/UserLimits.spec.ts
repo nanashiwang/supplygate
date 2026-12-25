@@ -31,17 +31,18 @@ function edit(role: AdminUser['role'], concurrency?: number) {
 describe('用户资料与调用设置', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('新建普通用户时只保留余额输入，不提交调用限制', async () => {
+  it('新建普通用户时不显示余额或调用限制输入，仅提交账号与密码', async () => {
     const wrapper = mount(UserCreateModal, { props: { show: true }, global })
-    expect(wrapper.findAll('input[type=number]')).toHaveLength(1)
+    expect(wrapper.findAll('input[type=number]')).toHaveLength(0)
     expect(wrapper.find('input[type=email]').exists()).toBe(false)
     await wrapper.get('#create-account').setValue(' provider ')
     await wrapper.get('input[autocomplete=new-password]').setValue('secret-123')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(create).toHaveBeenCalledOnce()
-    expect(create.mock.calls[0][0]).toMatchObject({ balance: 0, username: 'provider', password: 'secret-123' })
+    expect(create.mock.calls[0][0]).toEqual({ username: 'provider', password: 'secret-123' })
     expect(create.mock.calls[0][0]).not.toHaveProperty('email')
+    expect(create.mock.calls[0][0]).not.toHaveProperty('balance')
     expect(create.mock.calls[0][0]).not.toHaveProperty('concurrency')
     expect(create.mock.calls[0][0]).not.toHaveProperty('rpm_limit')
     wrapper.unmount()

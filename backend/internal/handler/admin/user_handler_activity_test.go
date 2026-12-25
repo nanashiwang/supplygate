@@ -169,3 +169,24 @@ func TestUserCreationIgnoresRetiredConcurrencyField(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NotContains(t, w.Body.String(), "concurrency")
 }
+
+func TestUserCreationIgnoresRetiredBalanceField(t *testing.T) {
+	for _, body := range []string{
+		`{"username":"provider","password":"sample-pass","balance":88.5}`,
+		`{"username":"provider","password":"sample-pass","balance":"unused"}`,
+	} {
+		handler := NewUserHandler(newStubAdminService(), nil)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(body))
+		handler.Create(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp struct {
+			Data struct {
+				Balance float64 `json:"balance"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		require.Zero(t, resp.Data.Balance)
+	}
+}

@@ -38,7 +38,6 @@ type CreateUserRequest struct {
 	Password      string  `json:"password" binding:"required,min=6"`
 	Username      string  `json:"username" binding:"required"`
 	Notes         string  `json:"notes"`
-	Balance       float64 `json:"balance"`
 	RPMLimit      int     `json:"rpm_limit"`
 	AllowedGroups []int64 `json:"allowed_groups"`
 }
@@ -248,7 +247,6 @@ func (h *UserHandler) Create(c *gin.Context) {
 		Password:      req.Password,
 		Username:      req.Username,
 		Notes:         req.Notes,
-		Balance:       req.Balance,
 		RPMLimit:      req.RPMLimit,
 		AllowedGroups: req.AllowedGroups,
 	})

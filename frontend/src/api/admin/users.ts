@@ -117,7 +117,6 @@ export async function getById(id: number): Promise<AdminUser> {
 export async function create(userData: {
   username: string
   password: string
-  balance?: number
   allowed_groups?: number[] | null
 }): Promise<AdminUser> {
   const { data } = await apiClient.post<AdminUser>('/admin/users', userData)

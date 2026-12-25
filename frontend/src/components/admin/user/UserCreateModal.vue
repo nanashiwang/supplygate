@@ -21,10 +21,6 @@
           </button>
         </div>
       </div>
-      <div>
-        <label class="input-label">{{ t('admin.users.columns.balance') }}</label>
-        <input v-model.number="form.balance" type="number" step="any" class="input" />
-      </div>
     </form>
     <template #footer>
       <div class="flex justify-end gap-3">
@@ -53,9 +49,9 @@ const emit = defineEmits(['close', 'success'])
 const { t } = useI18n()
 const appStore = useAppStore()
 const loading = ref(false)
-const form = reactive({ username: '', password: '', balance: 0 })
+const form = reactive({ username: '', password: '' })
 
-watch(() => props.show, () => Object.assign(form, { username: '', password: '', balance: 0 }))
+watch(() => props.show, () => Object.assign(form, { username: '', password: '' }))
 
 async function submit() {
   if (loading.value) return
@@ -65,7 +61,7 @@ async function submit() {
   }
   loading.value = true
   try {
-    await adminAPI.users.create({ ...form, username: form.username.trim() })
+    await adminAPI.users.create({ username: form.username.trim(), password: form.password })
     appStore.showSuccess(t('admin.users.userCreated'))
     emit('success')
     emit('close')
