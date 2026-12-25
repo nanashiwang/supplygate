@@ -30,6 +30,13 @@
               {{ t(quote.mode === 'subscription' && quote.platform === 'openai' ? 'market.openAISubscriptionHint' : 'market.keyHint') }}
             </span>
           </label>
+          <SupplyProxyConfig
+            v-if="quote.auth === 'key'"
+            v-model="proxyConfig"
+            :existing-meta="existingProxyMeta"
+            :disabled="busy || !secure"
+            id-prefix="quoted-supply"
+          />
           <div>
             <div class="mb-2 flex items-center justify-between">
               <h3 class="font-medium">{{ t('market.models') }} · {{ selected.length }} / {{ choices.length }}</h3>
@@ -52,13 +59,6 @@
             {{ t('market.until') }}
             <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
           </label>
-          <SupplyProxyConfig
-            v-if="quote.auth === 'key'"
-            v-model="proxyConfig"
-            :existing-meta="existingProxyMeta"
-            :disabled="busy || !secure"
-            id-prefix="quoted-supply"
-          />
           <label class="flex items-start gap-2 text-xs leading-5">
             <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t('market.accept') }}
           </label>

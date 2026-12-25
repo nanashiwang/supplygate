@@ -193,6 +193,13 @@ describe('Supply module views', () => {
     expect(wrapper.text()).toContain('OpenAI-小额')
     expect(wrapper.text()).toContain('72%')
     expect(wrapper.text()).toContain('$0.72')
+    const form = wrapper.get('form')
+    const choice = form.get('[role="radiogroup"][aria-label="出口 IP"]')
+    expect(choice.text()).toContain('使用系统 IP')
+    expect(choice.text()).toContain('自带 IP')
+    expect(choice.get<HTMLInputElement>('input[value="system"]').element.checked).toBe(true)
+    expect(form.text().indexOf('出口 IP')).toBeLessThan(form.text().indexOf('可调用模型'))
+    expect(wrapper.get('aside').text()).toContain('使用系统 IP')
 
     // Paste 3 lines with 1 duplicate -> 2 unique keys
     await wrapper.get('#supply-keys').setValue('sk-ok-secret-1111\nsk-ok-secret-1111\nsk-fail-secret-9999')
@@ -200,6 +207,7 @@ describe('Supply module views', () => {
     await wrapper.get('input[type="checkbox"][required]').setValue(true)
 
     expect(wrapper.text()).toContain('已识别 2 个密钥')
+    expect(wrapper.text()).toContain('为这 2 个密钥分别分配出口 IP')
     expect(wrapper.text()).toContain('已自动去重 1 条重复密钥')
     expect(wrapper.text()).toContain('华东生产池')
 
@@ -207,9 +215,14 @@ describe('Supply module views', () => {
     await flushPromises()
 
     expect(mocks.testAccount).toHaveBeenCalledTimes(2)
+    for (const [payload] of mocks.testAccount.mock.calls) {
+      expect(payload.proxy_mode).toBe('system')
+      expect(payload).not.toHaveProperty('custom_proxy')
+    }
     expect(mocks.createAccount).toHaveBeenCalledTimes(1)
     expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({
       supply_mode: 'api',
+      proxy_mode: 'system',
       supply_channel: 'OpenAI-小额',
       name: 'OpenAI-小额 #1',
       notes: '华东生产池',
@@ -225,11 +238,11 @@ describe('Supply module views', () => {
     wrapper.unmount()
   })
 
-  it('SupplySubmitView supports CRS-style custom proxy quick-parse, connectivity test, and proxy submission', async () => {
+  it('同一批官方 API Key 使用填写的自带代理，摘要不含认证信息', async () => {
     const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=api&channel=OpenAI-%E5%B0%8F%E9%A2%9D&model=gpt-5')
     mocks.testProxy.mockResolvedValueOnce({ success: true, ip_address: '8.8.8.8', country: 'US', latency_ms: 38 })
-    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tok-proxy', expires_at: '2099-01-01T00:00:00Z', models: ['gpt-5'], tested_at: '2026-12-23T00:00:00Z' })
-    mocks.createAccount.mockResolvedValueOnce({ id: 502 })
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tok-proxy' }).mockResolvedValueOnce({ test_token: 'tok-2' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 502 }).mockResolvedValueOnce({ id: 503 })
 
     const wrapper = mount(SupplySubmitView, {
       global: {
@@ -241,11 +254,20 @@ describe('Supply module views', () => {
 
     expect(wrapper.text()).toContain('使用系统 IP')
     await wrapper.get('input[type="radio"][value="custom"]').setValue(true)
+    await wrapper.get('#supply-keys').setValue('sk-proxy-key-8888\nsk-proxy-key-9999')
+    await wrapper.get('input[type="checkbox"][required]').setValue(true)
+    expect(wrapper.text()).toContain('2 个密钥将共用')
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(mocks.testAccount).not.toHaveBeenCalled()
     const quickInput = wrapper.get('input[placeholder*="socks5://"]')
+    expect(quickInput.attributes('type')).toBe('password')
     await quickInput.setValue('socks5://alice:pw123@8.8.8.8:1080')
-    await quickInput.trigger('input')
     expect(wrapper.text()).toContain('已自动解析代理配置')
-    expect(wrapper.text()).toContain('socks5://8.8.8.8:1080')
+    const summary = wrapper.get('aside').text()
+    expect(summary).toContain('自带 IP')
+    expect(summary).toContain('socks5://8.8.8.8:1080')
+    expect(summary).not.toMatch(/alice|pw123/)
 
     const testBtn = wrapper.findAll('button').find(b => b.text().includes('测试代理'))!
     await testBtn.trigger('click')
@@ -260,20 +282,61 @@ describe('Supply module views', () => {
     expect(wrapper.text()).toContain('8.8.8.8')
     expect(wrapper.text()).toContain('38ms')
 
-    await wrapper.get('#supply-keys').setValue('sk-proxy-key-8888')
-    await wrapper.get('input[type="checkbox"][required]').setValue(true)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(mocks.testAccount).toHaveBeenCalledWith(expect.objectContaining({
-      proxy_mode: 'custom',
-      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'alice', password: 'pw123' }
-    }))
-    expect(mocks.createAccount).toHaveBeenCalledWith(expect.objectContaining({
-      proxy_mode: 'custom',
-      custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'alice', password: 'pw123' },
-      test_token: 'tok-proxy'
-    }))
+    for (const request of [mocks.testAccount, mocks.createAccount]) {
+      expect(request).toHaveBeenCalledTimes(2)
+      for (const [payload] of request.mock.calls) {
+        expect(payload).toMatchObject({
+          proxy_mode: 'custom',
+          custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'alice', password: 'pw123' }
+        })
+      }
+    }
+    expect(mocks.createAccount.mock.calls.map(([p]) => p.test_token)).toEqual(['tok-proxy', 'tok-2'])
+    wrapper.unmount()
+  })
+
+  it('修改代理后不展示旧检测结果，切回系统 IP 后不提交私人代理', async () => {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/supply')
+    const wrapper = mount(SupplySubmitView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' } }
+      }
+    })
+    await flushPromises()
+    let finish!: (result: { success: boolean; ip_address: string }) => void
+    mocks.testProxy.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'system-token' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 504 })
+    await wrapper.get('input[value="custom"]').setValue(true)
+    const quick = wrapper.get('input[placeholder*="socks5://"]')
+    await quick.setValue('https://alice:pw123@proxy.example.com:8080')
+    await wrapper.findAll('button').find(b => b.text().includes('测试代理'))!.trigger('click')
+    await quick.setValue('invalid-address')
+    finish({ success: true, ip_address: '8.8.8.8' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('8.8.8.8')
+    expect(wrapper.get('aside').text()).toContain('请补全代理')
+    await quick.setValue('https://alice:pw123@proxy.example.com:8080')
+    await wrapper.get('input[value="system"]').setValue(true)
+    expect(wrapper.get('aside').text()).toContain('使用系统 IP')
+    expect(wrapper.text()).not.toContain('proxy.example.com')
+    await wrapper.get('#supply-keys').setValue('sk-system-test')
+    await wrapper.get('input[type="checkbox"][required]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    for (const request of [mocks.testAccount, mocks.createAccount]) {
+      expect(request).toHaveBeenCalledOnce()
+      expect(request.mock.calls[0][0].proxy_mode).toBe('system')
+      expect(request.mock.calls[0][0]).not.toHaveProperty('custom_proxy')
+    }
+    await wrapper.findAll('.mode-option')[1].trigger('click')
+    expect(wrapper.find('#supply-project-id').exists()).toBe(true)
+    expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false)
+    expect(wrapper.get('aside').text()).not.toContain('出口 IP')
     wrapper.unmount()
   })
 

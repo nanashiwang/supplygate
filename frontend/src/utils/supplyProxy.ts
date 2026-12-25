@@ -193,10 +193,10 @@ export function buildSupplierProxyPayload(cfg: SupplyProxyConfigValue): {
   if (cfg.mode === 'keep') return { proxy_mode: 'keep' }
   const host = cfg.host.trim()
   const portRaw = String(cfg.port ?? '').trim()
-  if (!host || !isValidPortNumber(portRaw)) return null
+  if (!host || /[\s/@?#\\]/.test(host) || !isValidPortNumber(portRaw)) return null
   const username = cfg.showAuth ? cfg.username.trim() : ''
   const password = cfg.showAuth ? cfg.password : ''
-  if (cfg.showAuth && ((username === '') !== (password === ''))) return null
+  if (cfg.showAuth && (!username || !password)) return null
   return {
     proxy_mode: 'custom',
     custom_proxy: {
@@ -213,11 +213,7 @@ export function isProxyConfigReady(cfg: SupplyProxyConfigValue): boolean {
 }
 
 export function formatProxyConfigSummary(cfg: SupplyProxyConfigValue): string {
-  if (cfg.mode !== 'custom') return ''
-  const host = cfg.host.trim()
-  const port = String(cfg.port ?? '').trim()
-  if (!host || !port) return ''
-  return `${cfg.protocol}://${formatProxyHost(host)}:${port}`
+  return formatProxyMetaSummary(buildSupplierProxyPayload(cfg)?.custom_proxy)
 }
 
 function hasControlOrWhitespace(value: string): boolean {

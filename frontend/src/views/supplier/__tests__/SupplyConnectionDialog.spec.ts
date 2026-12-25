@@ -90,6 +90,7 @@ describe('供给授权', () => {
     const wrapper = await show()
     await wrapper.findAll('.choice')[1].trigger('click')
     const secret = wrapper.get<HTMLInputElement>('input[type=password]')
+    expect(wrapper.get('[role=radiogroup]').text()).toContain('自带 IP')
     const destination = wrapper.findAll('select')[1]
     expect(destination.text()).toContain(custom)
     await secret.setValue(mockKey)
@@ -98,6 +99,7 @@ describe('供给授权', () => {
     await secret.setValue(mockKey)
     await wrapper.findAll('.choice')[0].trigger('click')
     expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    expect(wrapper.find('[role=radiogroup]').exists()).toBe(false)
     await wrapper.get('[data-provider="gemini"]').trigger('click')
     expect(wrapper.text()).toContain('使用 Google 继续')
     await wrapper.get('input[type=checkbox]').setValue(true)

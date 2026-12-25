@@ -69,6 +69,12 @@
             <input v-model.trim="secret" type="password" class="input" required autocomplete="new-password" minlength="8" maxlength="1024"
               :placeholder="t('supply.secretHint')" :disabled="!secure" spellcheck="false" />
           </label>
+          <SupplyProxyConfig
+            v-model="proxyConfig"
+            :existing-meta="existingProxyMeta"
+            :disabled="saving || !secure"
+            id-prefix="legacy-supply"
+          />
           <div :class="['notice', { warning: !secure }]">
             <ShieldCheck :size="16" class="mt-0.5 shrink-0" />
             <span>{{ t(secure ? 'supply.privacy' : 'supply.https') }}</span>
@@ -162,12 +168,6 @@
           {{ t(renewing && account?.expires_at ? 'supply.renewUntil' : 'supply.expiry') }}
           <input v-model="expiry" :required="renewing && !!account?.expires_at" class="input max-w-full sm:w-auto" type="datetime-local" />
         </label>
-        <SupplyProxyConfig
-          v-model="proxyConfig"
-          :existing-meta="existingProxyMeta"
-          :disabled="saving || !secure"
-          id-prefix="legacy-supply"
-        />
         <label class="notice cursor-pointer">
           <input v-model="authorized" required type="checkbox" class="mt-0.5 shrink-0 accent-gray-900" />
           <span>{{ t('supply.consent') }}</span>
@@ -273,8 +273,8 @@ const error = ref('')
 const saving = ref(false)
 const canContinue = computed(() => {
   if (saving.value || !secure) return false
-  if (step.value === 2 && (!selectedModels.value.length || !authorized.value || !isProxyConfigReady(proxyConfig.value))) return false
-  if (!isOAuth.value) return !!baseUrl.value
+  if (step.value === 2 && (!selectedModels.value.length || !authorized.value)) return false
+  if (!isOAuth.value) return !!baseUrl.value && isProxyConfigReady(proxyConfig.value)
   return canAuthorize.value && oauthConsent.value && step.value === 1
 })
 const actionLabel = computed(() => {

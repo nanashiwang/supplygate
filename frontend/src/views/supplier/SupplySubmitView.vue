@@ -119,6 +119,12 @@
                 </template>
 
                 <template v-else-if="activeOffer">
+                  <SupplyProxyConfig
+                    v-model="proxyConfig"
+                    :disabled="busy || paused || !secure"
+                    id-prefix="supply-submit"
+                  />
+
                   <!-- Models multi-select -->
                   <div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -225,6 +231,9 @@
                         {{ t('market.supplyForm.keysCount', { count: parsedKeys.keys.length }) }}
                       </span>
                     </div>
+                    <p v-if="parsedKeys.keys.length > 1" class="mt-1.5 text-xs font-medium text-gray-700 dark:text-dark-200" aria-live="polite">
+                      {{ t(proxyConfig.mode === 'custom' ? 'supplyProxy.batchCustom' : 'supplyProxy.batchSystem', { count: parsedKeys.keys.length }) }}
+                    </p>
                     <p v-if="parsedKeys.duplicates > 0" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
                       {{ t('market.supplyForm.duplicateRemoved', { count: parsedKeys.duplicates }) }}
                     </p>
@@ -257,13 +266,6 @@
                       />
                     </div>
                   </div>
-
-                  <!-- Outbound Proxy IP (System IP vs Custom Proxy IP, CRS style) -->
-                  <SupplyProxyConfig
-                    v-model="proxyConfig"
-                    :disabled="busy || paused || !secure"
-                    id-prefix="supply-submit"
-                  />
 
                   <!-- Consent -->
                   <label class="supply-consent">
@@ -345,6 +347,16 @@
                 <span>{{ activeOffer?.channel || t('market.supplyForm.summaryEmpty') }}</span>
               </dd>
             </div>
+            <div v-if="activeOffer?.auth === 'key'" class="summary-row" aria-live="polite">
+              <dt>{{ t('supplyProxy.title') }}</dt>
+              <dd class="font-medium">
+                {{ t(proxyConfig.mode === 'custom' ? 'supplyProxy.custom' : 'supplyProxy.system') }}
+                <template v-if="proxyConfig.mode === 'custom'">
+                  <span v-if="proxySummary" class="workspace-caption block break-all font-mono">{{ proxySummary }}</span>
+                  <span v-else class="block text-xs text-amber-700 dark:text-amber-300">{{ t('supplyProxy.incomplete') }}</span>
+                </template>
+              </dd>
+            </div>
             <div class="summary-row">
               <dt>{{ t('market.supplyForm.summaryModels') }}</dt>
               <dd class="font-medium tabular-nums">
@@ -369,13 +381,6 @@
                 {{ activeOffer?.auth === 'project'
                   ? t('market.supplyForm.summaryQuantityProject')
                   : t('market.supplyForm.summaryQuantityKeys', { count: parsedKeys.keys.length }) }}
-              </dd>
-            </div>
-            <div v-if="activeOffer?.auth !== 'project'" class="summary-row">
-              <dt>{{ t('market.supplyForm.summaryProxy') }}</dt>
-              <dd class="max-w-[190px] truncate text-right font-medium">
-                <template v-if="proxyConfig.mode === 'system'">{{ t('supplyProxy.system') }}</template>
-                <span v-else class="font-mono text-xs">{{ proxySummary || t('supplyProxy.incomplete') }}</span>
               </dd>
             </div>
             <div class="summary-row">

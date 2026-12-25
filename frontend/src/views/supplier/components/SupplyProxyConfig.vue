@@ -1,15 +1,15 @@
 <template>
-  <div class="space-y-3">
+  <div class="min-w-0 space-y-2">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <span class="font-medium text-gray-900 dark:text-white">{{ t('supplyProxy.title') }}</span>
+      <span class="text-[13px] font-semibold text-gray-900 dark:text-white">{{ t('supplyProxy.title') }}</span>
       <span class="workspace-caption">{{ t('supplyProxy.hint') }}</span>
     </div>
 
-    <div class="grid gap-2" :class="hasExistingCustom ? 'sm:grid-cols-3' : 'grid-cols-2'" role="radiogroup" :aria-label="t('supplyProxy.title')">
+    <div class="grid grid-cols-1 gap-2.5" :class="hasExistingCustom ? 'sm:grid-cols-3' : 'sm:grid-cols-2'" role="radiogroup" :aria-label="t('supplyProxy.title')">
       <label class="proxy-mode-card" :class="{ active: value.mode === 'system' }">
         <input type="radio" :name="radioName" value="system" :checked="value.mode === 'system'" :disabled="disabled" @change="setMode('system')">
         <span class="min-w-0">
-          <strong class="block text-xs font-semibold">{{ t('supplyProxy.system') }}</strong>
+          <strong class="mb-1 block text-sm font-semibold">{{ t('supplyProxy.system') }}</strong>
           <small class="workspace-caption block leading-4">{{ t('supplyProxy.systemHint') }}</small>
         </span>
       </label>
@@ -17,7 +17,7 @@
       <label v-if="hasExistingCustom" class="proxy-mode-card" :class="{ active: value.mode === 'keep' }">
         <input type="radio" :name="radioName" value="keep" :checked="value.mode === 'keep'" :disabled="disabled" @change="setMode('keep')">
         <span class="min-w-0">
-          <strong class="block text-xs font-semibold">{{ t('supplyProxy.keep') }}</strong>
+          <strong class="mb-1 block text-sm font-semibold">{{ t('supplyProxy.keep') }}</strong>
           <small class="workspace-caption block truncate leading-4" :title="existingSummary">{{ existingSummary || t('supplyProxy.keepHint') }}</small>
         </span>
       </label>
@@ -25,7 +25,7 @@
       <label class="proxy-mode-card" :class="{ active: value.mode === 'custom' }">
         <input type="radio" :name="radioName" value="custom" :checked="value.mode === 'custom'" :disabled="disabled" @change="setMode('custom')">
         <span class="min-w-0">
-          <strong class="block text-xs font-semibold">{{ t('supplyProxy.custom') }}</strong>
+          <strong class="mb-1 block text-sm font-semibold">{{ t('supplyProxy.custom') }}</strong>
           <small class="workspace-caption block leading-4">{{ t('supplyProxy.customHint') }}</small>
         </span>
       </label>
@@ -33,21 +33,22 @@
 
     <div v-if="value.mode === 'custom'" class="space-y-3 rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 dark:border-dark-700 dark:bg-dark-800/60">
       <div>
-        <label class="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-gray-700 dark:text-dark-200">
+        <label :for="radioName + '-quick'" class="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-gray-700 dark:text-dark-200">
           <span>{{ t('supplyProxy.quickTitle') }}</span>
           <span class="workspace-caption">{{ t('supplyProxy.quickHint') }}</span>
         </label>
         <div class="relative">
           <input
+            :id="radioName + '-quick'"
             v-model="quickInput"
-            type="text"
+            type="password"
             class="input pr-8 font-mono text-xs"
-            autocomplete="off"
+            autocomplete="new-password"
             spellcheck="false"
             :disabled="disabled"
             :placeholder="t('supplyProxy.quickPlaceholder')"
-            @input="onQuickInput"
-            @paste="onQuickPaste"
+            @input="applyQuickParse"
+            @blur="quickInput = ''"
             @keydown.enter.prevent="applyQuickParse"
           />
           <button
@@ -55,6 +56,7 @@
             type="button"
             class="absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-dark-200"
             :aria-label="t('supplyProxy.clearInput')"
+            @mousedown.prevent
             @click="clearQuickInput"
           >
             <X :size="14" />
@@ -169,8 +171,10 @@
         </div>
       </div>
 
+      <p v-if="!canTest" class="text-xs text-amber-700 dark:text-amber-300">{{ t('supplyProxy.incomplete') }}</p>
       <div
         v-if="testResult"
+        role="status"
         class="rounded-lg px-3 py-2 text-xs"
         :class="testResult.success
           ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
@@ -196,6 +200,7 @@ import { Eye, EyeOff, RefreshCw, Wifi, X } from '@lucide/vue'
 import { supplierAPI, type SupplierProxyTestResult } from '@/api/supplier'
 import {
   buildSupplierProxyPayload,
+  createDefaultProxyConfig,
   formatProxyMetaSummary,
   parseSupplyProxyUrl,
   type StoredSupplyProxyMeta,
@@ -240,21 +245,19 @@ onBeforeUnmount(() => {
 })
 
 function patch(partial: Partial<SupplyProxyConfigValue>) {
+  clearQuickInput()
   testResult.value = null
   emit('update:modelValue', { ...value.value, ...partial })
 }
 
 function setMode(mode: SupplyProxyMode) {
-  parseError.value = ''
-  parseSuccess.value = false
-  testResult.value = null
-  emit('update:modelValue', { ...value.value, mode })
+  showPassword.value = false
+  patch({ mode })
 }
 
 function toggleAuth(checked: boolean) {
-  testResult.value = null
-  emit('update:modelValue', {
-    ...value.value,
+  showPassword.value = false
+  patch({
     showAuth: checked,
     ...(checked ? {} : { username: '', password: '' })
   })
@@ -263,10 +266,13 @@ function toggleAuth(checked: boolean) {
 function applyQuickParse() {
   parseError.value = ''
   parseSuccess.value = false
+  testResult.value = null
+  showPassword.value = false
   const raw = quickInput.value.trim()
   if (!raw) return
   const parsed = parseSupplyProxyUrl(raw)
   if (!parsed.ok) {
+    emit('update:modelValue', createDefaultProxyConfig('custom'))
     parseError.value = t('supplyProxy.parseError')
     return
   }
@@ -281,23 +287,7 @@ function applyQuickParse() {
     username: parsed.username,
     password: parsed.password
   })
-  testResult.value = null
   parseSuccess.value = true
-}
-
-function onQuickPaste() {
-  setTimeout(applyQuickParse, 0)
-}
-
-function onQuickInput() {
-  parseError.value = ''
-  parseSuccess.value = false
-  const raw = quickInput.value.trim()
-  if (!raw) return
-  if (raw.includes('://') || raw.includes('@') || /^[^:\s]+:\d{2,5}(?::[^:\s]+:.+)?$/.test(raw)) {
-    const parsed = parseSupplyProxyUrl(raw)
-    if (parsed.ok) applyQuickParse()
-  }
 }
 
 function clearQuickInput() {
@@ -307,13 +297,16 @@ function clearQuickInput() {
 }
 
 async function runProxyTest() {
-  const built = buildSupplierProxyPayload(value.value)
+  const config = value.value
+  const built = buildSupplierProxyPayload(config)
   if (!built?.custom_proxy || testing.value) return
   testing.value = true
   testResult.value = null
   try {
-    testResult.value = await supplierAPI.testProxy(built.custom_proxy)
+    const result = await supplierAPI.testProxy(built.custom_proxy)
+    if (config === value.value) testResult.value = result
   } catch (err) {
+    if (config !== value.value) return
     const msg = (err as { message?: string })?.message
     const secret = built.custom_proxy.password
     testResult.value = {
@@ -329,6 +322,7 @@ async function runProxyTest() {
 <style scoped>
 .proxy-mode-card {
   display: flex;
+  min-width: 0;
   align-items: flex-start;
   gap: 0.55rem;
   padding: 0.65rem 0.8rem;
@@ -338,8 +332,13 @@ async function runProxyTest() {
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .proxy-mode-card input {
-  margin-top: 0.15rem;
+  margin-top: 0.2rem;
   flex-shrink: 0;
+  accent-color: rgb(37 99 235);
+}
+.proxy-mode-card:focus-within {
+  outline: 2px solid rgb(59 130 246 / 40%);
+  outline-offset: 2px;
 }
 .proxy-mode-card.active,
 .proxy-mode-card:hover {

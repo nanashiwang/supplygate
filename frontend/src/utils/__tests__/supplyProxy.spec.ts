@@ -87,6 +87,8 @@ describe('supplyProxy utils', () => {
     custom.host = '8.8.8.8'
     custom.port = '1080'
     custom.showAuth = true
+    expect(isProxyConfigReady(custom)).toBe(false)
+    expect(formatProxyConfigSummary(custom)).toBe('')
     custom.username = 'u1'
     expect(isProxyConfigReady(custom)).toBe(false)
 
@@ -97,6 +99,9 @@ describe('supplyProxy utils', () => {
       custom_proxy: { protocol: 'socks5', host: '8.8.8.8', port: 1080, username: 'u1', password: 'p1' }
     })
     expect(formatProxyConfigSummary(custom)).toBe('socks5://8.8.8.8:1080')
+    custom.host = 'alice:pw123@proxy.example.com'
+    expect(isProxyConfigReady(custom)).toBe(false)
+    expect(formatProxyConfigSummary(custom)).toBe('')
   })
 
   it('reads stored proxy metadata safely without secrets', () => {
