@@ -30,6 +30,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
 
   const authUrl = ref('')
   const sessionId = ref('')
+  const resolvedProxyId = ref<number | null>(null)
   const state = ref('')
   const loading = ref(false)
   const error = ref('')
@@ -37,6 +38,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
   const resetState = () => {
     authUrl.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     state.value = ''
     loading.value = false
     error.value = ''
@@ -51,6 +53,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
     loading.value = true
     authUrl.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     state.value = ''
     error.value = ''
 
@@ -68,6 +71,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
         : await adminAPI.gemini.generateAuthUrl(payload as any)
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
+      resolvedProxyId.value = response.proxy_id ?? null
       state.value = response.state
       return true
     } catch (err: any) {
@@ -167,6 +171,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
   return {
     authUrl,
     sessionId,
+    resolvedProxyId,
     state,
     loading,
     error,

@@ -2441,7 +2441,7 @@
 
       <div v-if="!isSupplierMode">
         <label class="input-label">{{ t('admin.accounts.proxy') }}</label>
-        <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
+        <ProxySelector v-model="form.proxy_id" :proxies="proxies" allow-auto />
       </div>
 
       <div v-if="isSupplierMode" class="workspace-box bg-gray-50 !p-4 dark:bg-dark-900">
@@ -2806,7 +2806,7 @@
         :loading="currentOAuthLoading"
         :error="currentOAuthError"
         :show-help="form.platform === 'anthropic'"
-        :show-proxy-warning="form.platform !== 'openai' && !!form.proxy_id"
+        :show-proxy-warning="form.platform !== 'openai' && ((form.proxy_id != null && form.proxy_id > 0) || (form.proxy_id === PROXY_ID_AUTO && proxies.length > 0))"
         :allow-multiple="form.platform === 'anthropic'"
         :show-cookie-option="form.platform === 'anthropic'"
         :show-refresh-token-option="form.platform === 'openai' || form.platform === 'antigravity'"
@@ -3185,6 +3185,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import { PROXY_ID_AUTO, PROXY_ID_CLEAR } from '@/utils/supplyProxy'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
@@ -3585,7 +3586,7 @@ const form = reactive({
   platform: 'anthropic' as AccountPlatform,
   type: 'oauth' as AccountType, // Will be 'oauth', 'setup-token', or 'apikey'
   credentials: {} as Record<string, unknown>,
-  proxy_id: null as number | null,
+  proxy_id: PROXY_ID_AUTO as number | null,
   concurrency: 10,
   load_factor: null as number | null,
   priority: 1,
@@ -4230,7 +4231,22 @@ const ensureSupplierPretestPayload = async (payload: CreateAccountRequest): Prom
   } as CreateAccountRequest
 }
 
-const supplierSafeProxyID = () => isSupplierMode.value ? null : form.proxy_id
+const defaultAdminProxyID = () => (isSupplierMode.value ? null : PROXY_ID_AUTO)
+
+const supplierSafeProxyID = () => {
+  if (isSupplierMode.value || form.proxy_id === PROXY_ID_CLEAR) {
+    return null
+  }
+  return form.proxy_id
+}
+
+const resolveOAuthCreateProxyID = (resolvedProxyId?: number | null) => {
+  if (isSupplierMode.value) return null
+  if (form.proxy_id === PROXY_ID_AUTO && resolvedProxyId && resolvedProxyId > 0) {
+    return resolvedProxyId
+  }
+  return form.proxy_id
+}
 
 const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<void>): Promise<boolean> => {
   if (isSupplierMode.value) {
@@ -4333,7 +4349,7 @@ const resetForm = () => {
   form.platform = 'anthropic'
   form.type = 'oauth'
   form.credentials = {}
-  form.proxy_id = null
+  form.proxy_id = defaultAdminProxyID()
   form.concurrency = 10
   form.load_factor = null
   form.priority = 1
@@ -4430,7 +4446,7 @@ const applyInitialAccount = (account: Account) => {
   form.platform = account.platform
   form.type = account.type
   form.credentials = { ...(account.credentials || {}) }
-  form.proxy_id = isSupplierMode.value ? null : (account.proxy_id ?? null)
+  form.proxy_id = isSupplierMode.value ? null : (account.proxy_id ?? PROXY_ID_CLEAR)
   form.concurrency = account.concurrency ?? 10
   form.load_factor = account.load_factor ?? null
   form.priority = account.priority ?? 1
@@ -4943,6 +4959,14 @@ const createAccountAndFinish = async (
       delete credentials.compact_model_mapping
     }
   }
+  const activeOAuthResolvedProxyID =
+    platform === 'openai'
+      ? openaiOAuth.resolvedProxyId.value
+      : platform === 'gemini'
+        ? geminiOAuth.resolvedProxyId.value
+        : platform === 'antigravity'
+          ? antigravityOAuth.resolvedProxyId.value
+          : oauth.resolvedProxyId.value
   await doCreateAccount({
     name: form.name,
     notes: form.notes,
@@ -4950,7 +4974,7 @@ const createAccountAndFinish = async (
     type,
     credentials,
     extra: finalExtra,
-    proxy_id: form.proxy_id,
+    proxy_id: resolveOAuthCreateProxyID(activeOAuthResolvedProxyID),
     concurrency: form.concurrency,
     load_factor: form.load_factor ?? undefined,
     priority: form.priority,
@@ -5017,7 +5041,7 @@ const handleOpenAIExchange = async (authCode: string) => {
         type: 'oauth',
         credentials,
         extra,
-        proxy_id: form.proxy_id,
+        proxy_id: resolveOAuthCreateProxyID(oauthClient.resolvedProxyId.value),
         concurrency: form.concurrency,
         load_factor: form.load_factor ?? undefined,
         priority: form.priority,

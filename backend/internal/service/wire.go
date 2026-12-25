@@ -435,9 +435,10 @@ func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
 }
 
 // All replicas must recognize the same short-lived preflight receipts.
-func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
+func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, proxyLatencyCache ProxyLatencyCache, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
 	svc := NewSupplierService(repo, accounts, groups, proxies, users, tests, billing)
 	svc.SetProxyProber(proxyProber)
+	svc.SetProxyLatencyCache(proxyLatencyCache)
 	key, err := hkdf.Key(sha256.New, []byte(cfg.JWT.Secret), nil, "supplygate/preflight/v1", 32)
 	if err != nil {
 		return nil, err

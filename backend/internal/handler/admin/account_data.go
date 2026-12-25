@@ -311,6 +311,10 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 				})
 				continue
 			}
+		} else {
+			// 备份导入无 proxy_key 时显式保持直连，不自动改写备份原有网络配置。
+			clearProxyID := service.ProxyIDClear
+			proxyID = &clearProxyID
 		}
 
 		enrichCredentialsFromIDToken(&item)

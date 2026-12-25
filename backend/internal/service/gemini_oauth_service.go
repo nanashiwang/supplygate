@@ -96,6 +96,7 @@ type GeminiAuthURLResult struct {
 	AuthURL   string `json:"auth_url"`
 	SessionID string `json:"session_id"`
 	State     string `json:"state"`
+	ProxyID   *int64 `json:"proxy_id,omitempty"`
 }
 
 func (s *GeminiOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64, redirectURI, projectID, oauthType, tierID string) (*GeminiAuthURLResult, error) {
@@ -114,10 +115,15 @@ func (s *GeminiOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	}
 
 	var proxyURL string
+	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err == nil && proxy != nil {
 			proxyURL = proxy.URL()
+			if *proxyID == ProxyIDAuto {
+				pid := proxy.ID
+				resolvedProxyID = &pid
+			}
 		}
 	}
 
@@ -180,6 +186,7 @@ func (s *GeminiOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 		AuthURL:   authURL,
 		SessionID: sessionID,
 		State:     state,
+		ProxyID:   resolvedProxyID,
 	}, nil
 }
 
@@ -457,10 +464,14 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 	}
 
 	proxyURL := session.ProxyURL
-	if input.ProxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *input.ProxyID)
-		if err == nil && proxy != nil {
-			proxyURL = proxy.URL()
+	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		if err == nil {
+			if proxy != nil {
+				proxyURL = proxy.URL()
+			} else if *input.ProxyID == ProxyIDClear {
+				proxyURL = ""
+			}
 		}
 	}
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] ProxyURL: %s", proxyURL)

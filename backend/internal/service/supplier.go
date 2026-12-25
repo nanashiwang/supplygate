@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -98,9 +99,10 @@ type SupplierAccountInput struct {
 	ProxyID            *int64                `json:"proxy_id"`
 	ProxyMode          string                `json:"proxy_mode,omitempty"`
 	CustomProxy        *SupplierProxyInput   `json:"custom_proxy,omitempty"`
-	resolvedProxy      *Proxy
-	existingProxyID    *int64
-	existingProxy      *Proxy
+	resolvedProxy         *Proxy
+	existingProxyID       *int64
+	existingProxy         *Proxy
+	existingSystemProxyID *int64
 	LoadFactor         *int                  `json:"load_factor"`
 	Priority           int                   `json:"priority"`
 	GroupIDs           []int64               `json:"group_ids"`
@@ -146,6 +148,7 @@ type supplierTestTokenPayload struct {
 	Type            string   `json:"type"`
 	CredentialsHash string   `json:"credentials_hash"`
 	ProxyHash       string   `json:"proxy_hash,omitempty"`
+	AssignedProxyID int64    `json:"assigned_proxy_id,omitempty"`
 	SupportedModels []string `json:"supported_models"`
 	IssuedAtUnix    int64    `json:"iat"`
 	ExpiresAtUnix   int64    `json:"exp"`
@@ -376,6 +379,9 @@ type SupplierService struct {
 	groupRepo          GroupRepository
 	proxyRepo          ProxyRepository
 	proxyProber        ProxyExitInfoProber
+	proxyLatencyCache  ProxyLatencyCache
+	systemProxyPoolMu  sync.Mutex
+	systemProxyPool    *SystemProxyPool
 	userService        *UserService
 	accountTestService *AccountTestService
 	billingService     *BillingService
@@ -629,6 +635,18 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	}
 	// 仅对首个代表模型做快速连通性验证，避免选中多模型时串行耗时与偶发波动导致整单失败。
 	account := supplierInputToTransientAccount(input.SupplierAccountInput, profile.ID)
+	var assignedSystemProxyID int64
+	if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
+		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), nil, input.existingSystemProxyID)
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if sysProxyID != nil && sysProxy != nil {
+			assignedSystemProxyID = *sysProxyID
+			account.ProxyID = sysProxyID
+			account.Proxy = sysProxy
+		}
+	}
 	if err := s.runSupplierPretest(c, account, models[0], "", ""); err != nil {
 		return nil, err
 	}
@@ -643,6 +661,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 		SupplyMode: input.SupplyMode, SupplyChannel: input.SupplyChannel, CatalogRevision: input.CatalogRevision,
 		CredentialsHash: supplierCredentialsHash(input.Credentials),
 		ProxyHash:       supplierProxyHash(input.ProxyMode, input.resolvedProxy),
+		AssignedProxyID: assignedSystemProxyID,
 		SupportedModels: models,
 		IssuedAtUnix:    now.Unix(),
 		ExpiresAtUnix:   expiresAt.Unix(),
@@ -660,8 +679,8 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	err := s.accountTestService.TestAccountConnectionWithAccount(ginCtx, account, model, prompt, mode)
 	_, errMsg := parseTestSSEOutput(w.Body.String())
 	if err != nil || strings.TrimSpace(errMsg) != "" {
-		// 上游错误可能包含请求头或原始授权内容，不向浏览器转发。
-		if account != nil && account.Proxy != nil {
+		// 上游错误可能包含请求头或原始授权内容，不向浏览器转发；系统代理失败时不暴露后台代理细节。
+		if isSupplierOwnedProxy(account) {
 			return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("模型 %s 验证失败，请检查自定义代理配置、服务授权、额度和模型权限", model))
 		}
 		return infraerrors.BadRequest("SUPPLIER_ACCOUNT_TEST_FAILED", fmt.Sprintf("模型 %s 验证失败，请检查服务授权、额度和模型权限", model))
@@ -691,6 +710,9 @@ func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64
 	if isSupplierOwnedProxy(account) {
 		input.existingProxyID = account.ProxyID
 		input.existingProxy = account.Proxy
+	} else if account.ProxyID != nil && *account.ProxyID > 0 {
+		pid := *account.ProxyID
+		input.existingSystemProxyID = &pid
 	}
 	return s.testSupply(c, userID, "update", accountID, input)
 }
@@ -714,7 +736,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
-	testedAt, err := s.validateSupplierTestToken(profile.ID, "create", 0, input, models)
+	testedAt, assignedProxyID, err := s.validateSupplierTestTokenWithProxy(profile.ID, "create", 0, input, models)
 	if err != nil {
 		return nil, err
 	}
@@ -726,6 +748,11 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 	var resolvedProxyEntity *Proxy
 	if input.ProxyMode == SupplyProxyModeCustom && input.resolvedProxy != nil {
 		resolvedProxyID, resolvedProxyEntity, err = s.resolveOrCreateSupplierProxy(ctx, profile.ID, input.resolvedProxy)
+		if err != nil {
+			return nil, err
+		}
+	} else if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
+		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, nil, assignedProxyID)
 		if err != nil {
 			return nil, err
 		}
@@ -799,6 +826,9 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if isSupplierOwnedProxy(account) {
 		input.existingProxyID = account.ProxyID
 		input.existingProxy = account.Proxy
+	} else if account.ProxyID != nil && *account.ProxyID > 0 {
+		pid := *account.ProxyID
+		input.existingSystemProxyID = &pid
 	}
 	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
@@ -815,7 +845,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if account.ApprovalStatus != AccountApprovalStatusReturned && !renew {
 		return nil, infraerrors.Forbidden("SUPPLIER_ACCOUNT_EDIT_LOCKED", "supplier account must be returned before it can be edited")
 	}
-	testedAt, err := s.validateSupplierTestToken(profile.ID, "update", accountID, input, models)
+	testedAt, assignedProxyID, err := s.validateSupplierTestTokenWithProxy(profile.ID, "update", accountID, input, models)
 	if err != nil {
 		return nil, err
 	}
@@ -842,9 +872,23 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		case SupplyProxyModeKeep:
 			// Preserve existing supplier proxy binding.
 		default:
-			if isSupplierOwnedProxy(account) {
-				account.ProxyID = nil
-				account.Proxy = nil
+			if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
+				if isSupplierOwnedProxy(account) {
+					account.ProxyID = nil
+					account.Proxy = nil
+				}
+			} else {
+				pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID)
+				if err != nil {
+					return nil, err
+				}
+				if pid != nil && pEntity != nil {
+					account.ProxyID = pid
+					account.Proxy = pEntity
+				} else if isSupplierOwnedProxy(account) {
+					account.ProxyID = nil
+					account.Proxy = nil
+				}
 			}
 		}
 		account.ExpiresAt = unixSecondsPtrToTime(input.ExpiresAt)
@@ -879,8 +923,17 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	case SupplyProxyModeKeep:
 		// Preserve existing supplier proxy binding.
 	default:
-		account.ProxyID = nil
-		account.Proxy = nil
+		if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
+			account.ProxyID = nil
+			account.Proxy = nil
+		} else {
+			pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID)
+			if err != nil {
+				return nil, err
+			}
+			account.ProxyID = pid
+			account.Proxy = pEntity
+		}
 	}
 	account.LoadFactor = nil
 	account.Priority = 50
@@ -1422,52 +1475,62 @@ func (s *SupplierService) signSupplierTestToken(payload supplierTestTokenPayload
 }
 
 func (s *SupplierService) validateSupplierTestToken(supplierID int64, operation string, accountID int64, input SupplierAccountInput, models []string) (time.Time, error) {
+	testedAt, _, err := s.validateSupplierTestTokenWithProxy(supplierID, operation, accountID, input, models)
+	return testedAt, err
+}
+
+func (s *SupplierService) validateSupplierTestTokenWithProxy(supplierID int64, operation string, accountID int64, input SupplierAccountInput, models []string) (time.Time, *int64, error) {
 	token := strings.TrimSpace(input.TestToken)
 	if token == "" {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_REQUIRED", "test_token is required")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_REQUIRED", "test_token is required")
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
 	}
 	mac := hmac.New(sha256.New, s.testTokenSecret)
 	_, _ = mac.Write([]byte(parts[0]))
 	expected := mac.Sum(nil)
 	actual, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || !hmac.Equal(expected, actual) {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
 	}
 	var payload supplierTestTokenPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_INVALID", "invalid test_token")
 	}
 	now := time.Now()
 	if payload.ExpiresAtUnix <= now.Unix() {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_EXPIRED", "test_token has expired")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_EXPIRED", "test_token has expired")
 	}
 	if payload.SupplierID != supplierID || payload.Operation != operation || payload.AccountID != accountID {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match this operation")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match this operation")
 	}
 	if payload.Platform != strings.TrimSpace(input.Platform) || payload.Type != strings.TrimSpace(input.Type) {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match account type")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match account type")
 	}
 	if payload.SupplyMode != input.SupplyMode || payload.SupplyChannel != input.SupplyChannel || payload.CatalogRevision != input.CatalogRevision {
-		return time.Time{}, ErrCatalogChanged
+		return time.Time{}, nil, ErrCatalogChanged
 	}
 	if payload.CredentialsHash != supplierCredentialsHash(input.Credentials) {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match credentials")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match credentials")
 	}
 	if payload.ProxyHash != "" && payload.ProxyHash != supplierProxyHash(input.ProxyMode, input.resolvedProxy) {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match proxy configuration")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match proxy configuration")
 	}
 	if !sameStringSlice(payload.SupportedModels, models) {
-		return time.Time{}, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match supported models")
+		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match supported models")
 	}
-	return time.Unix(payload.IssuedAtUnix, 0), nil
+	var assignedProxyID *int64
+	if payload.AssignedProxyID > 0 {
+		pid := payload.AssignedProxyID
+		assignedProxyID = &pid
+	}
+	return time.Unix(payload.IssuedAtUnix, 0), assignedProxyID, nil
 }
 
 func sameStringSlice(a []string, b []string) bool {

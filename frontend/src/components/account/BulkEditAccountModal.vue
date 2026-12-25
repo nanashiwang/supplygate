@@ -508,6 +508,9 @@
           <ProxySelector
             v-model="proxyId"
             :proxies="proxies"
+            allow-auto
+            :auto-label="t('admin.accounts.autoProxyBulkLabel')"
+            :auto-description="t('admin.accounts.autoProxyBulkHint')"
             aria-labelledby="bulk-edit-proxy-label"
           />
         </div>
@@ -994,6 +997,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import { PROXY_ID_AUTO } from '@/utils/supplyProxy'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -1129,7 +1133,7 @@ const modelMappings = ref<ModelMapping[]>([])
 const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const interceptWarmupRequests = ref(false)
-const proxyId = ref<number | null>(null)
+const proxyId = ref<number | null>(PROXY_ID_AUTO)
 const concurrency = ref(1)
 const loadFactor = ref<number | null>(null)
 const priority = ref(1)
@@ -1578,7 +1582,7 @@ watch(
       selectedErrorCodes.value = []
       customErrorCodeInput.value = null
       interceptWarmupRequests.value = false
-      proxyId.value = null
+      proxyId.value = PROXY_ID_AUTO
       concurrency.value = 1
       loadFactor.value = null
       priority.value = 1

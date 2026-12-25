@@ -66,13 +66,33 @@
 
         <!-- Options list -->
         <div class="select-options">
+          <!-- Auto-match option -->
+          <div
+            v-if="allowAuto"
+            @click="selectOption(PROXY_ID_AUTO)"
+            :class="['select-option', modelValue === PROXY_ID_AUTO && 'select-option-selected']"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="truncate font-medium">{{ resolvedAutoLabel }}</span>
+                <span class="inline-flex flex-shrink-0 items-center rounded bg-primary-100 px-1.5 py-0.5 text-[11px] font-medium text-primary-700 dark:bg-primary-900/40 dark:text-primary-300">
+                  {{ t('admin.accounts.autoProxyBadge') }}
+                </span>
+              </div>
+              <div class="truncate text-xs text-gray-500 dark:text-gray-400">
+                {{ resolvedAutoDescription }}
+              </div>
+            </div>
+            <Icon v-if="modelValue === PROXY_ID_AUTO" name="check" size="sm" class="flex-shrink-0 text-primary-500" />
+          </div>
+
           <!-- No Proxy option -->
           <div
-            @click="selectOption(null)"
-            :class="['select-option', modelValue === null && 'select-option-selected']"
+            @click="selectOption(noProxyOptionValue)"
+            :class="['select-option', isNoProxySelected && 'select-option-selected']"
           >
             <span class="select-option-label">{{ t('admin.accounts.noProxy') }}</span>
-            <Icon v-if="modelValue === null" name="check" size="sm" class="text-primary-500" />
+            <Icon v-if="isNoProxySelected" name="check" size="sm" class="text-primary-500" />
           </div>
 
           <!-- Proxy options -->
@@ -172,6 +192,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Icon from '@/components/icons/Icon.vue'
+import { PROXY_ID_AUTO, PROXY_ID_CLEAR, isSupplierScopedProxyName } from '@/utils/supplyProxy'
 import type { Proxy } from '@/types'
 
 const { t } = useI18n()
@@ -190,10 +211,18 @@ interface Props {
   modelValue: number | null
   proxies: Proxy[]
   disabled?: boolean
+  allowAuto?: boolean
+  autoLabel?: string
+  autoDescription?: string
+  includeSupplierProxies?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  disabled: false
+  disabled: false,
+  allowAuto: false,
+  autoLabel: '',
+  autoDescription: '',
+  includeSupplierProxies: false
 })
 
 const emit = defineEmits<{
@@ -210,12 +239,38 @@ const testResults = reactive<Record<number, ProxyTestResult>>({})
 const testingProxyIds = reactive(new Set<number>())
 const batchTesting = ref(false)
 
+const noProxyOptionValue = computed(() => (props.allowAuto ? PROXY_ID_CLEAR : null))
+
+const isNoProxySelected = computed(() => {
+  if (props.allowAuto) {
+    return props.modelValue === null || props.modelValue === PROXY_ID_CLEAR
+  }
+  return props.modelValue === null
+})
+
+const resolvedAutoLabel = computed(() => props.autoLabel || t('admin.accounts.autoProxy'))
+const resolvedAutoDescription = computed(
+  () => props.autoDescription || t('admin.accounts.autoProxyHint')
+)
+
+const selectableProxies = computed(() => {
+  if (props.includeSupplierProxies) {
+    return props.proxies
+  }
+  return props.proxies.filter(
+    (proxy) => proxy.id === props.modelValue || !isSupplierScopedProxyName(proxy.name)
+  )
+})
+
 const selectedProxy = computed(() => {
-  if (props.modelValue === null) return null
+  if (props.modelValue === null || props.modelValue <= 0) return null
   return props.proxies.find((p) => p.id === props.modelValue) || null
 })
 
 const selectedLabel = computed(() => {
+  if (props.allowAuto && props.modelValue === PROXY_ID_AUTO) {
+    return resolvedAutoLabel.value
+  }
   if (!selectedProxy.value) {
     return t('admin.accounts.noProxy')
   }
@@ -225,10 +280,10 @@ const selectedLabel = computed(() => {
 
 const filteredProxies = computed(() => {
   if (!searchQuery.value) {
-    return props.proxies
+    return selectableProxies.value
   }
   const query = searchQuery.value.toLowerCase()
-  return props.proxies.filter((proxy) => {
+  return selectableProxies.value.filter((proxy) => {
     const name = proxy.name.toLowerCase()
     const host = proxy.host.toLowerCase()
     return name.includes(query) || host.includes(query)
@@ -269,12 +324,12 @@ const handleTestProxy = async (proxy: Proxy) => {
 }
 
 const handleBatchTest = async () => {
-  if (batchTesting.value || props.proxies.length === 0) return
+  if (batchTesting.value || selectableProxies.value.length === 0) return
 
   batchTesting.value = true
 
-  // Test all proxies in parallel
-  const testPromises = props.proxies.map(async (proxy) => {
+  // Test all selectable proxies in parallel
+  const testPromises = selectableProxies.value.map(async (proxy) => {
     testingProxyIds.add(proxy.id)
     try {
       const result = await adminAPI.proxies.testProxy(proxy.id)

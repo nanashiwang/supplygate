@@ -469,7 +469,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, CheckCircle2, KeyRound, RefreshCw } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import { formatProxyMetaSummary, readAccountProxyMeta } from '@/utils/supplyProxy'
+import { formatProxyMetaSummary, isSupplierScopedProxyName, readAccountProxyMeta } from '@/utils/supplyProxy'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { adminAPI } from '@/api'
@@ -588,14 +588,18 @@ function modelSummary(account: Account) {
 }
 
 function adminProxyLabel(account: Account) {
+  const meta = readAccountProxyMeta(account.extra)
   if (account.proxy?.host && account.proxy?.port) {
     const proto = account.proxy.protocol || 'http'
     const host = account.proxy.host.includes(':') && !account.proxy.host.startsWith('[') ? `[${account.proxy.host}]` : account.proxy.host
-    return `自定义代理 · ${proto}://${host}:${account.proxy.port}`
+    if (meta || isSupplierScopedProxyName(account.proxy.name)) {
+      return `自定义代理 · ${proto}://${host}:${account.proxy.port}`
+    }
+    const namePrefix = account.proxy.name ? `${account.proxy.name} · ` : ''
+    return `系统代理 · ${namePrefix}${proto}://${host}:${account.proxy.port}`
   }
-  const meta = readAccountProxyMeta(account.extra)
   if (meta) return `自定义代理 · ${formatProxyMetaSummary(meta)}`
-  return '系统 IP'
+  return '系统 IP（直连）'
 }
 
 function formatDateTime(value?: string | null) {

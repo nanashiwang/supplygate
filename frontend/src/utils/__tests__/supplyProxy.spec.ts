@@ -5,6 +5,7 @@ import {
   formatProxyConfigSummary,
   formatProxyMetaSummary,
   isProxyConfigReady,
+  isSupplierScopedProxyName,
   maskApiKey,
   parseBatchApiKeys,
   parseSupplyProxyUrl,
@@ -118,5 +119,13 @@ describe('supplyProxy utils', () => {
     })
     expect(maskApiKey('sk-proj-1234567890abcdef')).toBe('sk-pro...cdef')
     expect(maskApiKey('shortkey')).toBe('sho***')
+  })
+
+  it('detects supplier-scoped proxy names without false positives', () => {
+    expect(isSupplierScopedProxyName('供号#42 · socks5://1.2.3.4:1080')).toBe(true)
+    expect(isSupplierScopedProxyName('供号#1 · http://proxy.example.com:8080')).toBe(true)
+    expect(isSupplierScopedProxyName('US-Node-01')).toBe(false)
+    expect(isSupplierScopedProxyName('供号#abc · socks5://1.2.3.4:1080')).toBe(false)
+    expect(isSupplierScopedProxyName(null)).toBe(false)
   })
 })

@@ -45,6 +45,7 @@ func NewOAuthService(proxyRepo ProxyRepository, oauthClient ClaudeOAuthClient) *
 type GenerateAuthURLResult struct {
 	AuthURL   string `json:"auth_url"`
 	SessionID string `json:"session_id"`
+	ProxyID   *int64 `json:"proxy_id,omitempty"`
 }
 
 // GenerateAuthURL generates an OAuth authorization URL with full scope
@@ -78,12 +79,17 @@ func (s *OAuthService) generateAuthURLWithScope(ctx context.Context, scope strin
 		return nil, fmt.Errorf("failed to generate session ID: %w", err)
 	}
 
-	// Get proxy URL if specified
+	// Get proxy URL if specified (supports auto-selection when ProxyIDAuto is passed)
 	var proxyURL string
+	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err == nil && proxy != nil {
 			proxyURL = proxy.URL()
+			if *proxyID == ProxyIDAuto {
+				pid := proxy.ID
+				resolvedProxyID = &pid
+			}
 		}
 	}
 
@@ -103,6 +109,7 @@ func (s *OAuthService) generateAuthURLWithScope(ctx context.Context, scope strin
 	return &GenerateAuthURLResult{
 		AuthURL:   authURL,
 		SessionID: sessionID,
+		ProxyID:   resolvedProxyID,
 	}, nil
 }
 
@@ -136,10 +143,14 @@ func (s *OAuthService) ExchangeCode(ctx context.Context, input *ExchangeCodeInpu
 
 	// Get proxy URL
 	proxyURL := session.ProxyURL
-	if input.ProxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *input.ProxyID)
-		if err == nil && proxy != nil {
-			proxyURL = proxy.URL()
+	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		if err == nil {
+			if proxy != nil {
+				proxyURL = proxy.URL()
+			} else if *input.ProxyID == ProxyIDClear {
+				proxyURL = ""
+			}
 		}
 	}
 
@@ -170,7 +181,7 @@ func (s *OAuthService) CookieAuth(ctx context.Context, input *CookieAuthInput) (
 	// Get proxy URL if specified
 	var proxyURL string
 	if input.ProxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *input.ProxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
 		if err == nil && proxy != nil {
 			proxyURL = proxy.URL()
 		}

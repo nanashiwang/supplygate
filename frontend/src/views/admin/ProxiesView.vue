@@ -119,7 +119,16 @@
           </template>
 
           <template #cell-name="{ value }">
-            <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <span
+                v-if="isSupplierScopedProxyName(value)"
+                class="inline-flex flex-shrink-0 items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                :title="t('admin.proxies.supplierPrivateHint')"
+              >
+                {{ t('admin.proxies.supplierPrivateBadge') }}
+              </span>
+            </div>
           </template>
 
           <template #cell-protocol="{ value }">
@@ -893,6 +902,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { useSwipeSelect } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { isSupplierScopedProxyName } from '@/utils/supplyProxy'
 
 const { t } = useI18n()
 const appStore = useAppStore()

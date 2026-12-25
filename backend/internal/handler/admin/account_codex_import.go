@@ -257,7 +257,13 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				AutoPauseOnExpired: autoPauseOnExpired,
 			}
 			if req.ProxyID != nil {
-				updateInput.ProxyID = req.ProxyID
+				if *req.ProxyID == service.ProxyIDAuto {
+					if existing.ProxyID == nil {
+						updateInput.ProxyID = req.ProxyID
+					}
+				} else {
+					updateInput.ProxyID = req.ProxyID
+				}
 			}
 			if len(req.GroupIDs) > 0 {
 				groupIDs := append([]int64(nil), req.GroupIDs...)

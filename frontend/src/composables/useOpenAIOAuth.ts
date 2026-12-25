@@ -38,6 +38,7 @@ export function useOpenAIOAuth(options: OpenAIOAuthOptions = {}) {
   // State
   const authUrl = ref('')
   const sessionId = ref('')
+  const resolvedProxyId = ref<number | null>(null)
   const oauthState = ref('')
   const loading = ref(false)
   const error = ref('')
@@ -46,6 +47,7 @@ export function useOpenAIOAuth(options: OpenAIOAuthOptions = {}) {
   const resetState = () => {
     authUrl.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     oauthState.value = ''
     loading.value = false
     error.value = ''
@@ -77,6 +79,7 @@ export function useOpenAIOAuth(options: OpenAIOAuthOptions = {}) {
       )
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
+      resolvedProxyId.value = response.proxy_id ?? null
       try {
         const parsed = new URL(response.auth_url)
         oauthState.value = parsed.searchParams.get('state') || ''
@@ -227,6 +230,7 @@ export function useOpenAIOAuth(options: OpenAIOAuthOptions = {}) {
     // State
     authUrl,
     sessionId,
+    resolvedProxyId,
     oauthState,
     loading,
     error,

@@ -39,6 +39,7 @@ func (s *OpenAIOAuthService) SetPrivacyClientFactory(factory PrivacyClientFactor
 type OpenAIAuthURLResult struct {
 	AuthURL   string `json:"auth_url"`
 	SessionID string `json:"session_id"`
+	ProxyID   *int64 `json:"proxy_id,omitempty"`
 }
 
 // GenerateAuthURL generates an OpenAI OAuth authorization URL
@@ -62,15 +63,20 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 		return nil, infraerrors.Newf(http.StatusInternalServerError, "OPENAI_OAUTH_SESSION_FAILED", "failed to generate session ID: %v", err)
 	}
 
-	// Get proxy URL if specified
+	// Get proxy URL if specified (supports auto-selection when ProxyIDAuto is passed)
 	var proxyURL string
+	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err != nil {
 			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
 		}
 		if proxy != nil {
 			proxyURL = proxy.URL()
+			if *proxyID == ProxyIDAuto {
+				pid := proxy.ID
+				resolvedProxyID = &pid
+			}
 		}
 	}
 
@@ -98,6 +104,7 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	return &OpenAIAuthURLResult{
 		AuthURL:   authURL,
 		SessionID: sessionID,
+		ProxyID:   resolvedProxyID,
 	}, nil
 }
 
@@ -141,15 +148,17 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_OAUTH_INVALID_STATE", "invalid oauth state")
 	}
 
-	// Get proxy URL: prefer input.ProxyID, fallback to session.ProxyURL
+	// Get proxy URL: prefer explicit input.ProxyID, keep session.ProxyURL on auto
 	proxyURL := session.ProxyURL
-	if input.ProxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *input.ProxyID)
+	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
 		if err != nil {
 			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
 		}
 		if proxy != nil {
 			proxyURL = proxy.URL()
+		} else if *input.ProxyID == ProxyIDClear {
+			proxyURL = ""
 		}
 	}
 

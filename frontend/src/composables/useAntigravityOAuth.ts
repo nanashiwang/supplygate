@@ -17,6 +17,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
 
   const authUrl = ref('')
   const sessionId = ref('')
+  const resolvedProxyId = ref<number | null>(null)
   const state = ref('')
   const loading = ref(false)
   const error = ref('')
@@ -24,6 +25,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
   const resetState = () => {
     authUrl.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     state.value = ''
     loading.value = false
     error.value = ''
@@ -33,6 +35,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
     loading.value = true
     authUrl.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     state.value = ''
     error.value = ''
 
@@ -45,6 +48,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
         : await adminAPI.antigravity.generateAuthUrl(payload as any)
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
+      resolvedProxyId.value = response.proxy_id ?? null
       state.value = response.state
       return true
     } catch (err: any) {
@@ -146,6 +150,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
   return {
     authUrl,
     sessionId,
+    resolvedProxyId,
     state,
     loading,
     error,

@@ -9,6 +9,7 @@ export interface AntigravityAuthUrlResponse {
   auth_url: string
   session_id: string
   state: string
+  proxy_id?: number
 }
 
 export interface AntigravityAuthUrlRequest {

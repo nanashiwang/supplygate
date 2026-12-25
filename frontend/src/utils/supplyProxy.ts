@@ -1,6 +1,14 @@
 export type SupplyProxyMode = 'system' | 'custom' | 'keep'
 export type SupplyProxyProtocol = 'socks5' | 'socks5h' | 'http' | 'https'
 
+export const PROXY_ID_AUTO = -1
+export const PROXY_ID_CLEAR = 0
+
+export function isSupplierScopedProxyName(name?: string | null): boolean {
+  if (!name) return false
+  return /^供号#\d+ · /.test(name)
+}
+
 export interface SupplyProxyConfigValue {
   mode: SupplyProxyMode
   protocol: SupplyProxyProtocol

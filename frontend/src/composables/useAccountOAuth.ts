@@ -37,6 +37,7 @@ export function useAccountOAuth(endpoints: AccountOAuthEndpoints = {}) {
   const authUrl = ref('')
   const authCode = ref('')
   const sessionId = ref('')
+  const resolvedProxyId = ref<number | null>(null)
   const sessionKey = ref('')
   const loading = ref(false)
   const error = ref('')
@@ -46,6 +47,7 @@ export function useAccountOAuth(endpoints: AccountOAuthEndpoints = {}) {
     authUrl.value = ''
     authCode.value = ''
     sessionId.value = ''
+    resolvedProxyId.value = null
     sessionKey.value = ''
     loading.value = false
     error.value = ''
@@ -71,6 +73,7 @@ export function useAccountOAuth(endpoints: AccountOAuthEndpoints = {}) {
       const response = await adminAPI.accounts.generateAuthUrl(endpoint, proxyConfig)
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
+      resolvedProxyId.value = response.proxy_id ?? null
       return true
     } catch (err: any) {
       error.value = err.response?.data?.detail || 'Failed to generate auth URL'
@@ -181,6 +184,7 @@ export function useAccountOAuth(endpoints: AccountOAuthEndpoints = {}) {
     authUrl,
     authCode,
     sessionId,
+    resolvedProxyId,
     sessionKey,
     loading,
     error,

@@ -244,7 +244,42 @@ func isSupplierOwnedProxy(account *Account) bool {
 			return true
 		}
 	}
-	return account.SupplierID != nil && strings.HasPrefix(account.Proxy.Name, fmt.Sprintf("供号#%d · ", *account.SupplierID))
+	if account.SupplierID != nil && strings.HasPrefix(account.Proxy.Name, fmt.Sprintf("供号#%d · ", *account.SupplierID)) {
+		return true
+	}
+	return IsSupplierScopedProxyName(account.Proxy.Name)
+}
+
+// resolveSupplierSystemProxy picks or preserves an active healthy platform
+// system proxy for supplier accounts submitted in "system" mode.
+// Gemini project OAuth supplies stay direct (ProxyID == nil) by design.
+func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, existing *Account, hintedProxyID *int64) (*int64, *Proxy, error) {
+	if s == nil || s.proxyRepo == nil {
+		return nil, nil, nil
+	}
+	pool := s.getSystemProxyPool()
+	if hintedProxyID != nil && *hintedProxyID > 0 {
+		if p, ok, err := pool.IsHealthySystemProxy(ctx, *hintedProxyID); err != nil {
+			return nil, nil, err
+		} else if ok && p != nil {
+			id := p.ID
+			return &id, p, nil
+		}
+	}
+	if existing != nil && existing.ProxyID != nil && *existing.ProxyID > 0 && !isSupplierOwnedProxy(existing) {
+		if p, ok, err := pool.IsHealthySystemProxy(ctx, *existing.ProxyID); err != nil {
+			return nil, nil, err
+		} else if ok && p != nil {
+			id := p.ID
+			return &id, p, nil
+		}
+	}
+	picked, err := pool.PickOne(ctx)
+	if err != nil || picked == nil {
+		return nil, nil, err
+	}
+	id := picked.ID
+	return &id, picked, nil
 }
 
 func (s *SupplierService) resolveOrCreateSupplierProxy(ctx context.Context, supplierID int64, p *Proxy) (*int64, *Proxy, error) {
@@ -289,6 +324,25 @@ func (s *SupplierService) SetProxyProber(prober ProxyExitInfoProber) {
 		return
 	}
 	s.proxyProber = prober
+}
+
+func (s *SupplierService) SetProxyLatencyCache(cache ProxyLatencyCache) {
+	if s == nil {
+		return
+	}
+	s.systemProxyPoolMu.Lock()
+	defer s.systemProxyPoolMu.Unlock()
+	s.proxyLatencyCache = cache
+	s.systemProxyPool = nil
+}
+
+func (s *SupplierService) getSystemProxyPool() *SystemProxyPool {
+	s.systemProxyPoolMu.Lock()
+	defer s.systemProxyPoolMu.Unlock()
+	if s.systemProxyPool == nil {
+		s.systemProxyPool = NewSystemProxyPool(s.proxyRepo, s.proxyLatencyCache)
+	}
+	return s.systemProxyPool
 }
 
 func (s *SupplierService) TestSupplierProxy(ctx context.Context, userID int64, input SupplierProxyInput) (*SupplierProxyTestResult, error) {

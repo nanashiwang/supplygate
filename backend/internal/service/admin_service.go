@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -530,6 +531,31 @@ type adminServiceImpl struct {
 	defaultSubAssigner   DefaultSubscriptionAssigner
 	userSubRepo          UserSubscriptionRepository
 	privacyClientFactory PrivacyClientFactory
+	systemProxyPoolMu    sync.Mutex
+	systemProxyPool      *SystemProxyPool
+}
+
+func (s *adminServiceImpl) getSystemProxyPool() *SystemProxyPool {
+	s.systemProxyPoolMu.Lock()
+	defer s.systemProxyPoolMu.Unlock()
+	if s.systemProxyPool == nil {
+		s.systemProxyPool = NewSystemProxyPool(s.proxyRepo, s.proxyLatencyCache)
+	}
+	return s.systemProxyPool
+}
+
+func (s *adminServiceImpl) pickSystemProxyForAccount(ctx context.Context, currentProxyID *int64) (*Proxy, error) {
+	pool := s.getSystemProxyPool()
+	if currentProxyID != nil && *currentProxyID > 0 {
+		picked, err := pool.PickOne(ctx, *currentProxyID)
+		if err != nil {
+			return nil, err
+		}
+		if picked != nil {
+			return picked, nil
+		}
+	}
+	return pool.PickOne(ctx)
 }
 
 type userGroupRateBatchReader interface {
@@ -2194,6 +2220,22 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		}
 	}
 
+	resolvedProxyID := input.ProxyID
+	if input.ProxyID == nil || *input.ProxyID == ProxyIDAuto {
+		picked, pickErr := s.getSystemProxyPool().PickOne(ctx)
+		if pickErr != nil {
+			return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
+		}
+		if picked != nil {
+			pid := picked.ID
+			resolvedProxyID = &pid
+		} else {
+			resolvedProxyID = nil
+		}
+	} else if *input.ProxyID == ProxyIDClear {
+		resolvedProxyID = nil
+	}
+
 	account := &Account{
 		Name:        input.Name,
 		Notes:       normalizeAccountNotes(input.Notes),
@@ -2201,7 +2243,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Type:        input.Type,
 		Credentials: input.Credentials,
 		Extra:       input.Extra,
-		ProxyID:     input.ProxyID,
+		ProxyID:     resolvedProxyID,
 		Concurrency: input.Concurrency,
 		Priority:    input.Priority,
 		Status:      StatusActive,
@@ -2344,10 +2386,27 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		ComputeQuotaResetAt(account.Extra)
 	}
 	if input.ProxyID != nil {
-		// 0 表示清除代理（前端发送 0 而不是 null 来表达清除意图）
-		if *input.ProxyID == 0 {
+		// 0 表示清除代理（前端发送 0 而不是 null 来表达清除意图）；-1 表示自动从系统代理池匹配
+		switch *input.ProxyID {
+		case ProxyIDClear:
 			account.ProxyID = nil
-		} else {
+		case ProxyIDAuto:
+			if account.IsSupplyProject() {
+				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
+			}
+			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.ProxyID)
+			if pickErr != nil {
+				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
+			}
+			if picked == nil {
+				return nil, infraerrors.BadRequest("NO_AVAILABLE_SYSTEM_PROXY", "暂无可用的系统代理，请先在代理管理中添加并启用代理")
+			}
+			pid := picked.ID
+			account.ProxyID = &pid
+		default:
+			if *input.ProxyID > 0 && account.IsSupplyProject() {
+				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
+			}
 			account.ProxyID = input.ProxyID
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
@@ -2451,8 +2510,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	needMixedChannelCheck := input.GroupIDs != nil && !input.SkipMixedChannelCheck
 
-	// 预加载账号平台信息（混合渠道检查与供应商账号校验需要）。
+	// 预加载账号平台信息（混合渠道检查、供应商账号校验与自动代理分配需要）。
 	platformByID := map[int64]string{}
+	supplyProjectIDs := map[int64]bool{}
 	if input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
 		accounts, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
@@ -2475,6 +2535,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 							}
 						}
 					}
+				}
+				if account.IsSupplyProject() {
+					supplyProjectIDs[account.ID] = true
 				}
 				platformByID[account.ID] = account.Platform
 			}
@@ -2500,6 +2563,34 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 
+	autoAssignProxy := input.ProxyID != nil && *input.ProxyID == ProxyIDAuto
+	fixedNonZeroProxy := input.ProxyID != nil && *input.ProxyID > 0
+
+	var autoProxyPlan map[int64][]int64
+	if autoAssignProxy {
+		assignableIDs := make([]int64, 0, len(input.AccountIDs))
+		for _, accountID := range input.AccountIDs {
+			if supplyProjectIDs[accountID] {
+				continue
+			}
+			assignableIDs = append(assignableIDs, accountID)
+		}
+		if len(assignableIDs) > 0 {
+			picked, pickErr := s.getSystemProxyPool().PickMany(ctx, len(assignableIDs))
+			if pickErr != nil {
+				return nil, fmt.Errorf("auto select system proxies: %w", pickErr)
+			}
+			if len(picked) == 0 {
+				return nil, infraerrors.BadRequest("NO_AVAILABLE_SYSTEM_PROXY", "暂无可用的系统代理，请先在代理管理中添加并启用代理")
+			}
+			autoProxyPlan = make(map[int64][]int64)
+			for i, accountID := range assignableIDs {
+				pid := picked[i].ID
+				autoProxyPlan[pid] = append(autoProxyPlan[pid], accountID)
+			}
+		}
+	}
+
 	// Prepare bulk updates for columns and JSONB fields.
 	repoUpdates := AccountBulkUpdate{
 		Credentials: input.Credentials,
@@ -2508,7 +2599,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if input.Name != "" {
 		repoUpdates.Name = &input.Name
 	}
-	if input.ProxyID != nil {
+	if input.ProxyID != nil && !autoAssignProxy && !(fixedNonZeroProxy && len(supplyProjectIDs) > 0) {
 		repoUpdates.ProxyID = input.ProxyID
 	}
 	if input.Concurrency != nil {
@@ -2536,14 +2627,63 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		repoUpdates.Schedulable = input.Schedulable
 	}
 
+	hasNonProxyColumnUpdates := repoUpdates.Name != nil ||
+		repoUpdates.Concurrency != nil ||
+		repoUpdates.Priority != nil ||
+		repoUpdates.RateMultiplier != nil ||
+		repoUpdates.LoadFactor != nil ||
+		repoUpdates.Status != nil ||
+		repoUpdates.Schedulable != nil ||
+		len(repoUpdates.Credentials) > 0 ||
+		len(repoUpdates.Extra) > 0
+	onlyProxyUpdate := input.ProxyID != nil && !hasNonProxyColumnUpdates && input.GroupIDs == nil
+
 	// Run bulk update for column/jsonb fields first.
-	if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
-		return nil, err
+	if hasNonProxyColumnUpdates || repoUpdates.ProxyID != nil || (!autoAssignProxy && !fixedNonZeroProxy) {
+		if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
+			return nil, err
+		}
+	}
+
+	// Apply per-proxy bulk updates when auto-matching or filtering out non-proxyable supply projects.
+	if autoAssignProxy {
+		proxyIDs := make([]int64, 0, len(autoProxyPlan))
+		for pid := range autoProxyPlan {
+			proxyIDs = append(proxyIDs, pid)
+		}
+		sort.Slice(proxyIDs, func(i, j int) bool { return proxyIDs[i] < proxyIDs[j] })
+		for _, pid := range proxyIDs {
+			assignedProxyID := pid
+			if _, err := s.accountRepo.BulkUpdate(ctx, autoProxyPlan[pid], AccountBulkUpdate{ProxyID: &assignedProxyID}); err != nil {
+				return nil, err
+			}
+		}
+	} else if fixedNonZeroProxy && len(supplyProjectIDs) > 0 {
+		assignableIDs := make([]int64, 0, len(input.AccountIDs))
+		for _, accountID := range input.AccountIDs {
+			if !supplyProjectIDs[accountID] {
+				assignableIDs = append(assignableIDs, accountID)
+			}
+		}
+		if len(assignableIDs) > 0 {
+			if _, err := s.accountRepo.BulkUpdate(ctx, assignableIDs, AccountBulkUpdate{ProxyID: input.ProxyID}); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Handle group bindings per account (requires individual operations).
 	for _, accountID := range input.AccountIDs {
 		entry := BulkUpdateAccountResult{AccountID: accountID}
+
+		if (autoAssignProxy || fixedNonZeroProxy) && supplyProjectIDs[accountID] && onlyProxyUpdate {
+			entry.Success = false
+			entry.Error = "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理"
+			result.Failed++
+			result.FailedIDs = append(result.FailedIDs, accountID)
+			result.Results = append(result.Results, entry)
+			continue
+		}
 
 		if input.GroupIDs != nil {
 			if err := s.accountRepo.BindGroups(ctx, accountID, *input.GroupIDs); err != nil {
