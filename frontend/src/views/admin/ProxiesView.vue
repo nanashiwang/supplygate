@@ -212,6 +212,7 @@
               v-if="(value || 0) > 0"
               type="button"
               class="inline-flex items-center rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-primary-700 hover:bg-gray-200 dark:bg-dark-600 dark:text-primary-300 dark:hover:bg-dark-500"
+              :title="formatPlatformAccountCounts(row.platform_account_counts)"
               @click="openAccountsModal(row)"
             >
               {{ t('admin.groups.accountsCount', { count: value || 0 }) }}
@@ -1403,6 +1404,15 @@ const applyQualityResult = (proxyId: number, result: ProxyQualityCheckResult) =>
   target.quality_grade = result.grade
   target.quality_summary = result.summary
   target.quality_checked = result.checked_at
+}
+
+const formatPlatformAccountCounts = (counts?: Record<string, number>): string | undefined => {
+  if (!counts) return undefined
+  const entries = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return undefined
+  return entries.map(([platform, count]) => `${platform}: ${count}/3`).join(' · ')
 }
 
 const formatLocation = (proxy: Proxy) => {

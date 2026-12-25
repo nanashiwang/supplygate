@@ -251,32 +251,98 @@ func isSupplierOwnedProxy(account *Account) bool {
 }
 
 // resolveSupplierSystemProxy picks or preserves an active healthy platform
-// system proxy for supplier accounts submitted in "system" mode.
+// system proxy for supplier accounts submitted in "system" mode, enforcing the
+// per-platform cap (MaxSystemProxyBindingsPerPlatform) without falling back to direct.
+// When keyChanged is true, the old system proxy binding is released and a fresh
+// proxy (preferring a different IP) is selected.
 // Gemini project OAuth supplies stay direct (ProxyID == nil) by design.
-func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, existing *Account, hintedProxyID *int64) (*int64, *Proxy, error) {
+func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platform string, existing *Account, hintedProxyID *int64, keyChanged bool) (*int64, *Proxy, error) {
 	if s == nil || s.proxyRepo == nil {
 		return nil, nil, nil
 	}
 	pool := s.getSystemProxyPool()
-	if hintedProxyID != nil && *hintedProxyID > 0 {
-		if p, ok, err := pool.IsHealthySystemProxy(ctx, *hintedProxyID); err != nil {
-			return nil, nil, err
-		} else if ok && p != nil {
-			id := p.ID
-			return &id, p, nil
-		}
-	}
+
+	var existingSysProxyID *int64
 	if existing != nil && existing.ProxyID != nil && *existing.ProxyID > 0 && !isSupplierOwnedProxy(existing) {
-		if p, ok, err := pool.IsHealthySystemProxy(ctx, *existing.ProxyID); err != nil {
+		pid := *existing.ProxyID
+		existingSysProxyID = &pid
+	}
+
+	if !keyChanged {
+		if hintedProxyID != nil && *hintedProxyID > 0 {
+			if existingSysProxyID != nil && *existingSysProxyID == *hintedProxyID {
+				if p, ok, err := pool.IsHealthySystemProxy(ctx, *hintedProxyID); err != nil {
+					return nil, nil, err
+				} else if ok && p != nil {
+					id := p.ID
+					return &id, p, nil
+				}
+			} else {
+				if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID, platform, 0); err != nil {
+					return nil, nil, err
+				} else if ok && p != nil {
+					id := p.ID
+					return &id, p, nil
+				}
+			}
+		}
+		if existingSysProxyID != nil {
+			if p, ok, err := pool.IsHealthySystemProxy(ctx, *existingSysProxyID); err != nil {
+				return nil, nil, err
+			} else if ok && p != nil {
+				id := p.ID
+				return &id, p, nil
+			}
+		}
+		picked, err := pool.PickOneForPlatform(ctx, platform)
+		if err != nil {
+			return nil, nil, err
+		}
+		if picked == nil {
+			return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
+		}
+		id := picked.ID
+		return &id, picked, nil
+	}
+
+	// Key changed on an existing account: release the previous binding and pick
+	// a fresh proxy (preferring a different IP first, never exceeding the cap).
+	if hintedProxyID != nil && *hintedProxyID > 0 {
+		released := int64(0)
+		if existingSysProxyID != nil && *existingSysProxyID == *hintedProxyID {
+			released = 1
+		}
+		if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID, platform, released); err != nil {
 			return nil, nil, err
 		} else if ok && p != nil {
 			id := p.ID
 			return &id, p, nil
 		}
 	}
-	picked, err := pool.PickOne(ctx)
-	if err != nil || picked == nil {
+
+	if existingSysProxyID != nil {
+		if picked, err := pool.PickOneForPlatform(ctx, platform, *existingSysProxyID); err != nil {
+			return nil, nil, err
+		} else if picked != nil {
+			id := picked.ID
+			return &id, picked, nil
+		}
+		releasedCounts := map[int64]int64{*existingSysProxyID: 1}
+		if picked, err := pool.PickOneForPlatformWithReleased(ctx, platform, releasedCounts); err != nil {
+			return nil, nil, err
+		} else if picked != nil {
+			id := picked.ID
+			return &id, picked, nil
+		}
+		return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
+	}
+
+	picked, err := pool.PickOneForPlatform(ctx, platform)
+	if err != nil {
 		return nil, nil, err
+	}
+	if picked == nil {
+		return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
 	}
 	id := picked.ID
 	return &id, picked, nil

@@ -487,10 +487,18 @@ func ProxyWithAccountCountFromService(p *service.ProxyWithAccountCount) *ProxyWi
 	if p == nil {
 		return nil
 	}
+	var platformCounts map[string]int64
+	if len(p.PlatformAccountCounts) > 0 {
+		platformCounts = make(map[string]int64, len(p.PlatformAccountCounts))
+		for k, v := range p.PlatformAccountCounts {
+			platformCounts[k] = v
+		}
+	}
 	return &ProxyWithAccountCount{
-		Proxy:          *ProxyFromService(&p.Proxy),
-		AccountCount:   p.AccountCount,
-		LatencyMs:      p.LatencyMs,
+		Proxy:                 *ProxyFromService(&p.Proxy),
+		AccountCount:          p.AccountCount,
+		PlatformAccountCounts: platformCounts,
+		LatencyMs:             p.LatencyMs,
 		LatencyStatus:  p.LatencyStatus,
 		LatencyMessage: p.LatencyMessage,
 		IPAddress:      p.IPAddress,
@@ -532,10 +540,18 @@ func ProxyWithAccountCountFromServiceAdmin(p *service.ProxyWithAccountCount) *Ad
 	if admin == nil {
 		return nil
 	}
+	var platformCounts map[string]int64
+	if len(p.PlatformAccountCounts) > 0 {
+		platformCounts = make(map[string]int64, len(p.PlatformAccountCounts))
+		for k, v := range p.PlatformAccountCounts {
+			platformCounts[k] = v
+		}
+	}
 	return &AdminProxyWithAccountCount{
-		AdminProxy:     *admin,
-		AccountCount:   p.AccountCount,
-		LatencyMs:      p.LatencyMs,
+		AdminProxy:            *admin,
+		AccountCount:          p.AccountCount,
+		PlatformAccountCounts: platformCounts,
+		LatencyMs:             p.LatencyMs,
 		LatencyStatus:  p.LatencyStatus,
 		LatencyMessage: p.LatencyMessage,
 		IPAddress:      p.IPAddress,

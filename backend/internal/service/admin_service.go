@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -544,18 +545,19 @@ func (s *adminServiceImpl) getSystemProxyPool() *SystemProxyPool {
 	return s.systemProxyPool
 }
 
-func (s *adminServiceImpl) pickSystemProxyForAccount(ctx context.Context, currentProxyID *int64) (*Proxy, error) {
+func (s *adminServiceImpl) pickSystemProxyForAccount(ctx context.Context, platform string, currentProxyID *int64) (*Proxy, error) {
 	pool := s.getSystemProxyPool()
 	if currentProxyID != nil && *currentProxyID > 0 {
-		picked, err := pool.PickOne(ctx, *currentProxyID)
+		picked, err := pool.PickOneForPlatform(ctx, platform, *currentProxyID)
 		if err != nil {
 			return nil, err
 		}
 		if picked != nil {
 			return picked, nil
 		}
+		return pool.PickOneForPlatformWithReleased(ctx, platform, map[int64]int64{*currentProxyID: 1})
 	}
-	return pool.PickOne(ctx)
+	return pool.PickOneForPlatform(ctx, platform)
 }
 
 type userGroupRateBatchReader interface {
@@ -2222,15 +2224,16 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 
 	resolvedProxyID := input.ProxyID
 	if input.ProxyID == nil || *input.ProxyID == ProxyIDAuto {
-		picked, pickErr := s.getSystemProxyPool().PickOne(ctx)
-		if pickErr != nil {
-			return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
-		}
-		if picked != nil {
+		if input.ProxyID != nil || s.proxyRepo != nil {
+			picked, pickErr := s.getSystemProxyPool().PickOneForPlatform(ctx, input.Platform)
+			if pickErr != nil {
+				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
+			}
+			if picked == nil {
+				return nil, newNoAvailableSystemProxyError(input.Platform)
+			}
 			pid := picked.ID
 			resolvedProxyID = &pid
-		} else {
-			resolvedProxyID = nil
 		}
 	} else if *input.ProxyID == ProxyIDClear {
 		resolvedProxyID = nil
@@ -2345,6 +2348,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
+	wasDisabled := account.Status == StatusDisabled
+	var oldProxyID *int64
+	if account.ProxyID != nil {
+		pid := *account.ProxyID
+		oldProxyID = &pid
+	}
+	oldAPIKey := strings.TrimSpace(account.GetCredential("api_key"))
 
 	if input.Name != "" {
 		account.Name = input.Name
@@ -2355,8 +2365,16 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Notes != nil {
 		account.Notes = normalizeAccountNotes(input.Notes)
 	}
+	newAPIKey := ""
 	if len(input.Credentials) > 0 {
+		newAPIKey = strings.TrimSpace(credentialString(input.Credentials, "api_key"))
 		account.Credentials = input.Credentials
+	}
+	apiKeyChanged := account.Type == AccountTypeAPIKey && oldAPIKey != "" && newAPIKey != "" &&
+		subtle.ConstantTimeCompare([]byte(oldAPIKey), []byte(newAPIKey)) != 1
+	targetStatus := account.Status
+	if input.Status != "" {
+		targetStatus = input.Status
 	}
 	// Extra 使用 map：需要区分“未提供(nil)”与“显式清空({})”。
 	// 关闭配额限制时前端会删除 quota_* 键并提交 extra:{}，此时也必须落库。
@@ -2385,7 +2403,35 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		ComputeQuotaResetAt(account.Extra)
 	}
-	if input.ProxyID != nil {
+	if targetStatus == StatusDisabled {
+		// 禁用账号立即释放代理绑定名额。
+		account.ProxyID = nil
+		account.Proxy = nil
+	} else if apiKeyChanged {
+		// 原账号更换新 API Key 时释放旧代理绑定并按规则重绑；若管理员显式切直连或指定了其他代理，则尊重显式选择。
+		switch {
+		case input.ProxyID != nil && *input.ProxyID == ProxyIDClear:
+			account.ProxyID = nil
+			account.Proxy = nil
+		case input.ProxyID != nil && *input.ProxyID > 0 && (oldProxyID == nil || *input.ProxyID != *oldProxyID):
+			if account.IsSupplyProject() {
+				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
+			}
+			account.ProxyID = input.ProxyID
+			account.Proxy = nil
+		case (oldProxyID != nil || (input.ProxyID != nil && *input.ProxyID == ProxyIDAuto)) && !account.IsSupplyProject():
+			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.Platform, oldProxyID)
+			if pickErr != nil {
+				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
+			}
+			if picked == nil {
+				return nil, newNoAvailableSystemProxyError(account.Platform)
+			}
+			pid := picked.ID
+			account.ProxyID = &pid
+			account.Proxy = nil
+		}
+	} else if input.ProxyID != nil {
 		// 0 表示清除代理（前端发送 0 而不是 null 来表达清除意图）；-1 表示自动从系统代理池匹配
 		switch *input.ProxyID {
 		case ProxyIDClear:
@@ -2394,12 +2440,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			if account.IsSupplyProject() {
 				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
 			}
-			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.ProxyID)
+			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.Platform, account.ProxyID)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
 			}
 			if picked == nil {
-				return nil, infraerrors.BadRequest("NO_AVAILABLE_SYSTEM_PROXY", "暂无可用的系统代理，请先在代理管理中添加并启用代理")
+				return nil, newNoAvailableSystemProxyError(account.Platform)
 			}
 			pid := picked.ID
 			account.ProxyID = &pid
@@ -2410,6 +2456,17 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			account.ProxyID = input.ProxyID
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
+	} else if wasDisabled && targetStatus == StatusActive && account.ProxyID == nil && !account.IsSupplyProject() && s.proxyRepo != nil {
+		picked, pickErr := s.getSystemProxyPool().PickOneForPlatform(ctx, account.Platform)
+		if pickErr != nil {
+			return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
+		}
+		if picked == nil {
+			return nil, newNoAvailableSystemProxyError(account.Platform)
+		}
+		pid := picked.ID
+		account.ProxyID = &pid
+		account.Proxy = nil
 	}
 	// 只在指针非 nil 时更新 Concurrency（支持设置为 0）
 	if input.Concurrency != nil {
@@ -2513,6 +2570,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// 预加载账号平台信息（混合渠道检查、供应商账号校验与自动代理分配需要）。
 	platformByID := map[int64]string{}
 	supplyProjectIDs := map[int64]bool{}
+	currentProxyIDByID := map[int64]*int64{}
+	disabledIDs := map[int64]bool{}
 	if input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
 		accounts, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
@@ -2539,6 +2598,13 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				if account.IsSupplyProject() {
 					supplyProjectIDs[account.ID] = true
 				}
+				if account.Status == StatusDisabled {
+					disabledIDs[account.ID] = true
+				}
+				if account.ProxyID != nil {
+					pid := *account.ProxyID
+					currentProxyIDByID[account.ID] = &pid
+				}
 				platformByID[account.ID] = account.Platform
 			}
 		}
@@ -2563,30 +2629,51 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 
-	autoAssignProxy := input.ProxyID != nil && *input.ProxyID == ProxyIDAuto
-	fixedNonZeroProxy := input.ProxyID != nil && *input.ProxyID > 0
+	disablingBatch := input.Status == StatusDisabled
+	autoAssignProxy := !disablingBatch && input.ProxyID != nil && *input.ProxyID == ProxyIDAuto
+	fixedNonZeroProxy := !disablingBatch && input.ProxyID != nil && *input.ProxyID > 0
 
 	var autoProxyPlan map[int64][]int64
 	if autoAssignProxy {
-		assignableIDs := make([]int64, 0, len(input.AccountIDs))
+		assignableByPlatform := make(map[string][]int64)
 		for _, accountID := range input.AccountIDs {
 			if supplyProjectIDs[accountID] {
 				continue
 			}
-			assignableIDs = append(assignableIDs, accountID)
+			if input.Status != StatusActive && disabledIDs[accountID] {
+				continue
+			}
+			plat := normalizeProxyPlatform(platformByID[accountID])
+			assignableByPlatform[plat] = append(assignableByPlatform[plat], accountID)
 		}
-		if len(assignableIDs) > 0 {
-			picked, pickErr := s.getSystemProxyPool().PickMany(ctx, len(assignableIDs))
-			if pickErr != nil {
-				return nil, fmt.Errorf("auto select system proxies: %w", pickErr)
-			}
-			if len(picked) == 0 {
-				return nil, infraerrors.BadRequest("NO_AVAILABLE_SYSTEM_PROXY", "暂无可用的系统代理，请先在代理管理中添加并启用代理")
-			}
+		platforms := make([]string, 0, len(assignableByPlatform))
+		for plat := range assignableByPlatform {
+			platforms = append(platforms, plat)
+		}
+		sort.Strings(platforms)
+
+		if len(platforms) > 0 {
 			autoProxyPlan = make(map[int64][]int64)
-			for i, accountID := range assignableIDs {
-				pid := picked[i].ID
-				autoProxyPlan[pid] = append(autoProxyPlan[pid], accountID)
+			pool := s.getSystemProxyPool()
+			for _, plat := range platforms {
+				ids := assignableByPlatform[plat]
+				releasedCounts := make(map[int64]int64)
+				for _, accountID := range ids {
+					if pid := currentProxyIDByID[accountID]; pid != nil && *pid > 0 && !disabledIDs[accountID] {
+						releasedCounts[*pid]++
+					}
+				}
+				picked, pickErr := pool.PickManyForPlatformWithReleased(ctx, plat, len(ids), releasedCounts)
+				if pickErr != nil {
+					return nil, fmt.Errorf("auto select system proxies: %w", pickErr)
+				}
+				if len(picked) != len(ids) {
+					return nil, newNoAvailableSystemProxyError(plat)
+				}
+				for i, accountID := range ids {
+					pid := picked[i].ID
+					autoProxyPlan[pid] = append(autoProxyPlan[pid], accountID)
+				}
 			}
 		}
 	}
@@ -2599,7 +2686,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if input.Name != "" {
 		repoUpdates.Name = &input.Name
 	}
-	if input.ProxyID != nil && !autoAssignProxy && !(fixedNonZeroProxy && len(supplyProjectIDs) > 0) {
+	filterFixedProxy := fixedNonZeroProxy && (len(supplyProjectIDs) > 0 || (input.Status != StatusActive && len(disabledIDs) > 0))
+	if disablingBatch {
+		clearProxyID := ProxyIDClear
+		repoUpdates.ProxyID = &clearProxyID
+	} else if input.ProxyID != nil && !autoAssignProxy && !filterFixedProxy {
 		repoUpdates.ProxyID = input.ProxyID
 	}
 	if input.Concurrency != nil {
@@ -2658,10 +2749,10 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				return nil, err
 			}
 		}
-	} else if fixedNonZeroProxy && len(supplyProjectIDs) > 0 {
+	} else if filterFixedProxy {
 		assignableIDs := make([]int64, 0, len(input.AccountIDs))
 		for _, accountID := range input.AccountIDs {
-			if !supplyProjectIDs[accountID] {
+			if !supplyProjectIDs[accountID] && (input.Status == StatusActive || !disabledIDs[accountID]) {
 				assignableIDs = append(assignableIDs, accountID)
 			}
 		}
@@ -2679,6 +2770,14 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		if (autoAssignProxy || fixedNonZeroProxy) && supplyProjectIDs[accountID] && onlyProxyUpdate {
 			entry.Success = false
 			entry.Error = "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理"
+			result.Failed++
+			result.FailedIDs = append(result.FailedIDs, accountID)
+			result.Results = append(result.Results, entry)
+			continue
+		}
+		if (autoAssignProxy || fixedNonZeroProxy) && input.Status != StatusActive && disabledIDs[accountID] && onlyProxyUpdate {
+			entry.Success = false
+			entry.Error = "已禁用账号不会绑定代理，请先启用账号"
 			result.Failed++
 			result.FailedIDs = append(result.FailedIDs, accountID)
 			result.Results = append(result.Results, entry)

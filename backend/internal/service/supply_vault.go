@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -137,4 +138,28 @@ func (a *Account) openSupply(sealed string) *supplyAuthorization {
 		return nil
 	}
 	return &bound
+}
+
+// revealSupplyKeyForComparison decrypts a supplier API key solely to compare
+// whether an update/renewal replaces the underlying key, even if expired or returned.
+func (v *SupplyVault) revealSupplyKeyForComparison(a *Account) string {
+	if v == nil || v.Encryptor == nil || a == nil || a.OwnerType != AccountOwnerTypeSupplier || a.Type != AccountTypeAPIKey {
+		return ""
+	}
+	sealed, _ := a.Credentials[sealedSupplyKey].(string)
+	if sealed == "" {
+		return ""
+	}
+	data, err := v.Encryptor.Decrypt(sealed)
+	if err != nil {
+		return ""
+	}
+	var bound supplyAuthorization
+	if json.Unmarshal([]byte(data), &bound) != nil || bound.OAuth != nil {
+		return ""
+	}
+	if a.SupplierID == nil || bound.SupplierID != *a.SupplierID || bound.Platform != a.Platform {
+		return ""
+	}
+	return strings.TrimSpace(bound.Key)
 }

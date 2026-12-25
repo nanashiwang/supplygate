@@ -296,6 +296,10 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	if req.Status != nil {
 		account.Status = *req.Status
 	}
+	if account.Status == StatusDisabled {
+		account.ProxyID = nil
+		account.Proxy = nil
+	}
 	if req.ExpiresAt != nil {
 		account.ExpiresAt = req.ExpiresAt
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -99,10 +100,10 @@ type SupplierAccountInput struct {
 	ProxyID            *int64                `json:"proxy_id"`
 	ProxyMode          string                `json:"proxy_mode,omitempty"`
 	CustomProxy        *SupplierProxyInput   `json:"custom_proxy,omitempty"`
-	resolvedProxy         *Proxy
-	existingProxyID       *int64
-	existingProxy         *Proxy
-	existingSystemProxyID *int64
+	resolvedProxy   *Proxy
+	existingProxyID *int64
+	existingProxy   *Proxy
+	existingAccount *Account
 	LoadFactor         *int                  `json:"load_factor"`
 	Priority           int                   `json:"priority"`
 	GroupIDs           []int64               `json:"group_ids"`
@@ -637,7 +638,8 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	account := supplierInputToTransientAccount(input.SupplierAccountInput, profile.ID)
 	var assignedSystemProxyID int64
 	if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
-		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), nil, input.existingSystemProxyID)
+		keyChanged := s.supplierAccountKeyChanged(input.existingAccount, input.SupplierAccountInput)
+		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), input.Platform, input.existingAccount, nil, keyChanged)
 		if pickErr != nil {
 			return nil, pickErr
 		}
@@ -707,12 +709,10 @@ func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64
 		return nil, ErrSupplierAccountDenied
 	}
 	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
+	input.existingAccount = account
 	if isSupplierOwnedProxy(account) {
 		input.existingProxyID = account.ProxyID
 		input.existingProxy = account.Proxy
-	} else if account.ProxyID != nil && *account.ProxyID > 0 {
-		pid := *account.ProxyID
-		input.existingSystemProxyID = &pid
 	}
 	return s.testSupply(c, userID, "update", accountID, input)
 }
@@ -752,7 +752,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 			return nil, err
 		}
 	} else if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
-		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, nil, assignedProxyID)
+		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, input.Platform, nil, assignedProxyID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -823,12 +823,10 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		return nil, ErrSupplierAccountDenied
 	}
 	input.legacyRenewal = account.SupplyChannel() == "" && account.SupplyMode() == ""
+	input.existingAccount = account
 	if isSupplierOwnedProxy(account) {
 		input.existingProxyID = account.ProxyID
 		input.existingProxy = account.Proxy
-	} else if account.ProxyID != nil && *account.ProxyID > 0 {
-		pid := *account.ProxyID
-		input.existingSystemProxyID = &pid
 	}
 	if err := s.prepareSupplyInput(ctx, userID, &input); err != nil {
 		return nil, err
@@ -849,6 +847,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
+	keyChanged := s.supplierAccountKeyChanged(account, input)
 	if renew {
 		if input.requireReview {
 			// Renewing a conditional grant can change eligibility. Park it in the
@@ -878,7 +877,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 					account.Proxy = nil
 				}
 			} else {
-				pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID)
+				pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, input.Platform, account, assignedProxyID, keyChanged)
 				if err != nil {
 					return nil, err
 				}
@@ -927,7 +926,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 			account.ProxyID = nil
 			account.Proxy = nil
 		} else {
-			pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID)
+			pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, input.Platform, account, assignedProxyID, keyChanged)
 			if err != nil {
 				return nil, err
 			}
@@ -1442,6 +1441,33 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		account.Proxy = &cp
 	}
 	return account
+}
+
+func (s *SupplierService) readExistingSupplierAPIKey(account *Account) string {
+	if account == nil || account.Type != AccountTypeAPIKey {
+		return ""
+	}
+	if s != nil && s.vault != nil {
+		if key := s.vault.revealSupplyKeyForComparison(account); key != "" {
+			return key
+		}
+	}
+	if key := strings.TrimSpace(account.GetCredential("api_key")); key != "" {
+		return key
+	}
+	return strings.TrimSpace(credentialString(account.Credentials, "api_key"))
+}
+
+func (s *SupplierService) supplierAccountKeyChanged(account *Account, input SupplierAccountInput) bool {
+	if account == nil || account.Type != AccountTypeAPIKey || strings.TrimSpace(input.Type) != AccountTypeAPIKey {
+		return false
+	}
+	oldKey := s.readExistingSupplierAPIKey(account)
+	newKey := strings.TrimSpace(credentialString(input.Credentials, "api_key"))
+	if oldKey == "" || newKey == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(oldKey), []byte(newKey)) != 1
 }
 
 func supplierCredentialsHash(credentials map[string]any) string {

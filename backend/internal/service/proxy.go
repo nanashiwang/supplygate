@@ -37,8 +37,9 @@ func (p *Proxy) URL() string {
 
 type ProxyWithAccountCount struct {
 	Proxy
-	AccountCount   int64
-	LatencyMs      *int64
+	AccountCount          int64
+	PlatformAccountCounts map[string]int64
+	LatencyMs             *int64
 	LatencyStatus  string
 	LatencyMessage string
 	IPAddress      string

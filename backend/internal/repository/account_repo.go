@@ -142,8 +142,11 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 		builder.SetSupplierEditRequestReviewedBy(*account.SupplierEditRequestReviewedBy)
 	}
 
-	if account.ProxyID != nil {
+	if account.ProxyID != nil && !accountShouldClearProxy(account.Status, defaultAccountApprovalStatus(account.OwnerType, account.ApprovalStatus)) {
 		builder.SetProxyID(*account.ProxyID)
+	} else {
+		account.ProxyID = nil
+		account.Proxy = nil
 	}
 	if account.LastUsedAt != nil {
 		builder.SetLastUsedAt(*account.LastUsedAt)
@@ -441,9 +444,11 @@ func (r *accountRepository) Update(ctx context.Context, account *service.Account
 		builder.ClearSupplierEditRequestReviewedBy()
 	}
 
-	if account.ProxyID != nil {
+	if account.ProxyID != nil && !accountShouldClearProxy(account.Status, defaultAccountApprovalStatus(account.OwnerType, account.ApprovalStatus)) {
 		builder.SetProxyID(*account.ProxyID)
 	} else {
+		account.ProxyID = nil
+		account.Proxy = nil
 		builder.ClearProxyID()
 	}
 	if account.LastUsedAt != nil {
@@ -570,6 +575,13 @@ func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplie
 		}
 		if n != 1 {
 			return service.ErrSupplierAccountDenied
+		}
+	} else {
+		// 管理员删除账号时同样显式释放代理绑定并停止调度，避免软删除记录保留代理引用。
+		if _, err := txClient.Account.Update().Where(
+			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
+		).SetSchedulable(false).ClearProxyID().Save(ctx); err != nil {
+			return err
 		}
 	}
 
@@ -1767,7 +1779,10 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		args = append(args, *updates.Name)
 		idx++
 	}
-	if updates.ProxyID != nil {
+	forceClearProxy := updates.Status != nil && *updates.Status == service.StatusDisabled
+	if forceClearProxy {
+		setClauses = append(setClauses, "proxy_id = NULL")
+	} else if updates.ProxyID != nil {
 		// 0 表示清除代理（前端发送 0 而不是 null 来表达清除意图）
 		if *updates.ProxyID == 0 {
 			setClauses = append(setClauses, "proxy_id = NULL")
@@ -1854,6 +1869,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bulk update failed: err=%v", err)
 		}
 		shouldSync := false
+		if updates.ProxyID != nil {
+			shouldSync = true
+		}
 		if updates.Status != nil && (*updates.Status == service.StatusError || *updates.Status == service.StatusDisabled) {
 			shouldSync = true
 		}
@@ -2178,6 +2196,12 @@ func defaultAccountOwnerType(value string) string {
 		return service.AccountOwnerTypeSupplier
 	}
 	return service.AccountOwnerTypePlatform
+}
+
+func accountShouldClearProxy(status, approvalStatus string) bool {
+	return status == service.StatusDisabled ||
+		approvalStatus == service.AccountApprovalStatusReturned ||
+		approvalStatus == service.AccountApprovalStatusRejected
 }
 
 func defaultAccountApprovalStatus(ownerType string, value string) string {

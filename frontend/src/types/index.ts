@@ -730,6 +730,7 @@ export interface Proxy {
   password?: string | null
   status: 'active' | 'inactive'
   account_count?: number // Number of accounts using this proxy
+  platform_account_counts?: Record<string, number> // Active accounts bound per platform
   latency_ms?: number
   latency_status?: 'success' | 'failed'
   latency_message?: string

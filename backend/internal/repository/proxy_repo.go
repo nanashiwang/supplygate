@@ -228,6 +228,10 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 	if err != nil {
 		return nil, nil, err
 	}
+	platformCounts, err := r.GetAccountCountsByPlatformForProxies(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	result := make([]service.ProxyWithAccountCount, 0, len(proxies))
 	for i := range proxies {
@@ -235,9 +239,14 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 		if proxyOut == nil {
 			continue
 		}
+		perPlatform := platformCounts[proxyOut.ID]
+		if perPlatform == nil {
+			perPlatform = make(map[string]int64)
+		}
 		result = append(result, service.ProxyWithAccountCount{
-			Proxy:        *proxyOut,
-			AccountCount: counts[proxyOut.ID],
+			Proxy:                 *proxyOut,
+			AccountCount:          counts[proxyOut.ID],
+			PlatformAccountCounts: perPlatform,
 		})
 	}
 
@@ -380,6 +389,49 @@ func (r *proxyRepository) GetAccountCountsForProxies(ctx context.Context) (count
 	return counts, nil
 }
 
+// GetAccountCountsByPlatformForProxies returns active, non-released account counts
+// grouped by proxy ID and normalized platform name.
+func (r *proxyRepository) GetAccountCountsByPlatformForProxies(ctx context.Context) (counts map[int64]map[string]int64, err error) {
+	rows, err := r.sql.QueryContext(ctx, `
+		SELECT proxy_id, LOWER(TRIM(platform)) AS platform, COUNT(*) AS count
+		FROM accounts
+		WHERE proxy_id IS NOT NULL
+		  AND deleted_at IS NULL
+		  AND status <> $1
+		  AND approval_status NOT IN ($2, $3)
+		GROUP BY proxy_id, LOWER(TRIM(platform))
+	`, service.StatusDisabled, service.AccountApprovalStatusReturned, service.AccountApprovalStatusRejected)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			err = closeErr
+			counts = nil
+		}
+	}()
+
+	counts = make(map[int64]map[string]int64)
+	for rows.Next() {
+		var (
+			proxyID  int64
+			platform string
+			count    int64
+		)
+		if err = rows.Scan(&proxyID, &platform, &count); err != nil {
+			return nil, err
+		}
+		if counts[proxyID] == nil {
+			counts[proxyID] = make(map[string]int64)
+		}
+		counts[proxyID][platform] = count
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
+}
+
 // ListActiveWithAccountCount returns all active proxies with account count, sorted by creation time descending
 func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]service.ProxyWithAccountCount, error) {
 	proxies, err := r.client.Proxy.Query().
@@ -395,6 +447,10 @@ func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]ser
 	if err != nil {
 		return nil, err
 	}
+	platformCounts, err := r.GetAccountCountsByPlatformForProxies(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// Build result with account counts
 	result := make([]service.ProxyWithAccountCount, 0, len(proxies))
@@ -403,9 +459,14 @@ func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]ser
 		if proxyOut == nil {
 			continue
 		}
+		perPlatform := platformCounts[proxyOut.ID]
+		if perPlatform == nil {
+			perPlatform = make(map[string]int64)
+		}
 		result = append(result, service.ProxyWithAccountCount{
-			Proxy:        *proxyOut,
-			AccountCount: counts[proxyOut.ID],
+			Proxy:                 *proxyOut,
+			AccountCount:          counts[proxyOut.ID],
+			PlatformAccountCounts: perPlatform,
 		})
 	}
 

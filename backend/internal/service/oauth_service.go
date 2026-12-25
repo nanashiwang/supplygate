@@ -83,8 +83,12 @@ func (s *OAuthService) generateAuthURLWithScope(ctx context.Context, scope strin
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
-		if err == nil && proxy != nil {
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAnthropic, proxyID)
+		if err != nil {
+			if *proxyID == ProxyIDAuto {
+				return nil, err
+			}
+		} else if proxy != nil {
 			proxyURL = proxy.URL()
 			if *proxyID == ProxyIDAuto {
 				pid := proxy.ID
@@ -144,7 +148,7 @@ func (s *OAuthService) ExchangeCode(ctx context.Context, input *ExchangeCodeInpu
 	// Get proxy URL
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAnthropic, input.ProxyID)
 		if err == nil {
 			if proxy != nil {
 				proxyURL = proxy.URL()
@@ -181,8 +185,12 @@ func (s *OAuthService) CookieAuth(ctx context.Context, input *CookieAuthInput) (
 	// Get proxy URL if specified
 	var proxyURL string
 	if input.ProxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
-		if err == nil && proxy != nil {
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAnthropic, input.ProxyID)
+		if err != nil {
+			if *input.ProxyID == ProxyIDAuto {
+				return nil, err
+			}
+		} else if proxy != nil {
 			proxyURL = proxy.URL()
 		}
 	}
