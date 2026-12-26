@@ -1,5 +1,12 @@
 # 星池运营与对账手册
 
+## v0.0.51 更新说明
+
+- 供货接入新增 **Azure OpenAI** 与 **Azure AI Foundry Claude** API Key 供货方式：支持官方动态资源地址模板（`https://{resource}.openai.azure.com/openai/v1` 与 `https://{resource}.services.ai.azure.com/anthropic`），自动标准化 `*.openai.azure.com`、`*.services.ai.azure.com` 与 `*.cognitiveservices.azure.com` 资源端点并严格拦截非官方域名、非 HTTPS 与私网地址。
+- 优化「供货」提交页（`/supplier/supply`）、价目表快捷接入弹窗、账号续期弹窗与旧版 API Key 接入表单：选择 Azure 渠道后展示资源地址输入框与标准化实时预览，支持单地址配多密钥以及每行「`资源地址 | API Key`」的多资源批量提交；「我的账号」列表同步展示 Azure 资源地址，续期自动锁定原资源地址。
+- 上游检测与转发网关全链路适配 Azure 鉴权规范：Azure OpenAI 静态密钥统一使用 `api-key` 请求头（兼容 Responses、Chat Completions、Images、WebSocket 及连通性探测，并在 `/responses` 返回 404/405 时自动回退 `/chat/completions` 检测）；Azure AI Foundry Claude 统一使用原生 `/anthropic/v1/messages` 路径并携带 `x-api-key` / `api-key` 鉴权头，同时将 `*.services.ai.azure.com` 与 `*.cognitiveservices.azure.com` 加入默认上游白名单。
+- 管理端「定价设置」新增待定价 API 渠道一键批量定价入口，并完善 Azure 渠道接口标签与 Excel 导入识别。
+
 ## v0.0.50 更新说明
 
 - 取消供号财务「提现」的北京时间每日一次申请次数限制，改为随时可申请、每天不限次数（保留同一时间仅限一笔待审核提现的互斥保护，处理完成或撤销后可立即再次申请）。

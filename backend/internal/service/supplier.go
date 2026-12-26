@@ -856,7 +856,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 			account.Schedulable = false
 		}
 		if input.SupplyMode != "" && account.GetCredential("base_url") != input.Credentials["base_url"] {
-			return nil, supplierAccountInvalid("更换渠道请重新接入")
+			return nil, supplierAccountInvalid("更换渠道或资源地址请重新接入")
 		}
 		if account.ExpiresAt != nil && input.ExpiresAt == nil {
 			return nil, supplierAccountInvalid("请明确选择新的授权截止时间")

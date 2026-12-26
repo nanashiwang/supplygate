@@ -1120,7 +1120,11 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 	promptCacheKey string,
 ) (http.Header, openAIWSSessionHeaderResolution) {
 	headers := make(http.Header)
-	headers.Set("authorization", "Bearer "+token)
+	if account != nil && account.Type == AccountTypeAPIKey {
+		setOpenAIAPIKeyAuthHeader(headers, account.GetOpenAIBaseURL(), token)
+	} else {
+		headers.Set("authorization", "Bearer "+token)
+	}
 
 	sessionResolution := resolveOpenAIWSSessionHeaders(c, promptCacheKey)
 	if c != nil && c.Request != nil {

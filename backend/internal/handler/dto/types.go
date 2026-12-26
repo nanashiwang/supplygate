@@ -159,6 +159,7 @@ type AdminGroup struct {
 type Account struct {
 	SupplyMode                    string         `json:"supply_mode,omitempty"`
 	SupplyChannel                 string         `json:"supply_channel,omitempty"`
+	SupplyBaseURL                 string         `json:"supply_base_url,omitempty"`
 	ConnectionKind                string         `json:"connection_kind,omitempty"`
 	AuthorizedAt                  string         `json:"authorized_at,omitempty"`
 	ID                            int64          `json:"id"`

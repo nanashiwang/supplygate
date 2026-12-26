@@ -351,6 +351,17 @@ func supplyEndpointAllowed(platform, base string) bool {
 	return false
 }
 
+func supplyEndpointMatches(platform, quoteBaseURL, accountBaseURL string) bool {
+	if !supplyEndpointAllowed(platform, quoteBaseURL) {
+		return false
+	}
+	if isDynamicSupplyEndpointTemplate(platform, quoteBaseURL) {
+		canonical, ok := normalizeAzureSupplyBaseURL(platform, accountBaseURL)
+		return ok && canonical == accountBaseURL
+	}
+	return quoteBaseURL == accountBaseURL
+}
+
 func (s *SupplierService) reviewCatalog(book *SupplyCatalog) *SupplyCatalogView {
 	for i := range book.Draft {
 		q := &book.Draft[i]
@@ -502,9 +513,10 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 	} else if in.ConnectionKind != "api" {
 		return ErrSupplyQuoteUnavailable
 	}
+	accountBaseURL, _ := in.Credentials["base_url"].(string)
 	for _, model := range in.SupportedModels {
 		q := idx.prices[quoteKey(in.SupplyMode, in.SupplyChannel, model)]
-		if q == nil || q.Model != model || q.Channel != in.SupplyChannel || q.Platform != in.Platform || q.Auth != auth || q.BaseURL != in.Credentials["base_url"] || !s.quoteEndpointReady(*q) {
+		if q == nil || q.Model != model || q.Channel != in.SupplyChannel || q.Platform != in.Platform || q.Auth != auth || !supplyEndpointMatches(q.Platform, q.BaseURL, accountBaseURL) || !s.quoteEndpointReady(*q) {
 			return ErrSupplyQuoteUnavailable
 		}
 		// A working credential alone cannot prove a subscription type,
@@ -539,7 +551,7 @@ func (idx *catalogIndex) findAccountOffer(a *Account, model string) *SupplyQuote
 		return nil
 	}
 	q := idx.prices[quoteKey(a.SupplyMode(), a.SupplyChannel(), model)]
-	if q == nil || q.Channel != a.SupplyChannel() || q.Platform != a.Platform || q.BaseURL != a.GetCredential("base_url") || !supplyEndpointAllowed(q.Platform, q.BaseURL) {
+	if q == nil || q.Channel != a.SupplyChannel() || q.Platform != a.Platform || !supplyEndpointMatches(q.Platform, q.BaseURL, a.GetCredential("base_url")) {
 		return nil
 	}
 	if (q.Auth == "key" && a.Type == AccountTypeAPIKey) || (q.Auth == "project" && a.IsSupplyProject()) {

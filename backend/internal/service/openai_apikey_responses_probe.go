@@ -96,7 +96,7 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
+	setOpenAIAPIKeyAuthHeader(req.Header, probeURL, apiKey)
 	req.Header.Set("Accept", "application/json")
 
 	proxyURL := ""

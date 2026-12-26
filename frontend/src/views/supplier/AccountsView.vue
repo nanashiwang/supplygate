@@ -144,6 +144,9 @@
                         : t('pool.moreModels', { n: account.supported_models.length - 2 }) }}
                     </button>
                   </div>
+                  <div v-if="account.supply_base_url && isAzureResourceUrl(account.supply_base_url)" class="workspace-caption mt-1 break-all font-mono text-[11px]">
+                    {{ formatAzureEndpointHost(account.supply_base_url) }}
+                  </div>
                   <div v-if="account.type === 'apikey'" class="workspace-caption mt-1 font-mono text-[11px]">
                     {{ proxyCaption(account) }}
                   </div>
@@ -266,6 +269,7 @@ import type { Account, ChannelModelPricing } from '@/types'
 import { formatCount } from '@/utils/supplierReport'
 import { getSupplierAccountRuntimeInfos, type SupplierRuntimeTone } from '@/utils/supplierAccountRuntime'
 import { formatProxyMetaSummary, readAccountProxyMeta } from '@/utils/supplyProxy'
+import { formatAzureEndpointHost, isAzureResourceUrl } from '@/utils/supplyAzure'
 
 const accounts = ref<Account[]>([])
 const summary = ref<SupplierAccountsSummary | null>(null)

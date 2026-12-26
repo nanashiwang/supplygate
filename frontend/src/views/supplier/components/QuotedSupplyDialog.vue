@@ -8,7 +8,7 @@
             {{ t('market.discount') }} <span class="tabular-nums">{{ subscriptionPercent(rate) }}</span>
           </p>
           <p class="workspace-caption">{{ t('market.destination') }}</p>
-          <p class="mt-1 break-all font-mono text-xs">{{ quote.base_url }}</p>
+          <p class="mt-1 break-all font-mono text-xs">{{ isAzureQuote ? (azureEndpointResult.ok ? azureEndpointResult.normalized : quote.base_url) : quote.base_url }}</p>
         </div>
         <template v-if="needsGrant">
           <label class="block">{{ t('market.projectID') }}
@@ -22,6 +22,31 @@
           <p v-if="grant" class="text-emerald-700 dark:text-emerald-400">{{ t('market.project') }} · {{ grant.project_id }}</p>
           <label class="block">{{ t('market.name') }}
             <input v-model.trim="name" class="input mt-1" :disabled="renewing" maxlength="80" required>
+          </label>
+          <label v-if="isAzureQuote && quote.auth === 'key'" class="block">{{ t('market.supplyForm.azureEndpointLabel') }}
+            <input
+              v-model.trim="azureEndpoint"
+              type="url"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              class="input mt-1 font-mono text-xs"
+              :disabled="renewing && !!account?.supply_base_url"
+              :placeholder="t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureEndpointAnthropicPlaceholder' : 'market.supplyForm.azureEndpointOpenAIPlaceholder')"
+              required
+            >
+            <span v-if="renewing && account?.supply_base_url" class="workspace-caption mt-1 block">
+              {{ t('market.supplyForm.azureRenewLocked') }}
+            </span>
+            <span v-else-if="azureEndpointResult.ok" class="mt-1 block text-xs text-emerald-700 dark:text-emerald-400">
+              {{ t('market.supplyForm.azureNormalizedPreview', { url: azureEndpointResult.normalized }) }}
+            </span>
+            <span v-else-if="azureEndpoint.trim()" role="alert" class="mt-1 block text-xs text-rose-600 dark:text-rose-400">
+              {{ azureEndpointErrorText(azureEndpointResult.reason) }}
+            </span>
+            <span v-else class="workspace-caption mt-1 block leading-5">
+              {{ t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureAnthropicGuide' : 'market.supplyForm.azureOpenAIGuide') }}
+            </span>
           </label>
           <label v-if="quote.auth === 'key'" class="block">{{ t(quote.mode === 'api' ? 'market.api' : 'market.key') }}
             <input v-model="secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
@@ -94,6 +119,7 @@ import {
   readAccountProxyMeta,
   type SupplyProxyConfigValue
 } from '@/utils/supplyProxy'
+import { isAzureEndpointTemplate, normalizeAzureEndpointInput, type AzurePlatform } from '@/utils/supplyAzure'
 import type { Account } from '@/types'
 
 const props = defineProps<{ quote: SupplyOffer; market: SupplyMarket; account?: Account; grant?: ProjectGrant }>()
@@ -102,6 +128,10 @@ const { t } = useI18n()
 const app = useAppStore()
 const secure = window.isSecureContext
 const name = ref(props.account?.name || props.quote.channel)
+const isAzureQuote = computed(() => isAzureEndpointTemplate(props.quote.base_url))
+const azurePlatform = computed<AzurePlatform>(() => props.quote.platform === 'anthropic' ? 'anthropic' : 'openai')
+const azureEndpoint = ref(props.account?.supply_base_url || '')
+const azureEndpointResult = computed(() => normalizeAzureEndpointInput(azureEndpoint.value, azurePlatform.value))
 const secret = ref('')
 const project = ref('')
 const consent = ref(false)
@@ -121,7 +151,19 @@ const needsReview = computed(() => props.quote.mode === 'subscription' || choice
     (other.discount !== q.discount || JSON.stringify(other.base) !== JSON.stringify(q.base))))))
 const ready = computed(() => !busy.value && secure && (needsGrant
   ? consent.value && !!project.value
-  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || (secret.value.length >= 8 && isProxyConfigReady(proxyConfig.value)))))
+  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || (
+    secret.value.length >= 8 &&
+    isProxyConfigReady(proxyConfig.value) &&
+    (!isAzureQuote.value || azureEndpointResult.value.ok)
+  ))))
+
+function azureEndpointErrorText(reason?: 'empty' | 'https' | 'host' | 'invalid') {
+  if (reason === 'https') return t('market.supplyForm.azureErrorHttps')
+  if (reason === 'host') {
+    return t(azurePlatform.value === 'anthropic' ? 'market.supplyForm.azureErrorHostAnthropic' : 'market.supplyForm.azureErrorHostOpenAI')
+  }
+  return t('market.supplyForm.azureErrorInvalid')
+}
 let disposed = false
 let submitted = false
 watch(selected, () => { accepted.value = false }, { deep: true })
@@ -158,13 +200,20 @@ async function submit() {
       error.value = t('supplyProxy.incomplete')
       return
     }
+    const resolvedBaseUrl = isAzureQuote.value
+      ? (azureEndpointResult.value.ok ? azureEndpointResult.value.normalized : '')
+      : q.base_url
+    if (q.auth === 'key' && !resolvedBaseUrl) {
+      error.value = azureEndpointErrorText(azureEndpointResult.value.ok ? undefined : azureEndpointResult.value.reason)
+      return
+    }
     const payload: SupplierAccountInput = {
       supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
       name: name.value, authorized: true, platform: q.platform,
       expires_at: until, supported_models: [...selected.value],
       ...(props.grant
         ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: props.grant.grant_id }
-        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: q.base_url, api_key: secret.value }, ...(proxyPayload || {}) })
+        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: resolvedBaseUrl, api_key: secret.value }, ...(proxyPayload || {}) })
     }
     const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
     if (disposed) return

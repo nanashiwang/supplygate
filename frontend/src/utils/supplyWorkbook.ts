@@ -1,10 +1,13 @@
 import type { WorkSheet } from 'xlsx'
 import type { SupplyQuote, SupplyProtocol } from '@/api/supplyCatalog'
+import { AZURE_ANTHROPIC_ENDPOINT_TEMPLATE, AZURE_OPENAI_ENDPOINT_TEMPLATE } from '@/utils/supplyAzure'
 
 const official: Record<string, [SupplyProtocol, string]> = {
   OpenAI: ['openai', 'https://api.openai.com/v1'],
   Anthropic: ['anthropic', 'https://api.anthropic.com'],
-  'Google AI Studio': ['gemini', 'https://generativelanguage.googleapis.com']
+  'Google AI Studio': ['gemini', 'https://generativelanguage.googleapis.com'],
+  'Azure OpenAI': ['openai', AZURE_OPENAI_ENDPOINT_TEMPLATE],
+  'Azure Claude': ['anthropic', AZURE_ANTHROPIC_ENDPOINT_TEMPLATE]
 }
 const apiHeaders = ['厂商或渠道', '模型', '最高报价比例', '官方消耗基数', '结算价（人民币元）']
 

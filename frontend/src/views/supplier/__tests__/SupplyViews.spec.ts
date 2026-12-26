@@ -450,4 +450,77 @@ describe('Supply module views', () => {
     const content = buildCsvContent(['ColA', 'ColB'], [['normal', '+123']])
     expect(content.startsWith('\uFEFFColA,ColB\r\nnormal,\'+123')).toBe(true)
   })
+
+  it('SupplySubmitView supports Azure OpenAI endpoint normalization and multi-resource endpoint|key batch submission', async () => {
+    mocks.market.mockResolvedValue({
+      revision: 11,
+      configured: true,
+      offers: [
+        ...sampleMarket.offers,
+        {
+          mode: 'api',
+          channel: 'Azure OpenAI',
+          platform: 'openai',
+          model: 'gpt-4o',
+          auth: 'key',
+          base_url: 'https://{resource}.openai.azure.com/openai/v1',
+          discount: 0.45,
+          enabled: true,
+          base: { input: 2.5, output: 10, cache_read: 1.25, cache_write: 0 }
+        }
+      ]
+    })
+    mocks.testAccount
+      .mockResolvedValueOnce({ test_token: 'tok-az-1' })
+      .mockResolvedValueOnce({ test_token: 'tok-az-2' })
+    mocks.createAccount
+      .mockResolvedValueOnce({ id: 601 })
+      .mockResolvedValueOnce({ id: 602 })
+
+    const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=api&channel=Azure%20OpenAI&model=gpt-4o')
+    const wrapper = mount(SupplySubmitView, {
+      global: {
+        plugins: [pinia, router, i18n],
+        stubs: { AppLayout: { template: '<div><slot /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('#supply-azure-endpoint').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Azure 自定义资源地址')
+    await wrapper.get('#supply-azure-endpoint').setValue('https://Contoso-Default.openai.azure.com/')
+    expect(wrapper.text()).toContain('将标准化为：https://contoso-default.openai.azure.com/openai/v1')
+
+    await wrapper.get('#supply-keys').setValue([
+      'azure-key-default-1111',
+      'https://foundry-east.services.ai.azure.com/openai/v1/responses | azure-key-foundry-2222'
+    ].join('\n'))
+    await wrapper.get('input[type="checkbox"][required]').setValue(true)
+    expect(wrapper.get('aside').text()).toContain('已识别 2 个 Azure 资源地址')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.testAccount).toHaveBeenCalledTimes(2)
+    expect(mocks.createAccount).toHaveBeenCalledTimes(2)
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({
+      supply_channel: 'Azure OpenAI',
+      platform: 'openai',
+      credentials: {
+        base_url: 'https://contoso-default.openai.azure.com/openai/v1',
+        api_key: 'azure-key-default-1111'
+      },
+      test_token: 'tok-az-1'
+    })
+    expect(mocks.createAccount.mock.calls[1][0]).toMatchObject({
+      supply_channel: 'Azure OpenAI',
+      platform: 'openai',
+      credentials: {
+        base_url: 'https://foundry-east.services.ai.azure.com/openai/v1',
+        api_key: 'azure-key-foundry-2222'
+      },
+      test_token: 'tok-az-2'
+    })
+    wrapper.unmount()
+  })
 })

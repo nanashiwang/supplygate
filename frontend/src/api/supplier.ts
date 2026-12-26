@@ -74,6 +74,9 @@ export interface SupplyEndpoint {
   platform: AccountPlatform
   base_url: string
   official: boolean
+  dynamic?: boolean
+  provider?: string
+  allowed_hosts?: string[]
 }
 
 export interface SupplierAccountInput {

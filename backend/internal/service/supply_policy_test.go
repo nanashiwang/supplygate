@@ -60,7 +60,7 @@ func TestSupplyPreflightIgnoresLegacyConcurrency(t *testing.T) {
 
 func TestSupplyAuthorizationValidation(t *testing.T) {
 	t.Setenv("SUPPLYGATE_API_ENDPOINTS", "openai=https://api.example.test,gemini=http://example.test,anthropic=https://user@private.example.test,openai=https://localhost")
-	require.Len(t, SupplyEndpoints(), 4)
+	require.Len(t, SupplyEndpoints(), 6)
 	data := grantForTest()
 	data.Credentials["base_url"] = "https://api.example.test/v1"
 	data.Extra = map[string]any{"unapproved": true}

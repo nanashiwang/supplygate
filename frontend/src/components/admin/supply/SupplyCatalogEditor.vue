@@ -67,6 +67,23 @@
               :disabled="busy" @click="editRate(group.models)">设置 {{ group.name }} 订阅价格</button>
           </div>
         </div>
+        <div v-if="unpricedApiShortcuts.length" role="status" class="unpriced-banner">
+          <div class="flex min-w-0 items-start gap-2.5">
+            <AlertCircle :size="17" class="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div class="min-w-0 text-sm">
+              <p class="font-medium text-amber-900 dark:text-amber-200">
+                有 {{ unpricedApiShortcuts.length }} 个 API 渠道待定价，前台「供货」暂不展示
+              </p>
+              <p class="mt-0.5 text-xs text-amber-800/80 dark:text-amber-300/80">
+                {{ unpricedApiShortcuts.map(g => g.name + '（' + g.models.length + ' 个型号）').join(' · ') }} — 统一填写比例、保存草稿并发布后即可接收供货。
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button v-for="group in unpricedApiShortcuts" :key="group.name" class="btn btn-secondary btn-sm"
+              :disabled="busy" @click="editApiChannelRate(group.models)">设置 {{ group.name }} 渠道价格</button>
+          </div>
+        </div>
         <div v-if="!live && (dirty || canPublish)" role="status" class="publish-guide" :class="dirty ? 'publish-guide-save' : 'publish-guide-ready'">
           <span v-if="dirty">步骤 1 / 2 · 修改暂存于浏览器，请先点击「保存草稿」，核对后再点击「发布报价」上线。</span>
           <span v-else>步骤 2 / 2 · 草稿已保存，共有 {{ changes.length }} 项变更尚未上线 — 点击「发布报价」确认后才会在前台生效。</span>
@@ -158,7 +175,10 @@
                 <td v-if="!live" class="status min-w-28 text-xs" :class="issue(q) ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'">
                   {{ issue(q) || (q.enabled ? '已勾选' : '可启用') }}
                 </td>
-                <td v-else class="target max-w-52 break-all text-xs">{{ q.base_url }}</td>
+                <td v-else class="target max-w-52 break-all text-xs">
+                  <span v-if="isAzureEndpointTemplate(q.base_url)" class="block font-medium text-sky-700 dark:text-sky-300">Azure 自定义资源地址</span>
+                  <span>{{ q.base_url }}</span>
+                </td>
                 <td class="actions whitespace-nowrap text-right" :class="{ 'live-actions': live }">
                   <button v-if="live" class="text-primary-600 hover:underline dark:text-primary-400" :disabled="busy" @click="editLive(q)">
                     {{ pendingKeys.has(key(q)) ? '编辑草稿' : '编辑' }}
@@ -172,7 +192,7 @@
             </tbody>
           </table>
         </div>
-        <p v-if="!filtered.length && !visibleSeries.length && !unpricedShortcuts.length" class="workspace-caption py-8 text-center">
+        <p v-if="!filtered.length && !visibleSeries.length && !unpricedShortcuts.length && !unpricedApiShortcuts.length" class="workspace-caption py-8 text-center">
           {{ rows.length ? '没有符合筛选条件的报价' : live ? '暂无已发布报价' : '新增订阅报价，或导入 API 模型报价' }}
         </p>
         <Pagination v-if="filtered.length > size" v-model:page="page" :page-size="size" :total="filtered.length" :show-page-size-selector="false" />
@@ -221,6 +241,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { flowPrice, formatPercent, priceUSD, supplyCatalogAPI, type SupplyCatalog, type SupplyMode, type SupplyQuote } from '@/api/supplyCatalog'
 import { additions, parseSupplyWorkbook } from '@/utils/supplyWorkbook'
 import { subscriptionPercent, subscriptionSeries } from '@/utils/subscriptionPricing'
+import { isAzureEndpointTemplate } from '@/utils/supplyAzure'
 import SubscriptionRateDialog from './SubscriptionRateDialog.vue'
 import QuoteEditor from './QuoteEditor.vue'
 
@@ -264,6 +285,20 @@ const unpricedSeries = computed(() => {
   return subscriptionSeries(catalog.value?.draft || []).filter(group => group.unpriced && !published.has(group.name.toLowerCase()))
 })
 const unpricedShortcuts = computed(() => live.value ? unpricedSeries.value.filter(group => group.models.some(matches)) : [])
+const unpricedApiChannels = computed(() => {
+  const published = new Set((catalog.value?.live || []).filter(q => q.mode === 'api').map(q => q.channel.trim().toLowerCase()))
+  const groups = new Map<string, SupplyQuote[]>()
+  for (const q of catalog.value?.draft || []) {
+    if (q.mode !== 'api' || !q.channel.trim()) continue
+    const list = groups.get(q.channel) || []
+    list.push(q)
+    groups.set(q.channel, list)
+  }
+  return Array.from(groups.entries())
+    .filter(([name, list]) => !published.has(name.trim().toLowerCase()) && list.every(q => !q.discount && !q.enabled))
+    .map(([name, models]) => ({ name, models }))
+})
+const unpricedApiShortcuts = computed(() => unpricedApiChannels.value.filter(group => group.models.some(matches)))
 const filtered = computed(() => rows.value.map((q, index) => ({ q, index })).filter(({ q }) => q.mode === 'api' && matches(q)))
 const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
 const availableOnPage = computed(() => visible.value.filter(({ q }) => !q.enabled && !issue(q)))
@@ -361,6 +396,15 @@ function editRate(models: SupplyQuote[]) {
   const firstRate = !duplicate && draft.every(q => !q.enabled) && unpricedSeries.value.some(group => group.name === models[0].channel)
   const eligible = firstRate ? draft.filter(q => q.model && (q.manual || q.base) && q.base_url &&
     (q.auth === 'project' ? book.project_ready : book.endpoints.some(ep => ep.platform === q.platform && ep.base_url === q.base_url))) : []
+  rateEdit.value = { models: draft.length ? draft : models, restoring: !draft.length, eligible }
+}
+
+function editApiChannelRate(models: SupplyQuote[]) {
+  const book = catalog.value
+  if (!book) return
+  const draft = book.draft.filter(q => q.mode === 'api' && q.channel === models[0].channel)
+  const eligible = draft.filter(q => q.model && (q.manual || q.base) && q.base_url &&
+    book.endpoints.some(ep => ep.platform === q.platform && ep.base_url === q.base_url))
   rateEdit.value = { models: draft.length ? draft : models, restoring: !draft.length, eligible }
 }
 

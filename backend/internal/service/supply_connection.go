@@ -14,18 +14,38 @@ import (
 )
 
 // SupplyEndpoint is an operator-approved destination. A contributor chooses an
-// exact destination, never an arbitrary URL, proxy, or authentication scheme.
+// exact destination (or a strictly validated official dynamic template such as
+// Azure OpenAI / Azure AI Foundry), never an arbitrary URL or auth scheme.
 type SupplyEndpoint struct {
-	Platform string `json:"platform"`
-	BaseURL  string `json:"base_url"`
-	Official bool   `json:"official"`
+	Platform     string   `json:"platform"`
+	BaseURL      string   `json:"base_url"`
+	Official     bool     `json:"official"`
+	Dynamic      bool     `json:"dynamic,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
 }
 
 func SupplyEndpoints() []SupplyEndpoint {
 	out := []SupplyEndpoint{
-		{PlatformOpenAI, "https://api.openai.com/v1", true},
-		{PlatformAnthropic, "https://api.anthropic.com", true},
-		{PlatformGemini, "https://generativelanguage.googleapis.com", true},
+		{Platform: PlatformOpenAI, BaseURL: "https://api.openai.com/v1", Official: true},
+		{
+			Platform:     PlatformOpenAI,
+			BaseURL:      AzureOpenAIEndpointTemplate,
+			Official:     true,
+			Dynamic:      true,
+			Provider:     "azure",
+			AllowedHosts: []string{"*.openai.azure.com", "*.services.ai.azure.com", "*.cognitiveservices.azure.com"},
+		},
+		{Platform: PlatformAnthropic, BaseURL: "https://api.anthropic.com", Official: true},
+		{
+			Platform:     PlatformAnthropic,
+			BaseURL:      AzureAnthropicEndpointTemplate,
+			Official:     true,
+			Dynamic:      true,
+			Provider:     "azure",
+			AllowedHosts: []string{"*.services.ai.azure.com"},
+		},
+		{Platform: PlatformGemini, BaseURL: "https://generativelanguage.googleapis.com", Official: true},
 	}
 	for _, item := range strings.Split(os.Getenv("SUPPLYGATE_API_ENDPOINTS"), ",") {
 		platform, raw, ok := strings.Cut(strings.TrimSpace(item), "=")
@@ -43,9 +63,32 @@ func SupplyEndpoints() []SupplyEndpoint {
 		if platform == PlatformOpenAI && !strings.HasSuffix(normalized, "/v1") {
 			normalized += "/v1"
 		}
-		out = append(out, SupplyEndpoint{platform, normalized, false})
+		out = append(out, SupplyEndpoint{Platform: platform, BaseURL: normalized, Official: false})
 	}
 	return out
+}
+
+func resolveSupplyEndpoint(platform, rawBaseURL string) (*SupplyEndpoint, string, bool) {
+	trimmed := strings.TrimSpace(rawBaseURL)
+	if trimmed == "" {
+		return nil, "", false
+	}
+	endpoints := SupplyEndpoints()
+	for i := range endpoints {
+		ep := endpoints[i]
+		if ep.Platform == platform && !ep.Dynamic && ep.BaseURL == trimmed {
+			return &ep, ep.BaseURL, true
+		}
+	}
+	for i := range endpoints {
+		ep := endpoints[i]
+		if ep.Platform == platform && ep.Dynamic && ep.Provider == "azure" {
+			if canonical, ok := normalizeAzureSupplyBaseURL(platform, trimmed); ok {
+				return &ep, canonical, true
+			}
+		}
+	}
+	return nil, "", false
 }
 
 var supplyModelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
@@ -67,17 +110,11 @@ func prepareSupplyConnection(input *SupplierAccountInput) error {
 		return supplierAccountInvalid("请填写有效的专用 API Key")
 	}
 	base, _ := input.Credentials["base_url"].(string)
-	var selected *SupplyEndpoint
-	for _, endpoint := range SupplyEndpoints() {
-		if endpoint.Platform == input.Platform && endpoint.BaseURL == base {
-			selected = &endpoint
-			break
-		}
-	}
-	if selected == nil || (input.ConnectionKind == "service_account" && !selected.Official) {
+	selected, canonicalBaseURL, ok := resolveSupplyEndpoint(input.Platform, base)
+	if !ok || selected == nil || (input.ConnectionKind == "service_account" && !selected.Official) {
 		return supplierAccountInvalid("请选择平台已核准的接口地址")
 	}
-	input.Credentials = map[string]any{"api_key": key, "base_url": selected.BaseURL}
+	input.Credentials = map[string]any{"api_key": key, "base_url": canonicalBaseURL}
 	if err := prepareSupplyParameters(input, key); err != nil {
 		return err
 	}

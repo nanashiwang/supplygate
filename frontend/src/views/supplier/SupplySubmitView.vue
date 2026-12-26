@@ -88,6 +88,9 @@
                       <span class="rounded bg-white px-1.5 py-0.5 text-[11px] text-gray-600 ring-1 ring-gray-200 dark:bg-dark-900 dark:text-dark-300 dark:ring-dark-700">
                         {{ activeOffer.auth === 'project' ? t('market.project') : t('market.' + activeOffer.mode) }}
                       </span>
+                      <span v-if="isAzureOffer" class="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-800/70">
+                        {{ t('market.supplyForm.azureBadge') }}
+                      </span>
                       <span class="workspace-caption ml-auto break-all font-mono">{{ activeOffer.base_url }}</span>
                     </div>
                     <p v-if="channelConditions.length" class="mt-1.5 text-amber-700 dark:text-amber-300">
@@ -191,15 +194,43 @@
                       required
                       :placeholder="t('market.supplyForm.namePlaceholder')"
                     />
-                    <p v-if="parsedKeys.keys.length > 1" class="workspace-caption mt-1">
+                    <p v-if="submissionItems.length > 1" class="workspace-caption mt-1">
                       {{ t('market.supplyForm.nameBatchHint') }}
                     </p>
+                  </div>
+
+                  <!-- Azure Resource Endpoint (when channel uses Azure dynamic template) -->
+                  <div v-if="isAzureOffer" class="space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <label for="supply-azure-endpoint" class="supply-label">{{ t('market.supplyForm.azureEndpointLabel') }}</label>
+                      <span class="workspace-caption">{{ t('market.supplyForm.azureEndpointOptionalTag') }}</span>
+                    </div>
+                    <input
+                      id="supply-azure-endpoint"
+                      v-model.trim="azureEndpoint"
+                      type="url"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      class="input font-mono text-xs"
+                      :placeholder="t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureEndpointAnthropicPlaceholder' : 'market.supplyForm.azureEndpointOpenAIPlaceholder')"
+                    />
+                    <p v-if="azureEndpointResult.ok" class="text-xs text-emerald-700 dark:text-emerald-400">
+                      {{ t('market.supplyForm.azureNormalizedPreview', { url: azureEndpointResult.normalized }) }}
+                    </p>
+                    <p v-else-if="azureEndpoint.trim()" role="alert" class="text-xs text-rose-600 dark:text-rose-400">
+                      {{ azureEndpointErrorText(azureEndpointResult.reason) }}
+                    </p>
+                    <div class="space-y-1 rounded-lg bg-sky-50/70 px-3 py-2 text-xs leading-5 text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+                      <p>{{ t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureAnthropicGuide' : 'market.supplyForm.azureOpenAIGuide') }}</p>
+                      <p class="text-sky-800/85 dark:text-sky-300/85">{{ t('market.supplyForm.azureBatchHint') }}</p>
+                    </div>
                   </div>
 
                   <!-- Multi-line batch API Keys -->
                   <div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <label for="supply-keys" class="supply-label">{{ t('market.supplyForm.keysLabel') }}</label>
+                      <label for="supply-keys" class="supply-label">{{ t(isAzureOffer ? 'market.supplyForm.azureKeysLabel' : 'market.supplyForm.keysLabel') }}</label>
                       <button
                         type="button"
                         class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800 dark:text-dark-400 dark:hover:text-dark-200"
@@ -218,7 +249,9 @@
                       spellcheck="false"
                       class="input mt-2 font-mono text-xs leading-6"
                       :class="{ 'masked-textarea': !showKeys }"
-                      :placeholder="t('market.supplyForm.keysPlaceholder')"
+                      :placeholder="isAzureOffer
+                        ? t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureClaudeKeysPlaceholder' : 'market.supplyForm.azureKeysPlaceholder')
+                        : t('market.supplyForm.keysPlaceholder')"
                     />
                     <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span class="workspace-caption">
@@ -226,21 +259,27 @@
                       </span>
                       <span
                         class="shrink-0 font-medium tabular-nums"
-                        :class="parsedKeys.keys.length > maxBatchKeys || parsedKeys.invalidLength ? 'text-rose-600 dark:text-rose-400' : 'text-gray-600 dark:text-dark-300'"
+                        :class="submissionItems.length > maxBatchKeys || hasInvalidBatchItems ? 'text-rose-600 dark:text-rose-400' : 'text-gray-600 dark:text-dark-300'"
                       >
-                        {{ t('market.supplyForm.keysCount', { count: parsedKeys.keys.length }) }}
+                        {{ t('market.supplyForm.keysCount', { count: submissionItems.length }) }}
                       </span>
                     </div>
-                    <p v-if="parsedKeys.keys.length > 1" class="mt-1.5 text-xs font-medium text-gray-700 dark:text-dark-200" aria-live="polite">
-                      {{ t(proxyConfig.mode === 'custom' ? 'supplyProxy.batchCustom' : 'supplyProxy.batchSystem', { count: parsedKeys.keys.length }) }}
+                    <p v-if="submissionItems.length > 1" class="mt-1.5 text-xs font-medium text-gray-700 dark:text-dark-200" aria-live="polite">
+                      {{ t(proxyConfig.mode === 'custom' ? 'supplyProxy.batchCustom' : 'supplyProxy.batchSystem', { count: submissionItems.length }) }}
                     </p>
-                    <p v-if="parsedKeys.duplicates > 0" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                      {{ t('market.supplyForm.duplicateRemoved', { count: parsedKeys.duplicates }) }}
+                    <p v-if="batchDuplicates > 0" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      {{ t('market.supplyForm.duplicateRemoved', { count: batchDuplicates }) }}
                     </p>
-                    <p v-if="parsedKeys.keys.length > maxBatchKeys" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    <p v-if="submissionItems.length > maxBatchKeys" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
                       {{ t('market.supplyForm.keysLimit') }}
                     </p>
-                    <p v-else-if="parsedKeys.invalidLength" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    <p v-else-if="isAzureOffer && parsedAzureBatch.missingEndpoint" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                      {{ t('market.supplyForm.azureErrorMissing') }}
+                    </p>
+                    <p v-else-if="isAzureOffer && parsedAzureBatch.invalidEndpoint" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                      {{ t('market.supplyForm.azureBatchInvalidEndpoint') }}
+                    </p>
+                    <p v-else-if="hasInvalidKeyLength" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
                       {{ t('market.supplyForm.invalidKeyLength') }}
                     </p>
                   </div>
@@ -317,6 +356,7 @@
                 <div class="min-w-0">
                   <span class="font-medium">{{ item.name }}</span>
                   <span class="workspace-caption ml-2 font-mono">{{ item.masked }}</span>
+                  <span v-if="item.endpointHost" class="workspace-caption ml-2 font-mono">{{ item.endpointHost }}</span>
                 </div>
                 <span
                   v-if="item.status === 'ok'"
@@ -380,7 +420,7 @@
               <dd class="font-medium tabular-nums">
                 {{ activeOffer?.auth === 'project'
                   ? t('market.supplyForm.summaryQuantityProject')
-                  : t('market.supplyForm.summaryQuantityKeys', { count: parsedKeys.keys.length }) }}
+                  : t('market.supplyForm.summaryQuantityKeys', { count: submissionItems.length }) }}
               </dd>
             </div>
             <div class="summary-row">
@@ -389,7 +429,7 @@
             </div>
             <div v-if="activeOffer" class="border-t border-gray-100 pt-3 dark:border-dark-700">
               <dt class="workspace-caption">{{ t('market.supplyForm.summaryEndpoint') }}</dt>
-              <dd class="mt-1 break-all font-mono text-xs text-gray-700 dark:text-dark-300">{{ activeOffer.base_url }}</dd>
+              <dd class="mt-1 break-all font-mono text-xs text-gray-700 dark:text-dark-300">{{ summaryEndpointDisplay }}</dd>
             </div>
           </dl>
 
@@ -435,12 +475,21 @@ import {
   isProxyConfigReady,
   type SupplyProxyConfigValue
 } from '@/utils/supplyProxy'
+import {
+  formatAzureEndpointHost,
+  isAzureEndpointTemplate,
+  normalizeAzureEndpointInput,
+  parseAzureSupplyLines,
+  type AzurePlatform
+} from '@/utils/supplyAzure'
 import { useAppStore, useAuthStore } from '@/stores'
 import { useWorkloadStore } from '@/stores/workload'
 
 interface BatchSubmissionItem {
   key: string
+  retryLine: string
   masked: string
+  endpointHost?: string
   name: string
   status: 'ok' | 'error'
   accountId?: number
@@ -466,6 +515,7 @@ const selectedChannel = ref(typeof route.query.channel === 'string' ? route.quer
 const selectedModels = ref<string[]>([])
 const modelFilter = ref('')
 const accountName = ref('')
+const azureEndpoint = ref('')
 const keysInput = ref('')
 const showKeys = ref(false)
 const expiry = ref('')
@@ -509,6 +559,9 @@ const channelsInMode = computed(() => {
 
 const channelOffers = computed(() => channelsInMode.value.find(c => c.name === selectedChannel.value)?.offers ?? [])
 const activeOffer = computed(() => channelOffers.value[0])
+const isAzureOffer = computed(() => isAzureEndpointTemplate(activeOffer.value?.base_url))
+const azurePlatform = computed<AzurePlatform>(() => activeOffer.value?.platform === 'anthropic' ? 'anthropic' : 'openai')
+const azureEndpointResult = computed(() => normalizeAzureEndpointInput(azureEndpoint.value, azurePlatform.value))
 const filteredChannelOffers = computed(() => {
   const q = modelFilter.value.trim().toLowerCase()
   if (!q) return channelOffers.value
@@ -542,6 +595,57 @@ const parsedKeys = computed(() => {
   const invalidLength = unique.some(k => k.length < 8 || k.length > 1024)
   return { keys: unique, duplicates, invalidLength }
 })
+
+const parsedAzureBatch = computed(() => parseAzureSupplyLines(keysInput.value, azureEndpoint.value, azurePlatform.value))
+
+const submissionItems = computed(() => {
+  if (isAzureOffer.value) {
+    return parsedAzureBatch.value.items.map(item => ({
+      key: item.key,
+      baseUrl: item.endpoint,
+      host: item.host,
+      resource: item.resource,
+      retryLine: item.hasInlineEndpoint ? `${item.endpoint} | ${item.key}` : item.key
+    }))
+  }
+  const baseUrl = activeOffer.value?.base_url || ''
+  return parsedKeys.value.keys.map(key => ({
+    key,
+    baseUrl,
+    host: '',
+    resource: '',
+    retryLine: key
+  }))
+})
+
+const batchDuplicates = computed(() => isAzureOffer.value ? parsedAzureBatch.value.duplicates : parsedKeys.value.duplicates)
+const hasInvalidKeyLength = computed(() => isAzureOffer.value ? parsedAzureBatch.value.invalidKeyLength : parsedKeys.value.invalidLength)
+const hasInvalidBatchItems = computed(() => {
+  if (hasInvalidKeyLength.value) return true
+  if (!isAzureOffer.value) return false
+  if (azureEndpoint.value.trim() && !azureEndpointResult.value.ok) return true
+  return parsedAzureBatch.value.missingEndpoint || parsedAzureBatch.value.invalidEndpoint
+})
+
+const summaryEndpointDisplay = computed(() => {
+  if (!activeOffer.value) return ''
+  if (!isAzureOffer.value) return activeOffer.value.base_url
+  const distinct = parsedAzureBatch.value.distinctEndpoints
+  if (distinct.length > 1) {
+    return t('market.supplyForm.azureSummaryMulti', { count: distinct.length })
+  }
+  if (distinct.length === 1) return distinct[0]
+  if (azureEndpointResult.value.ok) return azureEndpointResult.value.normalized
+  return t('market.supplyForm.azureSummaryPending')
+})
+
+function azureEndpointErrorText(reason?: 'empty' | 'https' | 'host' | 'invalid') {
+  if (reason === 'https') return t('market.supplyForm.azureErrorHttps')
+  if (reason === 'host') {
+    return t(azurePlatform.value === 'anthropic' ? 'market.supplyForm.azureErrorHostAnthropic' : 'market.supplyForm.azureErrorHostOpenAI')
+  }
+  return t('market.supplyForm.azureErrorInvalid')
+}
 
 const selectedOfferObjects = computed(() => {
   if (!channelOffers.value.length) return []
@@ -585,9 +689,9 @@ const canSubmit = computed(() => {
     accepted.value &&
     !!accountName.value &&
     selectedModels.value.length > 0 &&
-    parsedKeys.value.keys.length > 0 &&
-    parsedKeys.value.keys.length <= maxBatchKeys &&
-    !parsedKeys.value.invalidLength &&
+    submissionItems.value.length > 0 &&
+    submissionItems.value.length <= maxBatchKeys &&
+    !hasInvalidBatchItems.value &&
     isProxyConfigReady(proxyConfig.value)
   )
 })
@@ -600,8 +704,8 @@ const submitLabel = computed(() => {
     return t('market.testing')
   }
   if (activeOffer.value?.auth === 'project') return t('market.authorize')
-  if (parsedKeys.value.keys.length > 1) {
-    return t('market.supplyForm.submitBatch', { count: parsedKeys.value.keys.length })
+  if (submissionItems.value.length > 1) {
+    return t('market.supplyForm.submitBatch', { count: submissionItems.value.length })
   }
   return t('market.supplyForm.submitSingle')
 })
@@ -640,12 +744,14 @@ function selectMode(next: SupplyMode) {
   if (mode.value === next) return
   mode.value = next
   selectedChannel.value = ''
+  azureEndpoint.value = ''
   error.value = ''
   syncChannelDefaults()
 }
 
 function onChannelChanged() {
   error.value = ''
+  azureEndpoint.value = ''
   syncChannelDefaults()
 }
 
@@ -714,21 +820,22 @@ async function handleSubmit() {
     return
   }
 
-  const keys = parsedKeys.value.keys
+  const items = submissionItems.value
   const baseName = accountName.value.trim()
   const noteVal = notes.value.trim()
   busy.value = true
   results.value = []
-  progress.value = { current: 0, total: keys.length }
+  progress.value = { current: 0, total: items.length }
 
-  const failedKeys: string[] = []
+  const failedLines: string[] = []
   let okCount = 0
 
-  for (let i = 0; i < keys.length; i++) {
+  for (let i = 0; i < items.length; i++) {
     if (disposed) break
-    const key = keys[i]
-    const itemName = keys.length > 1 ? `${baseName} #${i + 1}` : baseName
-    progress.value = { current: i + 1, total: keys.length }
+    const item = items[i]
+    const key = item.key
+    const itemName = items.length > 1 ? `${baseName} #${i + 1}` : baseName
+    progress.value = { current: i + 1, total: items.length }
     try {
       const payload: SupplierAccountInput = {
         supply_mode: offer.mode,
@@ -740,7 +847,7 @@ async function handleSubmit() {
         connection_kind: 'api',
         platform: offer.platform,
         type: 'apikey',
-        credentials: { base_url: offer.base_url, api_key: key },
+        credentials: { base_url: item.baseUrl, api_key: key },
         expires_at: until,
         supported_models: [...selectedModels.value],
         ...proxyPayload
@@ -750,7 +857,15 @@ async function handleSubmit() {
       payload.test_token = receipt.test_token
       const created = await supplierAPI.createAccount(payload)
       okCount++
-      results.value.push({ key, masked: maskKey(key), name: itemName, status: 'ok', accountId: created?.id })
+      results.value.push({
+        key,
+        retryLine: item.retryLine,
+        masked: maskKey(key),
+        endpointHost: isAzureOffer.value ? formatAzureEndpointHost(item.baseUrl) : undefined,
+        name: itemName,
+        status: 'ok',
+        accountId: created?.id
+      })
     } catch (cause) {
       const errObj = cause as { reason?: string; message?: string }
       const expired = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(errObj?.reason || '')
@@ -759,8 +874,16 @@ async function handleSubmit() {
       const safeMsg = rawMsg && !rawMsg.includes(key) && (!proxySecret || !rawMsg.includes(proxySecret))
         ? rawMsg
         : t('market.failed')
-      failedKeys.push(key)
-      results.value.push({ key, masked: maskKey(key), name: itemName, status: 'error', message: safeMsg })
+      failedLines.push(item.retryLine)
+      results.value.push({
+        key,
+        retryLine: item.retryLine,
+        masked: maskKey(key),
+        endpointHost: isAzureOffer.value ? formatAzureEndpointHost(item.baseUrl) : undefined,
+        name: itemName,
+        status: 'error',
+        message: safeMsg
+      })
     }
   }
 
@@ -771,19 +894,19 @@ async function handleSubmit() {
   if (okCount > 0) {
     if (auth.user) void workload.refresh(auth.user.id)
     app.showSuccess(t('market.submitted'))
-    if (failedKeys.length === 0) {
+    if (failedLines.length === 0) {
       keysInput.value = ''
       accepted.value = false
     } else {
-      keysInput.value = failedKeys.join('\n')
+      keysInput.value = failedLines.join('\n')
     }
-  } else if (keys.length === 1 && results.value[0]?.message) {
+  } else if (items.length === 1 && results.value[0]?.message) {
     error.value = results.value[0].message
   }
 }
 
 function keepFailedOnly() {
-  keysInput.value = results.value.filter(r => r.status === 'error').map(r => r.key).join('\n')
+  keysInput.value = results.value.filter(r => r.status === 'error').map(r => r.retryLine).join('\n')
 }
 
 function onLegacyDone() {

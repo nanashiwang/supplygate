@@ -213,4 +213,38 @@ describe('管理员定价设置', () => {
     expect(wrapper.get('[role=alert]').text()).toContain('有多条')
     expect(button('报价草稿 2').attributes('aria-pressed')).toBe('true')
   })
+
+  it('待定价的 Azure API 渠道提供一键批量定价入口并勾选已匹配型号', async () => {
+    const azureEndpoint = {
+      platform: 'anthropic' as const,
+      base_url: 'https://{resource}.services.ai.azure.com/anthropic',
+      official: true,
+      dynamic: true,
+      provider: 'azure'
+    }
+    const azClaude1: SupplyQuote = {
+      mode: 'api', channel: 'Azure Claude', model: 'claude-sonnet-5', platform: 'anthropic', auth: 'key',
+      base_url: azureEndpoint.base_url, discount: null, enabled: false, issue: '请核对美元折扣',
+      base: { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 }
+    }
+    const azClaude2: SupplyQuote = { ...azClaude1, model: 'claude-opus-5' }
+    const { wrapper, button, save } = await open({
+      ...book,
+      endpoints: [azureEndpoint, { platform: 'gemini', base_url: api.base_url, official: true }],
+      live: [api],
+      draft: [api, azClaude1, azClaude2]
+    })
+    expect(wrapper.text()).toContain('有 1 个 API 渠道待定价')
+    expect(wrapper.text()).toContain('Azure Claude（2 个型号）')
+    await button('设置 Azure Claude 渠道价格').trigger('click')
+    await wrapper.get('#quote-form input[type=number]').setValue('78')
+    await wrapper.get('#quote-form').trigger('submit')
+    save.mockResolvedValue(book)
+    await button('保存草稿').trigger('click')
+    expect(save).toHaveBeenCalledWith(5, [
+      api,
+      expect.objectContaining({ channel: 'Azure Claude', model: 'claude-sonnet-5', discount: 0.78, enabled: true }),
+      expect.objectContaining({ channel: 'Azure Claude', model: 'claude-opus-5', discount: 0.78, enabled: true })
+    ])
+  })
 })

@@ -178,4 +178,61 @@ describe('按渠道接入供给', () => {
     expect(api.updateAccount).toHaveBeenCalledWith(99, expect.objectContaining({ proxy_mode: 'keep' }))
     renew.unmount()
   })
+
+  it('Azure 渠道接入时校验并标准化资源地址，续期锁定原资源地址', async () => {
+    const azureOffer: SupplyOffer = {
+      ...q,
+      mode: 'api',
+      channel: 'Azure OpenAI',
+      platform: 'openai',
+      base_url: 'https://{resource}.openai.azure.com/openai/v1',
+      discount: 0.45
+    }
+    const wrapper = render(azureOffer)
+    const epInput = wrapper.get('input[type="url"]')
+    await wrapper.get('input[type="password"]').setValue('azure-dedicated-key')
+    await wrapper.findAll('input[type="checkbox"]').at(-1)!.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    expect(api.testAccount).not.toHaveBeenCalled()
+
+    await epInput.setValue('https://my-azure.openai.azure.com/')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      supply_channel: 'Azure OpenAI',
+      credentials: {
+        base_url: 'https://my-azure.openai.azure.com/openai/v1',
+        api_key: 'azure-dedicated-key'
+      }
+    }))
+    wrapper.unmount()
+
+    api.testAccountUpdate.mockResolvedValueOnce({ test_token: 'az-renew-token' })
+    const renew = mount(QuotedSupplyDialog, {
+      props: {
+        quote: azureOffer,
+        account: {
+          id: 108, name: 'Azure Prod', platform: 'openai', type: 'apikey', approval_status: 'approved',
+          supply_base_url: 'https://my-azure.openai.azure.com/openai/v1',
+          supported_models: ['test-model']
+        } as any,
+        market: { revision: 7, configured: true, offers: [azureOffer] }
+      },
+      global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } }
+    })
+    const lockedInput = renew.get<HTMLInputElement>('input[type="url"]')
+    expect(lockedInput.element.value).toBe('https://my-azure.openai.azure.com/openai/v1')
+    expect(lockedInput.attributes('disabled')).toBeDefined()
+    await renew.get('input[type="password"]').setValue('azure-rotated-key')
+    await renew.findAll('input[type="checkbox"]').at(-1)!.setValue(true)
+    await renew.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.updateAccount).toHaveBeenCalledWith(108, expect.objectContaining({
+      credentials: {
+        base_url: 'https://my-azure.openai.azure.com/openai/v1',
+        api_key: 'azure-rotated-key'
+      }
+    }))
+    renew.unmount()
+  })
 })

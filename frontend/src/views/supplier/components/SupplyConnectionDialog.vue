@@ -59,10 +59,36 @@
             <span class="input-label">{{ t('supply.endpoint') }}</span>
             <select v-model="baseUrl" class="input" required :disabled="!choices.length">
               <option v-for="item in choices" :key="item.base_url" :value="item.base_url">
-                {{ item.base_url }}{{ item.official ? ' · ' + t('supply.official') : '' }}
+                {{ formatSupplyEndpointLabel(item) }}{{ item.official ? ' · ' + t('supply.official') : '' }}
               </option>
             </select>
             <span class="workspace-caption mt-1 block">{{ t('supply.endpointHint') }}</span>
+          </label>
+          <label v-if="isAzureBaseUrl" class="block">
+            <span class="input-label">{{ t('market.supplyForm.azureEndpointLabel') }}</span>
+            <input
+              v-model.trim="azureEndpoint"
+              type="url"
+              class="input font-mono text-xs"
+              required
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              :disabled="!secure || (renewing && !!account?.supply_base_url)"
+              :placeholder="t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureEndpointAnthropicPlaceholder' : 'market.supplyForm.azureEndpointOpenAIPlaceholder')"
+            />
+            <span v-if="renewing && account?.supply_base_url" class="workspace-caption mt-1 block">
+              {{ t('market.supplyForm.azureRenewLocked') }}
+            </span>
+            <span v-else-if="azureEndpointResult.ok" class="mt-1 block text-xs text-emerald-700 dark:text-emerald-400">
+              {{ t('market.supplyForm.azureNormalizedPreview', { url: azureEndpointResult.normalized }) }}
+            </span>
+            <span v-else-if="azureEndpoint.trim()" role="alert" class="mt-1 block text-xs text-rose-600 dark:text-rose-400">
+              {{ azureEndpointErrorText(azureEndpointResult.reason) }}
+            </span>
+            <span v-else class="workspace-caption mt-1 block leading-5">
+              {{ t(azurePlatform === 'anthropic' ? 'market.supplyForm.azureAnthropicGuide' : 'market.supplyForm.azureOpenAIGuide') }}
+            </span>
           </label>
           <label class="block">
             <span class="input-label">{{ t('supply.secret') }}</span>
@@ -85,7 +111,7 @@
       <fieldset v-else class="min-w-0 space-y-4" :disabled="saving">
         <div class="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
           <PlatformIcon :platform="platform" /><b class="break-all">{{ name }}</b>
-          <span class="workspace-caption break-all">{{ baseUrl }}</span>
+          <span class="workspace-caption break-all">{{ resolvedBaseUrl }}</span>
         </div>
         <div>
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -204,6 +230,13 @@ import {
   readAccountProxyMeta,
   type SupplyProxyConfigValue
 } from '@/utils/supplyProxy'
+import {
+  formatSupplyEndpointLabel,
+  isAzureEndpointTemplate,
+  isAzureResourceUrl,
+  normalizeAzureEndpointInput,
+  type AzurePlatform
+} from '@/utils/supplyAzure'
 import { platformName } from '@/stores/workload'
 import type { Account, AccountPlatform, ChannelModelPricing } from '@/types'
 
@@ -237,6 +270,13 @@ const name = ref(props.account?.name ?? '')
 const endpoints = ref<SupplyEndpoint[]>([])
 const choices = computed(() => endpoints.value.filter(item => item.platform === apiPlatform.value))
 const baseUrl = ref('')
+const isAzureBaseUrl = computed(() => isAzureEndpointTemplate(baseUrl.value))
+const azurePlatform = computed<AzurePlatform>(() => apiPlatform.value === 'anthropic' ? 'anthropic' : 'openai')
+const azureEndpoint = ref(props.account?.supply_base_url && isAzureResourceUrl(props.account.supply_base_url) ? props.account.supply_base_url : '')
+const azureEndpointResult = computed(() => normalizeAzureEndpointInput(azureEndpoint.value, azurePlatform.value))
+const resolvedBaseUrl = computed(() => isAzureBaseUrl.value
+  ? (azureEndpointResult.value.ok ? azureEndpointResult.value.normalized : '')
+  : baseUrl.value)
 const secret = ref('')
 const oauthConsent = ref(false)
 const providers = ref<SupplyOAuthProvider[]>([])
@@ -274,9 +314,17 @@ const saving = ref(false)
 const canContinue = computed(() => {
   if (saving.value || !secure) return false
   if (step.value === 2 && (!selectedModels.value.length || !authorized.value)) return false
-  if (!isOAuth.value) return !!baseUrl.value && isProxyConfigReady(proxyConfig.value)
+  if (!isOAuth.value) return !!resolvedBaseUrl.value && isProxyConfigReady(proxyConfig.value)
   return canAuthorize.value && oauthConsent.value && step.value === 1
 })
+
+function azureEndpointErrorText(reason?: 'empty' | 'https' | 'host' | 'invalid') {
+  if (reason === 'https') return t('market.supplyForm.azureErrorHttps')
+  if (reason === 'host') {
+    return t(azurePlatform.value === 'anthropic' ? 'market.supplyForm.azureErrorHostAnthropic' : 'market.supplyForm.azureErrorHostOpenAI')
+  }
+  return t('market.supplyForm.azureErrorInvalid')
+}
 const actionLabel = computed(() => {
   if (saving.value) return step.value === 1 ? 'supply.oauthLoading' : 'supplierQuote.testing'
   if (step.value === 2) return renewing ? 'pool.reauthorize' : 'supply.submit'
@@ -285,7 +333,16 @@ const actionLabel = computed(() => {
 })
 let unmounted = false
 
-watch(choices, options => { baseUrl.value = options[0]?.base_url ?? '' })
+watch(choices, options => {
+  if (props.account?.supply_base_url && isAzureResourceUrl(props.account.supply_base_url)) {
+    const azureChoice = options.find(item => isAzureEndpointTemplate(item.base_url))
+    if (azureChoice) {
+      baseUrl.value = azureChoice.base_url
+      return
+    }
+  }
+  baseUrl.value = options[0]?.base_url ?? ''
+})
 watch([baseUrl, kind], () => {
   secret.value = ''
   authorized.value = false
@@ -461,7 +518,7 @@ async function proceed() {
     const payload: SupplierAccountInput = {
       authorized: true, name: name.value, connection_kind: 'api',
       platform: platform.value,
-      type: 'apikey', credentials: { api_key: secret.value, base_url: baseUrl.value },
+      type: 'apikey', credentials: { api_key: secret.value, base_url: resolvedBaseUrl.value },
       supported_models: [...selectedModels.value],
       expires_at: expiresAt,
       ...proxyPayload

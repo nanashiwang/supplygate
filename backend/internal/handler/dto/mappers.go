@@ -3,6 +3,7 @@ package dto
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
@@ -267,6 +268,11 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 				if _, err := time.Parse(time.RFC3339, value); err == nil {
 					out.AuthorizedAt = value
 				}
+			}
+		}
+		if a.Type == service.AccountTypeAPIKey {
+			if baseURL, ok := a.Credentials["base_url"].(string); ok {
+				out.SupplyBaseURL = strings.TrimSpace(baseURL)
 			}
 		}
 		out.Credentials = nil

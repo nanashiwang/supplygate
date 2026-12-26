@@ -43,7 +43,7 @@
             Google Cloud 项目授权{{ catalog.project_ready ? '' : '（未配置）' }}
           </option>
           <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)">
-            {{ row.mode === 'api' ? 'API Key' : '订阅专用凭证' }} · {{ ep.platform }} · {{ ep.base_url }}
+            {{ row.mode === 'api' ? 'API Key' : '订阅专用凭证' }} · {{ ep.platform }} · {{ formatSupplyEndpointLabel(ep) }}
           </option>
         </select>
       </label>
@@ -96,6 +96,7 @@
 import { computed, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { subscriptionPercent, subscriptionSeries } from '@/utils/subscriptionPricing'
+import { formatSupplyEndpointLabel } from '@/utils/supplyAzure'
 import { flowPrice, priceUSD, type SupplyBase, type SupplyCatalog, type SupplyProtocol, type SupplyQuote } from '@/api/supplyCatalog'
 
 const props = defineProps<{ quote: SupplyQuote; catalog: SupplyCatalog; creating: boolean }>()
