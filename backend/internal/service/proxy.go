@@ -8,16 +8,17 @@ import (
 )
 
 type Proxy struct {
-	ID        int64
-	Name      string
-	Protocol  string
-	Host      string
-	Port      int
-	Username  string
-	Password  string
-	Status    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID               int64
+	Name             string
+	Protocol         string
+	Host             string
+	Port             int
+	Username         string
+	Password         string
+	Status           string
+	UsedAccountCount int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 func (p *Proxy) IsActive() bool {
@@ -51,7 +52,16 @@ type ProxyWithAccountCount struct {
 	QualityScore   *int
 	QualityGrade   string
 	QualitySummary string
-	QualityChecked *int64
+	QualityChecked        *int64
+}
+
+// EffectiveUsedAccountCount returns the proxy's cumulative valid account/key
+// binding count, falling back to AccountCount when legacy test stubs omit UsedAccountCount.
+func (p ProxyWithAccountCount) EffectiveUsedAccountCount() int64 {
+	if p.UsedAccountCount > p.AccountCount {
+		return p.UsedAccountCount
+	}
+	return p.AccountCount
 }
 
 type ProxyAccountSummary struct {

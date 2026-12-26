@@ -67,7 +67,7 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformOpenAI, proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err != nil {
 			if *proxyID == ProxyIDAuto {
 				return nil, err
@@ -154,7 +154,7 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 	// Get proxy URL: prefer explicit input.ProxyID, keep session.ProxyURL on auto
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformOpenAI, input.ProxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
 		if err != nil {
 			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
 		}

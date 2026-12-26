@@ -237,6 +237,10 @@ func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Accou
 		if (a.Type != service.AccountTypeAPIKey && !project) || a.SupplierTestedAt == nil || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
 			return service.ErrSupplyReviewChanged
 		}
+		oldProxyID, err := queryAccountProxyID(ctx, accounts.sql, a.ID)
+		if err != nil {
+			return err
+		}
 		update := accounts.client.Account.UpdateOneID(a.ID).Where(dbaccount.TypeEQ(a.Type), dbaccount.PlatformEQ(a.Platform)).
 			SetCredentials(a.Credentials).SetSupportedModels(a.SupportedModels).SetSupplierTestedModels(a.SupplierTestedModels).
 			SetSupplierTestedAt(*a.SupplierTestedAt).SetAutoPauseOnExpired(true)
@@ -253,6 +257,16 @@ func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Accou
 		}
 		if err := update.Exec(ctx); err != nil {
 			return err
+		}
+		if a.ProxyID != nil && *a.ProxyID > 0 && (oldProxyID == nil || *oldProxyID != *a.ProxyID || a.ProxyKeyReplaced) {
+			if err := recordProxyBindingUsage(ctx, accounts.sql, *a.ProxyID, 1); err != nil {
+				return err
+			}
+		}
+		if oldProxyID != nil && *oldProxyID > 0 && (a.ProxyID == nil || *oldProxyID != *a.ProxyID) {
+			if err := retireExhaustedSystemProxyIfIdle(ctx, accounts.sql, *oldProxyID); err != nil {
+				return err
+			}
 		}
 		patch := map[string]any{"supply_authorized_at": a.Extra["supply_authorized_at"]}
 		if mode, ok := a.Extra["supply_proxy_mode"].(string); ok && mode != "" {

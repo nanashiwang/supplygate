@@ -84,6 +84,14 @@ func (r *proxyRepository) ListByIDs(ctx context.Context, ids []int64) ([]service
 }
 
 func (r *proxyRepository) Update(ctx context.Context, proxyIn *service.Proxy) error {
+	existing, err := r.client.Proxy.Get(ctx, proxyIn.ID)
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return service.ErrProxyNotFound
+		}
+		return err
+	}
+
 	builder := r.client.Proxy.UpdateOneID(proxyIn.ID).
 		SetName(proxyIn.Name).
 		SetProtocol(proxyIn.Protocol).
@@ -99,6 +107,21 @@ func (r *proxyRepository) Update(ctx context.Context, proxyIn *service.Proxy) er
 		builder.SetPassword(proxyIn.Password)
 	} else {
 		builder.ClearPassword()
+	}
+	// If the operator replaces the proxy endpoint (host or port), treat it as a
+	// fresh IP and reset cumulative lifetime usage to its current active bindings.
+	if existing.Host != proxyIn.Host || existing.Port != proxyIn.Port {
+		var activeCount int64
+		if err := scanSingleRow(
+			ctx,
+			r.sql,
+			"SELECT COUNT(*) FROM accounts WHERE proxy_id = $1 AND deleted_at IS NULL AND status <> $2 AND approval_status NOT IN ($3, $4)",
+			[]any{proxyIn.ID, service.StatusDisabled, service.AccountApprovalStatusReturned, service.AccountApprovalStatusRejected},
+			&activeCount,
+		); err != nil {
+			return err
+		}
+		builder.SetUsedAccountCount(activeCount)
 	}
 
 	updated, err := builder.Save(ctx)
@@ -478,14 +501,15 @@ func proxyEntityToService(m *dbent.Proxy) *service.Proxy {
 		return nil
 	}
 	out := &service.Proxy{
-		ID:        m.ID,
-		Name:      m.Name,
-		Protocol:  m.Protocol,
-		Host:      m.Host,
-		Port:      m.Port,
-		Status:    m.Status,
-		CreatedAt: m.CreatedAt,
-		UpdatedAt: m.UpdatedAt,
+		ID:               m.ID,
+		Name:             m.Name,
+		Protocol:         m.Protocol,
+		Host:             m.Host,
+		Port:             m.Port,
+		Status:           m.Status,
+		UsedAccountCount: m.UsedAccountCount,
+		CreatedAt:        m.CreatedAt,
+		UpdatedAt:        m.UpdatedAt,
 	}
 	if m.Username != nil {
 		out.Username = *m.Username
@@ -501,6 +525,7 @@ func applyProxyEntityToService(dst *service.Proxy, src *dbent.Proxy) {
 		return
 	}
 	dst.ID = src.ID
+	dst.UsedAccountCount = src.UsedAccountCount
 	dst.CreatedAt = src.CreatedAt
 	dst.UpdatedAt = src.UpdatedAt
 }

@@ -1370,6 +1370,10 @@ func init() {
 	proxy.DefaultStatus = proxyDescStatus.Default.(string)
 	// proxy.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	proxy.StatusValidator = proxyDescStatus.Validators[0].(func(string) error)
+	// proxyDescUsedAccountCount is the schema descriptor for used_account_count field.
+	proxyDescUsedAccountCount := proxyFields[7].Descriptor()
+	// proxy.DefaultUsedAccountCount holds the default value on creation for the used_account_count field.
+	proxy.DefaultUsedAccountCount = proxyDescUsedAccountCount.Default.(int64)
 	redeemcodeFields := schema.RedeemCode{}.Fields()
 	_ = redeemcodeFields
 	// redeemcodeDescCode is the schema descriptor for code field.

@@ -35,6 +35,8 @@ const (
 	FieldPassword = "password"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldUsedAccountCount holds the string denoting the used_account_count field in the database.
+	FieldUsedAccountCount = "used_account_count"
 	// EdgeAccounts holds the string denoting the accounts edge name in mutations.
 	EdgeAccounts = "accounts"
 	// Table holds the table name of the proxy in the database.
@@ -61,6 +63,7 @@ var Columns = []string{
 	FieldUsername,
 	FieldPassword,
 	FieldStatus,
+	FieldUsedAccountCount,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -101,6 +104,8 @@ var (
 	DefaultStatus string
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
+	// DefaultUsedAccountCount holds the default value on creation for the "used_account_count" field.
+	DefaultUsedAccountCount int64
 )
 
 // OrderOption defines the ordering options for the Proxy queries.
@@ -159,6 +164,11 @@ func ByPassword(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByUsedAccountCount orders the results by the used_account_count field.
+func ByUsedAccountCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUsedAccountCount, opts...).ToFunc()
 }
 
 // ByAccountsCount orders the results by accounts count.

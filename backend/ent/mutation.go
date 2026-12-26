@@ -28966,27 +28966,29 @@ func (m *PromoCodeUsageMutation) ResetEdge(name string) error {
 // ProxyMutation represents an operation that mutates the Proxy nodes in the graph.
 type ProxyMutation struct {
 	config
-	op              Op
-	typ             string
-	id              *int64
-	created_at      *time.Time
-	updated_at      *time.Time
-	deleted_at      *time.Time
-	name            *string
-	protocol        *string
-	host            *string
-	port            *int
-	addport         *int
-	username        *string
-	password        *string
-	status          *string
-	clearedFields   map[string]struct{}
-	accounts        map[int64]struct{}
-	removedaccounts map[int64]struct{}
-	clearedaccounts bool
-	done            bool
-	oldValue        func(context.Context) (*Proxy, error)
-	predicates      []predicate.Proxy
+	op                    Op
+	typ                   string
+	id                    *int64
+	created_at            *time.Time
+	updated_at            *time.Time
+	deleted_at            *time.Time
+	name                  *string
+	protocol              *string
+	host                  *string
+	port                  *int
+	addport               *int
+	username              *string
+	password              *string
+	status                *string
+	used_account_count    *int64
+	addused_account_count *int64
+	clearedFields         map[string]struct{}
+	accounts              map[int64]struct{}
+	removedaccounts       map[int64]struct{}
+	clearedaccounts       bool
+	done                  bool
+	oldValue              func(context.Context) (*Proxy, error)
+	predicates            []predicate.Proxy
 }
 
 var _ ent.Mutation = (*ProxyMutation)(nil)
@@ -29506,6 +29508,62 @@ func (m *ProxyMutation) ResetStatus() {
 	m.status = nil
 }
 
+// SetUsedAccountCount sets the "used_account_count" field.
+func (m *ProxyMutation) SetUsedAccountCount(i int64) {
+	m.used_account_count = &i
+	m.addused_account_count = nil
+}
+
+// UsedAccountCount returns the value of the "used_account_count" field in the mutation.
+func (m *ProxyMutation) UsedAccountCount() (r int64, exists bool) {
+	v := m.used_account_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsedAccountCount returns the old "used_account_count" field's value of the Proxy entity.
+// If the Proxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProxyMutation) OldUsedAccountCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsedAccountCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsedAccountCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsedAccountCount: %w", err)
+	}
+	return oldValue.UsedAccountCount, nil
+}
+
+// AddUsedAccountCount adds i to the "used_account_count" field.
+func (m *ProxyMutation) AddUsedAccountCount(i int64) {
+	if m.addused_account_count != nil {
+		*m.addused_account_count += i
+	} else {
+		m.addused_account_count = &i
+	}
+}
+
+// AddedUsedAccountCount returns the value that was added to the "used_account_count" field in this mutation.
+func (m *ProxyMutation) AddedUsedAccountCount() (r int64, exists bool) {
+	v := m.addused_account_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUsedAccountCount resets all changes to the "used_account_count" field.
+func (m *ProxyMutation) ResetUsedAccountCount() {
+	m.used_account_count = nil
+	m.addused_account_count = nil
+}
+
 // AddAccountIDs adds the "accounts" edge to the Account entity by ids.
 func (m *ProxyMutation) AddAccountIDs(ids ...int64) {
 	if m.accounts == nil {
@@ -29594,7 +29652,7 @@ func (m *ProxyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProxyMutation) Fields() []string {
-	fields := make([]string, 0, 10)
+	fields := make([]string, 0, 11)
 	if m.created_at != nil {
 		fields = append(fields, proxy.FieldCreatedAt)
 	}
@@ -29625,6 +29683,9 @@ func (m *ProxyMutation) Fields() []string {
 	if m.status != nil {
 		fields = append(fields, proxy.FieldStatus)
 	}
+	if m.used_account_count != nil {
+		fields = append(fields, proxy.FieldUsedAccountCount)
+	}
 	return fields
 }
 
@@ -29653,6 +29714,8 @@ func (m *ProxyMutation) Field(name string) (ent.Value, bool) {
 		return m.Password()
 	case proxy.FieldStatus:
 		return m.Status()
+	case proxy.FieldUsedAccountCount:
+		return m.UsedAccountCount()
 	}
 	return nil, false
 }
@@ -29682,6 +29745,8 @@ func (m *ProxyMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldPassword(ctx)
 	case proxy.FieldStatus:
 		return m.OldStatus(ctx)
+	case proxy.FieldUsedAccountCount:
+		return m.OldUsedAccountCount(ctx)
 	}
 	return nil, fmt.Errorf("unknown Proxy field %s", name)
 }
@@ -29761,6 +29826,13 @@ func (m *ProxyMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetStatus(v)
 		return nil
+	case proxy.FieldUsedAccountCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsedAccountCount(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Proxy field %s", name)
 }
@@ -29772,6 +29844,9 @@ func (m *ProxyMutation) AddedFields() []string {
 	if m.addport != nil {
 		fields = append(fields, proxy.FieldPort)
 	}
+	if m.addused_account_count != nil {
+		fields = append(fields, proxy.FieldUsedAccountCount)
+	}
 	return fields
 }
 
@@ -29782,6 +29857,8 @@ func (m *ProxyMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case proxy.FieldPort:
 		return m.AddedPort()
+	case proxy.FieldUsedAccountCount:
+		return m.AddedUsedAccountCount()
 	}
 	return nil, false
 }
@@ -29797,6 +29874,13 @@ func (m *ProxyMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddPort(v)
+		return nil
+	case proxy.FieldUsedAccountCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUsedAccountCount(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Proxy numeric field %s", name)
@@ -29875,6 +29959,9 @@ func (m *ProxyMutation) ResetField(name string) error {
 		return nil
 	case proxy.FieldStatus:
 		m.ResetStatus()
+		return nil
+	case proxy.FieldUsedAccountCount:
+		m.ResetUsedAccountCount()
 		return nil
 	}
 	return fmt.Errorf("unknown Proxy field %s", name)

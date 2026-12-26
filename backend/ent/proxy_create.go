@@ -131,6 +131,20 @@ func (_c *ProxyCreate) SetNillableStatus(v *string) *ProxyCreate {
 	return _c
 }
 
+// SetUsedAccountCount sets the "used_account_count" field.
+func (_c *ProxyCreate) SetUsedAccountCount(v int64) *ProxyCreate {
+	_c.mutation.SetUsedAccountCount(v)
+	return _c
+}
+
+// SetNillableUsedAccountCount sets the "used_account_count" field if the given value is not nil.
+func (_c *ProxyCreate) SetNillableUsedAccountCount(v *int64) *ProxyCreate {
+	if v != nil {
+		_c.SetUsedAccountCount(*v)
+	}
+	return _c
+}
+
 // AddAccountIDs adds the "accounts" edge to the Account entity by IDs.
 func (_c *ProxyCreate) AddAccountIDs(ids ...int64) *ProxyCreate {
 	_c.mutation.AddAccountIDs(ids...)
@@ -201,6 +215,10 @@ func (_c *ProxyCreate) defaults() error {
 		v := proxy.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.UsedAccountCount(); !ok {
+		v := proxy.DefaultUsedAccountCount
+		_c.mutation.SetUsedAccountCount(v)
+	}
 	return nil
 }
 
@@ -256,6 +274,9 @@ func (_c *ProxyCreate) check() error {
 		if err := proxy.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Proxy.status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.UsedAccountCount(); !ok {
+		return &ValidationError{Name: "used_account_count", err: errors.New(`ent: missing required field "Proxy.used_account_count"`)}
 	}
 	return nil
 }
@@ -323,6 +344,10 @@ func (_c *ProxyCreate) createSpec() (*Proxy, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(proxy.FieldStatus, field.TypeString, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.UsedAccountCount(); ok {
+		_spec.SetField(proxy.FieldUsedAccountCount, field.TypeInt64, value)
+		_node.UsedAccountCount = value
 	}
 	if nodes := _c.mutation.AccountsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -524,6 +549,24 @@ func (u *ProxyUpsert) UpdateStatus() *ProxyUpsert {
 	return u
 }
 
+// SetUsedAccountCount sets the "used_account_count" field.
+func (u *ProxyUpsert) SetUsedAccountCount(v int64) *ProxyUpsert {
+	u.Set(proxy.FieldUsedAccountCount, v)
+	return u
+}
+
+// UpdateUsedAccountCount sets the "used_account_count" field to the value that was provided on create.
+func (u *ProxyUpsert) UpdateUsedAccountCount() *ProxyUpsert {
+	u.SetExcluded(proxy.FieldUsedAccountCount)
+	return u
+}
+
+// AddUsedAccountCount adds v to the "used_account_count" field.
+func (u *ProxyUpsert) AddUsedAccountCount(v int64) *ProxyUpsert {
+	u.Add(proxy.FieldUsedAccountCount, v)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -720,6 +763,27 @@ func (u *ProxyUpsertOne) SetStatus(v string) *ProxyUpsertOne {
 func (u *ProxyUpsertOne) UpdateStatus() *ProxyUpsertOne {
 	return u.Update(func(s *ProxyUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetUsedAccountCount sets the "used_account_count" field.
+func (u *ProxyUpsertOne) SetUsedAccountCount(v int64) *ProxyUpsertOne {
+	return u.Update(func(s *ProxyUpsert) {
+		s.SetUsedAccountCount(v)
+	})
+}
+
+// AddUsedAccountCount adds v to the "used_account_count" field.
+func (u *ProxyUpsertOne) AddUsedAccountCount(v int64) *ProxyUpsertOne {
+	return u.Update(func(s *ProxyUpsert) {
+		s.AddUsedAccountCount(v)
+	})
+}
+
+// UpdateUsedAccountCount sets the "used_account_count" field to the value that was provided on create.
+func (u *ProxyUpsertOne) UpdateUsedAccountCount() *ProxyUpsertOne {
+	return u.Update(func(s *ProxyUpsert) {
+		s.UpdateUsedAccountCount()
 	})
 }
 
@@ -1085,6 +1149,27 @@ func (u *ProxyUpsertBulk) SetStatus(v string) *ProxyUpsertBulk {
 func (u *ProxyUpsertBulk) UpdateStatus() *ProxyUpsertBulk {
 	return u.Update(func(s *ProxyUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetUsedAccountCount sets the "used_account_count" field.
+func (u *ProxyUpsertBulk) SetUsedAccountCount(v int64) *ProxyUpsertBulk {
+	return u.Update(func(s *ProxyUpsert) {
+		s.SetUsedAccountCount(v)
+	})
+}
+
+// AddUsedAccountCount adds v to the "used_account_count" field.
+func (u *ProxyUpsertBulk) AddUsedAccountCount(v int64) *ProxyUpsertBulk {
+	return u.Update(func(s *ProxyUpsert) {
+		s.AddUsedAccountCount(v)
+	})
+}
+
+// UpdateUsedAccountCount sets the "used_account_count" field to the value that was provided on create.
+func (u *ProxyUpsertBulk) UpdateUsedAccountCount() *ProxyUpsertBulk {
+	return u.Update(func(s *ProxyUpsert) {
+		s.UpdateUsedAccountCount()
 	})
 }
 

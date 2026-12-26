@@ -639,7 +639,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	var assignedSystemProxyID int64
 	if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
 		keyChanged := s.supplierAccountKeyChanged(input.existingAccount, input.SupplierAccountInput)
-		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), input.Platform, input.existingAccount, nil, keyChanged)
+		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), input.existingAccount, nil, keyChanged)
 		if pickErr != nil {
 			return nil, pickErr
 		}
@@ -752,7 +752,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 			return nil, err
 		}
 	} else if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
-		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, input.Platform, nil, assignedProxyID, false)
+		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, nil, assignedProxyID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -848,6 +848,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		return nil, err
 	}
 	keyChanged := s.supplierAccountKeyChanged(account, input)
+	account.ProxyKeyReplaced = keyChanged
 	if renew {
 		if input.requireReview {
 			// Renewing a conditional grant can change eligibility. Park it in the
@@ -877,7 +878,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 					account.Proxy = nil
 				}
 			} else {
-				pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, input.Platform, account, assignedProxyID, keyChanged)
+				pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID, keyChanged)
 				if err != nil {
 					return nil, err
 				}
@@ -926,7 +927,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 			account.ProxyID = nil
 			account.Proxy = nil
 		} else {
-			pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, input.Platform, account, assignedProxyID, keyChanged)
+			pid, pEntity, err := s.resolveSupplierSystemProxy(ctx, account, assignedProxyID, keyChanged)
 			if err != nil {
 				return nil, err
 			}

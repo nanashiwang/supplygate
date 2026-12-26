@@ -50,7 +50,7 @@ func (s *AntigravityOAuthService) GenerateAuthURL(ctx context.Context, proxyID *
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAntigravity, proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err != nil {
 			if *proxyID == ProxyIDAuto {
 				return nil, err
@@ -119,7 +119,7 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 	// 确定代理 URL
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAntigravity, input.ProxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
 		if err == nil {
 			if proxy != nil {
 				proxyURL = proxy.URL()
@@ -230,7 +230,7 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 func (s *AntigravityOAuthService) ValidateRefreshToken(ctx context.Context, refreshToken string, proxyID *int64) (*AntigravityTokenInfo, error) {
 	var proxyURL string
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, PlatformAntigravity, proxyID)
+		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
 		if err != nil {
 			if *proxyID == ProxyIDAuto {
 				return nil, err

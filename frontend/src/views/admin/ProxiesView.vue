@@ -208,21 +208,40 @@
           </template>
 
           <template #cell-account_count="{ row, value }">
-            <button
-              v-if="(value || 0) > 0"
-              type="button"
-              class="inline-flex items-center rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-primary-700 hover:bg-gray-200 dark:bg-dark-600 dark:text-primary-300 dark:hover:bg-dark-500"
-              :title="formatPlatformAccountCounts(row.platform_account_counts)"
-              @click="openAccountsModal(row)"
-            >
-              {{ t('admin.groups.accountsCount', { count: value || 0 }) }}
-            </button>
-            <span
-              v-else
-              class="inline-flex items-center rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800 dark:bg-dark-600 dark:text-gray-300"
-            >
-              {{ t('admin.groups.accountsCount', { count: 0 }) }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-if="(value || 0) > 0"
+                type="button"
+                class="inline-flex items-center rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-primary-700 hover:bg-gray-200 dark:bg-dark-600 dark:text-primary-300 dark:hover:bg-dark-500"
+                :title="formatPlatformAccountCounts(row.platform_account_counts)"
+                @click="openAccountsModal(row)"
+              >
+                {{ t('admin.groups.accountsCount', { count: value || 0 }) }}
+              </button>
+              <span
+                v-else
+                class="inline-flex items-center rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800 dark:bg-dark-600 dark:text-gray-300"
+              >
+                {{ t('admin.groups.accountsCount', { count: 0 }) }}
+              </span>
+              <span
+                v-if="!isSupplierScopedProxyName(row.name) && typeof row.used_account_count === 'number'"
+                class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
+                :class="
+                  row.used_account_count >= 3
+                    ? row.status === 'active'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+                      : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-dark-600 dark:text-slate-300'
+                "
+                :title="t('admin.proxies.lifetimeHint')"
+              >
+                {{ t('admin.proxies.lifetimeUsed', { used: row.used_account_count, limit: 3 }) }}
+                <template v-if="row.used_account_count >= 3">
+                  · {{ row.status === 'active' ? t('admin.proxies.lifetimeExhausted') : t('admin.proxies.lifetimeRetired') }}
+                </template>
+              </span>
+            </div>
           </template>
 
           <template #cell-latency="{ row }">
@@ -1412,7 +1431,7 @@ const formatPlatformAccountCounts = (counts?: Record<string, number>): string | 
     .filter(([, count]) => count > 0)
     .sort(([a], [b]) => a.localeCompare(b))
   if (entries.length === 0) return undefined
-  return entries.map(([platform, count]) => `${platform}: ${count}/3`).join(' · ')
+  return entries.map(([platform, count]) => `${platform}: ${count}`).join(' · ')
 }
 
 const formatLocation = (proxy: Proxy) => {

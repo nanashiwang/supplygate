@@ -252,11 +252,11 @@ func isSupplierOwnedProxy(account *Account) bool {
 
 // resolveSupplierSystemProxy picks or preserves an active healthy platform
 // system proxy for supplier accounts submitted in "system" mode, enforcing the
-// per-platform cap (MaxSystemProxyBindingsPerPlatform) without falling back to direct.
+// global lifetime cap (MaxSystemProxyLifetimeUses = 3) without falling back to direct.
 // When keyChanged is true, the old system proxy binding is released and a fresh
-// proxy (preferring a different IP) is selected.
+// proxy (preferring a different IP below the lifetime cap) is selected.
 // Gemini project OAuth supplies stay direct (ProxyID == nil) by design.
-func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platform string, existing *Account, hintedProxyID *int64, keyChanged bool) (*int64, *Proxy, error) {
+func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, existing *Account, hintedProxyID *int64, keyChanged bool) (*int64, *Proxy, error) {
 	if s == nil || s.proxyRepo == nil {
 		return nil, nil, nil
 	}
@@ -271,6 +271,8 @@ func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platfo
 	if !keyChanged {
 		if hintedProxyID != nil && *hintedProxyID > 0 {
 			if existingSysProxyID != nil && *existingSysProxyID == *hintedProxyID {
+				// Same-key renewal on its currently bound proxy: allow continuing even
+				// if the proxy already reached 3 lifetime uses (no new slot consumed).
 				if p, ok, err := pool.IsHealthySystemProxy(ctx, *hintedProxyID); err != nil {
 					return nil, nil, err
 				} else if ok && p != nil {
@@ -278,7 +280,7 @@ func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platfo
 					return &id, p, nil
 				}
 			} else {
-				if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID, platform, 0); err != nil {
+				if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID); err != nil {
 					return nil, nil, err
 				} else if ok && p != nil {
 					id := p.ID
@@ -294,25 +296,21 @@ func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platfo
 				return &id, p, nil
 			}
 		}
-		picked, err := pool.PickOneForPlatform(ctx, platform)
+		picked, err := pool.PickOne(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
 		if picked == nil {
-			return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
+			return nil, nil, newSupplierNoAvailableSystemProxyError()
 		}
 		id := picked.ID
 		return &id, picked, nil
 	}
 
 	// Key changed on an existing account: release the previous binding and pick
-	// a fresh proxy (preferring a different IP first, never exceeding the cap).
+	// a proxy with remaining lifetime quota (< 3), preferring a different IP first.
 	if hintedProxyID != nil && *hintedProxyID > 0 {
-		released := int64(0)
-		if existingSysProxyID != nil && *existingSysProxyID == *hintedProxyID {
-			released = 1
-		}
-		if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID, platform, released); err != nil {
+		if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID); err != nil {
 			return nil, nil, err
 		} else if ok && p != nil {
 			id := p.ID
@@ -321,28 +319,20 @@ func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platfo
 	}
 
 	if existingSysProxyID != nil {
-		if picked, err := pool.PickOneForPlatform(ctx, platform, *existingSysProxyID); err != nil {
+		if picked, err := pool.PickOne(ctx, *existingSysProxyID); err != nil {
 			return nil, nil, err
 		} else if picked != nil {
 			id := picked.ID
 			return &id, picked, nil
 		}
-		releasedCounts := map[int64]int64{*existingSysProxyID: 1}
-		if picked, err := pool.PickOneForPlatformWithReleased(ctx, platform, releasedCounts); err != nil {
-			return nil, nil, err
-		} else if picked != nil {
-			id := picked.ID
-			return &id, picked, nil
-		}
-		return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
 	}
 
-	picked, err := pool.PickOneForPlatform(ctx, platform)
+	picked, err := pool.PickOne(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	if picked == nil {
-		return nil, nil, newSupplierNoAvailableSystemProxyError(platform)
+		return nil, nil, newSupplierNoAvailableSystemProxyError()
 	}
 	id := picked.ID
 	return &id, picked, nil

@@ -136,13 +136,13 @@ func TestSystemProxyPool_FiltersAndBalances(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 1, Name: "供号#99 · socks5://9.9.9.9:1080", Protocol: "socks5", Host: "9.9.9.9", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 2, Name: "inactive-node", Protocol: "socks5", Host: "2.2.2.2", Port: 1080, Status: StatusDisabled}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 3, Name: "failed-node", Protocol: "socks5", Host: "3.3.3.3", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 4, Name: "us-busy", Protocol: "socks5", Host: "4.4.4.4", Port: 1080, Status: StatusActive}, AccountCount: 2, PlatformAccountCounts: map[string]int64{"openai": 2}},
-			{Proxy: Proxy{ID: 5, Name: "us-fast", Protocol: "socks5", Host: "5.5.5.5", Port: 1080, Status: StatusActive}, AccountCount: 1, PlatformAccountCounts: map[string]int64{"openai": 1}},
-			{Proxy: Proxy{ID: 6, Name: "us-slow", Protocol: "socks5", Host: "6.6.6.6", Port: 1080, Status: StatusActive}, AccountCount: 1, PlatformAccountCounts: map[string]int64{"openai": 1}},
-			{Proxy: Proxy{ID: 7, Name: "us-unprobed", Protocol: "socks5", Host: "7.7.7.7", Port: 1080, Status: StatusActive}, AccountCount: 1, PlatformAccountCounts: map[string]int64{"openai": 1}},
+			{Proxy: Proxy{ID: 1, Name: "供号#99 · socks5://9.9.9.9:1080", Protocol: "socks5", Host: "9.9.9.9", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 2, Name: "inactive-node", Protocol: "socks5", Host: "2.2.2.2", Port: 1080, Status: StatusDisabled, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 3, Name: "failed-node", Protocol: "socks5", Host: "3.3.3.3", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 4, Name: "us-busy", Protocol: "socks5", Host: "4.4.4.4", Port: 1080, Status: StatusActive, UsedAccountCount: 2}, AccountCount: 2},
+			{Proxy: Proxy{ID: 5, Name: "us-fast", Protocol: "socks5", Host: "5.5.5.5", Port: 1080, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1},
+			{Proxy: Proxy{ID: 6, Name: "us-slow", Protocol: "socks5", Host: "6.6.6.6", Port: 1080, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1},
+			{Proxy: Proxy{ID: 7, Name: "us-unprobed", Protocol: "socks5", Host: "7.7.7.7", Port: 1080, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1},
 		},
 	}
 	cache := &stubProxyLatencyCache{
@@ -158,21 +158,21 @@ func TestSystemProxyPool_FiltersAndBalances(t *testing.T) {
 	now := time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC)
 	pool.nowFn = func() time.Time { return now }
 
-	// Rapid consecutive PickOneForPlatform calls spread across eligible proxies without colliding,
-	// respecting health (5 before 6 before unprobed 7, then 4 which already has 2 accounts).
+	// Rapid consecutive PickOne calls spread across eligible proxies without colliding,
+	// respecting health (5 before 6 before unprobed 7, then 4 which already has 2 uses).
 	gotIDs := make([]int64, 0, 4)
 	for i := 0; i < 4; i++ {
-		p, err := pool.PickOneForPlatform(ctx, PlatformOpenAI)
+		p, err := pool.PickOne(ctx)
 		require.NoError(t, err)
 		require.NotNil(t, p)
 		gotIDs = append(gotIDs, p.ID)
 	}
 	require.Equal(t, []int64{5, 6, 7, 4}, gotIDs)
 
-	// After reservations expire, PickMany balances across existing DB counts under the cap of 3.
-	// Remaining openai slots: proxy 4 (1), 5 (2), 6 (2), 7 (2) => 7 slots total.
+	// After reservations expire, PickMany balances across existing DB lifetime usage under cap 3.
+	// Remaining lifetime slots: proxy 4 (1), 5 (2), 6 (2), 7 (2) => 7 slots total.
 	now = now.Add(10 * time.Second)
-	picked, err := pool.PickManyForPlatformWithReleased(ctx, PlatformOpenAI, 5, nil)
+	picked, err := pool.PickMany(ctx, 5)
 	require.NoError(t, err)
 	require.Len(t, picked, 5)
 	counts := map[int64]int{}
@@ -188,53 +188,41 @@ func TestSystemProxyPool_FiltersAndBalances(t *testing.T) {
 	require.Equal(t, 1, counts[4])
 }
 
-func TestSystemProxyPool_PerPlatformCapOfThree(t *testing.T) {
+func TestSystemProxyPool_GlobalLifetimeCapOfThree(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{
-				Proxy:                 Proxy{ID: 10, Name: "us-1", Protocol: "socks5", Host: "10.0.0.1", Port: 1080, Status: StatusActive},
-				AccountCount:          3,
-				PlatformAccountCounts: map[string]int64{"openai": 3},
-			},
+			// Already used by 3 accounts historically (even with 0 active right now!) -> contaminated, skipped.
+			{Proxy: Proxy{ID: 10, Name: "us-contaminated", Protocol: "socks5", Host: "10.0.0.1", Port: 1080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 0},
+			// Used by 1 account historically (0 active right now) -> 2 remaining lifetime slots.
+			{Proxy: Proxy{ID: 11, Name: "us-clean", Protocol: "socks5", Host: "10.0.0.2", Port: 1080, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 0},
 		},
 	}
 	pool := NewSystemProxyPool(repo, nil)
-	now := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 26, 11, 0, 0, 0, time.UTC)
 	pool.nowFn = func() time.Time { return now }
 
-	// OpenAI already at 3/3 -> rejected for OpenAI.
-	p, err := pool.PickOneForPlatform(ctx, PlatformOpenAI)
-	require.NoError(t, err)
-	require.Nil(t, p)
-
-	// Anthropic is independent: can bind up to 3 accounts on the exact same proxy.
-	for i := 0; i < 3; i++ {
-		ap, pickErr := pool.PickOneForPlatform(ctx, PlatformAnthropic)
-		require.NoError(t, pickErr)
-		require.NotNil(t, ap)
-		require.Equal(t, int64(10), ap.ID)
-	}
-	// 4th Anthropic concurrent allocation hits the cap via per-platform reservations.
-	ap4, err := pool.PickOneForPlatform(ctx, PlatformAnthropic)
-	require.NoError(t, err)
-	require.Nil(t, ap4)
-
-	// Gemini is still free (0/3).
-	gp, err := pool.PickOneForPlatform(ctx, PlatformGemini)
-	require.NoError(t, err)
-	require.NotNil(t, gp)
-	require.Equal(t, int64(10), gp.ID)
-
-	// Failed PickMany beyond remaining capacity (asking for 3 Gemini when only 2 left) returns nil
-	// and does NOT consume reservations, so requesting 2 immediately still succeeds.
-	tooMany, err := pool.PickManyForPlatformWithReleased(ctx, PlatformGemini, 3, nil)
+	// Failed PickMany asking for 3 when only 2 lifetime slots remain returns nil AND
+	// must NOT pollute reservations, so subsequent PickMany(2) still succeeds.
+	tooMany, err := pool.PickMany(ctx, 3)
 	require.NoError(t, err)
 	require.Nil(t, tooMany)
 
-	exactTwo, err := pool.PickManyForPlatformWithReleased(ctx, PlatformGemini, 2, nil)
+	// Two consecutive PickOne calls succeed on proxy 11 (used: 1 -> 2 -> 3), never picking contaminated proxy 10.
+	p1, err := pool.PickOne(ctx)
 	require.NoError(t, err)
-	require.Len(t, exactTwo, 2)
+	require.NotNil(t, p1)
+	require.Equal(t, int64(11), p1.ID)
+
+	p2, err := pool.PickOne(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, p2)
+	require.Equal(t, int64(11), p2.ID)
+
+	// 3rd call hits the global lifetime cap (3/3) and returns nil.
+	p3, err := pool.PickOne(ctx)
+	require.NoError(t, err)
+	require.Nil(t, p3)
 }
 
 func TestSystemProxyPool_ReturnsNilWhenNoEligibleProxies(t *testing.T) {
@@ -256,13 +244,13 @@ func TestSystemProxyPool_ReturnsNilWhenNoEligibleProxies(t *testing.T) {
 	require.Nil(t, p)
 }
 
-func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T) {
+func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *testing.T) {
 	ctx := context.Background()
 	proxyRepo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 11, Name: "sys-2", Protocol: "socks5", Host: "10.10.10.2", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 12, Name: "供号#7 · socks5://8.8.8.8:1080", Protocol: "socks5", Host: "8.8.8.8", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
+			{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 11, Name: "sys-2", Protocol: "socks5", Host: "10.10.10.2", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 12, Name: "供号#7 · socks5://8.8.8.8:1080", Protocol: "socks5", Host: "8.8.8.8", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
 		},
 	}
 	accountRepo := &recordingAccountRepoForProxyAuto{}
@@ -344,8 +332,8 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	require.Equal(t, StatusActive, reenabled.Status)
 	require.NotNil(t, reenabled.ProxyID)
 
-	// 7. Replacing API Key on an active account releases old proxy 10 and rotates to 11
-	//    even when the form leaves proxy_id=10 untouched.
+	// 7. Replacing API Key on an active account releases old proxy 10, sets ProxyKeyReplaced,
+	//    and rotates to 11 even when the form leaves proxy_id=10 untouched.
 	accountRepo.getByIDAccounts[1] = &Account{
 		ID: 1, Name: "acc-1", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-old"}, ProxyID: int64Ptr(10), Status: StatusActive,
@@ -355,23 +343,23 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 		ProxyID:     int64Ptr(10),
 	})
 	require.NoError(t, err)
+	require.True(t, rotatedByKey.ProxyKeyReplaced)
 	require.NotNil(t, rotatedByKey.ProxyID)
 	require.Equal(t, int64(11), *rotatedByKey.ProxyID)
 
-	// 8. Pool full for OpenAI (both proxies at 3/3):
-	//    - Auto-match on CreateAccount / UpdateAccount / BulkUpdateAccounts MUST fail (never fall back to direct).
-	//    - Manual proxy override (>3) on CreateAccount and UpdateAccount MUST succeed.
-	//    - Auto-match for Anthropic on the same proxies MUST succeed.
-	fullPoolRepo := &stubSystemProxyRepo{
+	// 8. Pool exhausted (UsedAccountCount == 3 even with AccountCount == 1):
+	//    - Auto-match MUST fail for BOTH OpenAI AND Anthropic (global cross-platform lifetime cap).
+	//    - Manual proxy override (>3) on CreateAccount and UpdateAccount MUST still succeed.
+	exhaustedPoolRepo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive}, AccountCount: 3, PlatformAccountCounts: map[string]int64{"openai": 3}},
+			{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 1},
 		},
 	}
-	fullSvc := &adminServiceImpl{
+	exhaustedSvc := &adminServiceImpl{
 		accountRepo: accountRepo,
-		proxyRepo:   fullPoolRepo,
+		proxyRepo:   exhaustedPoolRepo,
 	}
-	_, err = fullSvc.CreateAccount(ctx, &CreateAccountInput{
+	_, err = exhaustedSvc.CreateAccount(ctx, &CreateAccountInput{
 		Name:                 "openai-auto-blocked",
 		Platform:             PlatformOpenAI,
 		Type:                 AccountTypeAPIKey,
@@ -380,7 +368,28 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	})
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 
-	manualAcc, err := fullSvc.CreateAccount(ctx, &CreateAccountInput{
+	_, err = exhaustedSvc.CreateAccount(ctx, &CreateAccountInput{
+		Name:                 "claude-also-blocked",
+		Platform:             PlatformAnthropic,
+		Type:                 AccountTypeAPIKey,
+		Credentials:          map[string]any{"api_key": "sk-ant"},
+		SkipDefaultGroupBind: true,
+	})
+	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
+
+	// Replacing Key when the only proxy is already at 3/3 lifetime uses MUST fail (never reuses polluted IP).
+	accountRepo.getByIDAccounts[1] = &Account{
+		ID: 1, Name: "acc-1", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "sk-old"}, ProxyID: int64Ptr(10), Status: StatusActive,
+	}
+	_, err = exhaustedSvc.UpdateAccount(ctx, 1, &UpdateAccountInput{
+		Credentials: map[string]any{"api_key": "sk-new"},
+		ProxyID:     int64Ptr(10),
+	})
+	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
+
+	// Manual override is allowed even beyond 3 lifetime uses.
+	manualAcc, err := exhaustedSvc.CreateAccount(ctx, &CreateAccountInput{
 		Name:                 "openai-manual-override",
 		Platform:             PlatformOpenAI,
 		Type:                 AccountTypeAPIKey,
@@ -392,22 +401,11 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	require.NotNil(t, manualAcc.ProxyID)
 	require.Equal(t, int64(10), *manualAcc.ProxyID)
 
-	claudeAcc, err := fullSvc.CreateAccount(ctx, &CreateAccountInput{
-		Name:                 "claude-independent-cap",
-		Platform:             PlatformAnthropic,
-		Type:                 AccountTypeAPIKey,
-		Credentials:          map[string]any{"api_key": "sk-ant"},
-		SkipDefaultGroupBind: true,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, claudeAcc.ProxyID)
-	require.Equal(t, int64(10), *claudeAcc.ProxyID)
-
 	accountRepo.getByIDAccounts[2] = &Account{
 		ID: 2, Name: "acc-2", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-2"}, ProxyID: nil, Status: StatusActive,
 	}
-	manualUpdated, err := fullSvc.UpdateAccount(ctx, 2, &UpdateAccountInput{ProxyID: int64Ptr(10)})
+	manualUpdated, err := exhaustedSvc.UpdateAccount(ctx, 2, &UpdateAccountInput{ProxyID: int64Ptr(10)})
 	require.NoError(t, err)
 	require.NotNil(t, manualUpdated.ProxyID)
 	require.Equal(t, int64(10), *manualUpdated.ProxyID)
@@ -424,11 +422,11 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	require.Equal(t, ProxyIDClear, *accountRepo.bulkCalls[0].proxyID)
 
 	// 10. BulkUpdateAccounts with ProxyIDAuto balances assignable accounts across proxies
-	//     per platform and refuses to bind proxies onto Gemini supplier OAuth projects.
+	//     and refuses to bind proxies onto Gemini supplier OAuth projects.
 	supplierID := int64(5)
 	accountRepo.getByIDsAccounts = []*Account{
 		{ID: 101, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
-		{ID: 102, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
+		{ID: 102, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive},
 		{
 			ID:             103,
 			OwnerType:      AccountOwnerTypeSupplier,
@@ -473,18 +471,18 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	require.NotEqual(t, assignedByAcc[101], assignedByAcc[102])
 	require.NotContains(t, assignedByAcc, int64(103))
 
-	// 11. BulkUpdateAccounts exceeding 3-per-platform cap fails cleanly before writing.
+	// 11. BulkUpdateAccounts exceeding global lifetime cap of 3 across mixed platforms fails before writing.
 	accountRepo.getByIDsAccounts = []*Account{
 		{ID: 201, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
-		{ID: 202, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
-		{ID: 203, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
+		{ID: 202, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive},
+		{ID: 203, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive},
 		{ID: 204, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
 	}
 	oneProxySvc := &adminServiceImpl{
 		accountRepo: accountRepo,
 		proxyRepo: &stubSystemProxyRepo{
 			proxies: []ProxyWithAccountCount{
-				{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
+				{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
 			},
 		},
 	}
@@ -510,13 +508,13 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_CapAndRelease(t *testing.T
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 }
 
-func TestSupplierService_ResolveSystemProxy_CapKeyRotationAndNoFallback(t *testing.T) {
+func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	proxyRepo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 20, Name: "供号#12 · http://1.1.1.1:8080", Protocol: "http", Host: "1.1.1.1", Port: 8080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 21, Name: "sys-a", Protocol: "socks5", Host: "21.21.21.21", Port: 1080, Status: StatusActive}, AccountCount: 0, PlatformAccountCounts: map[string]int64{}},
-			{Proxy: Proxy{ID: 22, Name: "sys-b", Protocol: "socks5", Host: "22.22.22.22", Port: 1080, Status: StatusActive}, AccountCount: 1, PlatformAccountCounts: map[string]int64{"openai": 1}},
+			{Proxy: Proxy{ID: 20, Name: "供号#12 · http://1.1.1.1:8080", Protocol: "http", Host: "1.1.1.1", Port: 8080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 21, Name: "sys-a", Protocol: "socks5", Host: "21.21.21.21", Port: 1080, Status: StatusActive, UsedAccountCount: 0}, AccountCount: 0},
+			{Proxy: Proxy{ID: 22, Name: "sys-b", Protocol: "socks5", Host: "22.22.22.22", Port: 1080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 1},
 		},
 	}
 	cache := &stubProxyLatencyCache{
@@ -528,57 +526,53 @@ func TestSupplierService_ResolveSystemProxy_CapKeyRotationAndNoFallback(t *testi
 	svc := NewSupplierService(nil, nil, nil, proxyRepo, nil, nil)
 	svc.SetProxyLatencyCache(cache)
 
-	// 1. Fresh system supply picks least-loaded healthy system proxy (21), ignoring supplier proxy (20).
-	pid, proxyEntity, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, nil, nil, false)
+	// 1. Fresh system supply picks proxy 21 (0/3), ignoring supplier proxy (20) and exhausted proxy (22 at 3/3).
+	pid, proxyEntity, err := svc.resolveSupplierSystemProxy(ctx, nil, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, pid)
 	require.Equal(t, int64(21), *pid)
 	require.Equal(t, "sys-a", proxyEntity.Name)
 
-	// 2. Renewal with SAME key preserves existing healthy system proxy (22).
+	// 2. Renewal with SAME key preserves existing healthy system proxy (22) EVEN THOUGH proxy 22
+	//    is already at 3/3 lifetime uses (active accounts continue running until released).
 	existing := &Account{
 		ID:       88,
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
 		ProxyID:  int64Ptr(22),
-		Proxy:    &Proxy{ID: 22, Name: "sys-b", Protocol: "socks5", Host: "22.22.22.22", Port: 1080, Status: StatusActive},
+		Proxy:    &Proxy{ID: 22, Name: "sys-b", Protocol: "socks5", Host: "22.22.22.22", Port: 1080, Status: StatusActive, UsedAccountCount: 3},
 		Extra:    map[string]any{"supply_proxy_mode": SupplyProxyModeSystem},
 	}
-	keptID, keptProxy, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, false)
+	keptID, keptProxy, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, keptID)
 	require.Equal(t, int64(22), *keptID)
 	require.Equal(t, "sys-b", keptProxy.Name)
 
-	// 3. Renewal with CHANGED key releases proxy 22 and rotates to proxy 21.
-	rotatedID, rotatedProxy, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, true)
+	// 3. Renewal with CHANGED key releases exhausted proxy 22 and rotates to clean proxy 21.
+	rotatedID, rotatedProxy, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, true)
 	require.NoError(t, err)
 	require.NotNil(t, rotatedID)
 	require.Equal(t, int64(21), *rotatedID)
 	require.Equal(t, "sys-a", rotatedProxy.Name)
 
-	// 4. If the existing system proxy becomes unhealthy, same-key renewal selects a healthy replacement.
+	// 4. If the existing system proxy becomes unhealthy, same-key renewal selects a healthy clean replacement.
 	cache.data[22] = &ProxyLatencyInfo{Success: false, Message: "timeout"}
-	reassignedID, _, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, false)
+	reassignedID, _, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, reassignedID)
 	require.Equal(t, int64(21), *reassignedID)
 
-	// 5. When all system proxies reach 3/3 on OpenAI, fresh supplier submission returns NO_AVAILABLE_SYSTEM_PROXY
-	//    instead of falling back to direct; Anthropic on the same proxies still succeeds.
-	fullRepo := &stubSystemProxyRepo{
+	// 5. When all system proxies reach 3/3 lifetime uses (even with 0 active bindings),
+	//    fresh supplier submission returns NO_AVAILABLE_SYSTEM_PROXY for ANY platform (no fallback to direct).
+	exhaustedRepo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 21, Name: "sys-a", Protocol: "socks5", Host: "21.21.21.21", Port: 1080, Status: StatusActive}, AccountCount: 3, PlatformAccountCounts: map[string]int64{"openai": 3}},
+			{Proxy: Proxy{ID: 21, Name: "sys-a", Protocol: "socks5", Host: "21.21.21.21", Port: 1080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 0},
 		},
 	}
-	fullSvc := NewSupplierService(nil, nil, nil, fullRepo, nil, nil)
-	_, _, err = fullSvc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, nil, nil, false)
+	exhaustedSvc := NewSupplierService(nil, nil, nil, exhaustedRepo, nil, nil)
+	_, _, err = exhaustedSvc.resolveSupplierSystemProxy(ctx, nil, nil, false)
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
-
-	antID, _, err := fullSvc.resolveSupplierSystemProxy(ctx, PlatformAnthropic, nil, nil, false)
-	require.NoError(t, err)
-	require.NotNil(t, antID)
-	require.Equal(t, int64(21), *antID)
 
 	// 6. Sealed SupplyVault key change detection works even when the existing account is expired.
 	vault := &SupplyVault{Encryptor: noopBase64Encryptor{}}
@@ -631,34 +625,29 @@ func TestSupplierService_ResolveSystemProxy_CapKeyRotationAndNoFallback(t *testi
 	require.Equal(t, int64(21), *parsedAssignedProxyID)
 }
 
-func TestResolveOAuthProxy_PlatformCapAndManualOverride(t *testing.T) {
+func TestResolveOAuthProxy_LifetimeCapAndManualOverride(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
-			{Proxy: Proxy{ID: 30, Name: "sys-oauth", Protocol: "http", Host: "30.30.30.30", Port: 8080, Status: StatusActive}, AccountCount: 3, PlatformAccountCounts: map[string]int64{"openai": 3}},
+			{Proxy: Proxy{ID: 30, Name: "sys-oauth", Protocol: "http", Host: "30.30.30.30", Port: 8080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 0},
 		},
 	}
 
-	p, err := resolveOAuthProxy(ctx, repo, PlatformOpenAI, nil)
+	p, err := resolveOAuthProxy(ctx, repo, nil)
 	require.NoError(t, err)
 	require.Nil(t, p)
 
-	p, err = resolveOAuthProxy(ctx, repo, PlatformOpenAI, int64Ptr(ProxyIDClear))
+	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(ProxyIDClear))
 	require.NoError(t, err)
 	require.Nil(t, p)
 
-	// Auto-match blocked for OpenAI (3/3), succeeds for Anthropic (0/3).
-	p, err = resolveOAuthProxy(ctx, repo, PlatformOpenAI, int64Ptr(ProxyIDAuto))
+	// Auto-match blocked when the only proxy is at 3/3 lifetime uses.
+	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(ProxyIDAuto))
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 	require.Nil(t, p)
 
-	p, err = resolveOAuthProxy(ctx, repo, PlatformAnthropic, int64Ptr(ProxyIDAuto))
-	require.NoError(t, err)
-	require.NotNil(t, p)
-	require.Equal(t, int64(30), p.ID)
-
-	// Explicit manual selection allowed even when OpenAI is at 3/3.
-	p, err = resolveOAuthProxy(ctx, repo, PlatformOpenAI, int64Ptr(30))
+	// Explicit manual selection allowed even when proxy is at 3/3 lifetime uses.
+	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(30))
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Equal(t, int64(30), p.ID)

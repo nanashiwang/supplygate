@@ -105,6 +105,11 @@ func Status(v string) predicate.Proxy {
 	return predicate.Proxy(sql.FieldEQ(FieldStatus, v))
 }
 
+// UsedAccountCount applies equality check predicate on the "used_account_count" field. It's identical to UsedAccountCountEQ.
+func UsedAccountCount(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldEQ(FieldUsedAccountCount, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Proxy {
 	return predicate.Proxy(sql.FieldEQ(FieldCreatedAt, v))
@@ -683,6 +688,46 @@ func StatusEqualFold(v string) predicate.Proxy {
 // StatusContainsFold applies the ContainsFold predicate on the "status" field.
 func StatusContainsFold(v string) predicate.Proxy {
 	return predicate.Proxy(sql.FieldContainsFold(FieldStatus, v))
+}
+
+// UsedAccountCountEQ applies the EQ predicate on the "used_account_count" field.
+func UsedAccountCountEQ(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldEQ(FieldUsedAccountCount, v))
+}
+
+// UsedAccountCountNEQ applies the NEQ predicate on the "used_account_count" field.
+func UsedAccountCountNEQ(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldNEQ(FieldUsedAccountCount, v))
+}
+
+// UsedAccountCountIn applies the In predicate on the "used_account_count" field.
+func UsedAccountCountIn(vs ...int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldIn(FieldUsedAccountCount, vs...))
+}
+
+// UsedAccountCountNotIn applies the NotIn predicate on the "used_account_count" field.
+func UsedAccountCountNotIn(vs ...int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldNotIn(FieldUsedAccountCount, vs...))
+}
+
+// UsedAccountCountGT applies the GT predicate on the "used_account_count" field.
+func UsedAccountCountGT(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldGT(FieldUsedAccountCount, v))
+}
+
+// UsedAccountCountGTE applies the GTE predicate on the "used_account_count" field.
+func UsedAccountCountGTE(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldGTE(FieldUsedAccountCount, v))
+}
+
+// UsedAccountCountLT applies the LT predicate on the "used_account_count" field.
+func UsedAccountCountLT(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldLT(FieldUsedAccountCount, v))
+}
+
+// UsedAccountCountLTE applies the LTE predicate on the "used_account_count" field.
+func UsedAccountCountLTE(v int64) predicate.Proxy {
+	return predicate.Proxy(sql.FieldLTE(FieldUsedAccountCount, v))
 }
 
 // HasAccounts applies the HasEdge predicate on the "accounts" edge.

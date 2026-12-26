@@ -181,6 +181,11 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 	account.ID = created.ID
 	account.CreatedAt = created.CreatedAt
 	account.UpdatedAt = created.UpdatedAt
+	if account.ProxyID != nil && *account.ProxyID > 0 {
+		if err := recordProxyBindingUsage(ctx, r.sql, *account.ProxyID, 1); err != nil {
+			logger.LegacyPrintf("repository.account", "record proxy usage on account create failed: account=%d proxy=%d err=%v", account.ID, *account.ProxyID, err)
+		}
+	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(account.GroupIDs)); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue account create failed: account=%d err=%v", account.ID, err)
 	}
@@ -362,6 +367,8 @@ func (r *accountRepository) Update(ctx context.Context, account *service.Account
 		return nil
 	}
 
+	oldProxyID, _ := queryAccountProxyID(ctx, r.sql, account.ID)
+
 	builder := r.client.Account.UpdateOneID(account.ID).
 		SetName(account.Name).
 		SetNillableNotes(account.Notes).
@@ -500,6 +507,17 @@ func (r *accountRepository) Update(ctx context.Context, account *service.Account
 		return translatePersistenceError(err, service.ErrAccountNotFound, nil)
 	}
 	account.UpdatedAt = updated.UpdatedAt
+	newProxyID := account.ProxyID
+	if newProxyID != nil && *newProxyID > 0 && (oldProxyID == nil || *oldProxyID != *newProxyID || account.ProxyKeyReplaced) {
+		if err := recordProxyBindingUsage(ctx, r.sql, *newProxyID, 1); err != nil {
+			logger.LegacyPrintf("repository.account", "record proxy usage on account update failed: account=%d proxy=%d err=%v", account.ID, *newProxyID, err)
+		}
+	}
+	if oldProxyID != nil && *oldProxyID > 0 && (newProxyID == nil || *oldProxyID != *newProxyID) {
+		if err := retireExhaustedSystemProxyIfIdle(ctx, r.sql, *oldProxyID); err != nil {
+			logger.LegacyPrintf("repository.account", "retire exhausted proxy on account update failed: account=%d proxy=%d err=%v", account.ID, *oldProxyID, err)
+		}
+	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(account.GroupIDs)); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue account update failed: account=%d err=%v", account.ID, err)
 	}
@@ -577,6 +595,12 @@ func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplie
 			return service.ErrSupplierAccountDenied
 		}
 	} else {
+		if existingAcc, queryErr := txClient.Account.Query().Where(
+			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
+		).Only(ctx); queryErr == nil && existingAcc != nil && existingAcc.ProxyID != nil {
+			pid := *existingAcc.ProxyID
+			cleanupProxyID = &pid
+		}
 		// 管理员删除账号时同样显式释放代理绑定并停止调度，避免软删除记录保留代理引用。
 		if _, err := txClient.Account.Update().Where(
 			dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(),
@@ -611,6 +635,11 @@ func (r *accountRepository) deleteAccount(ctx context.Context, id int64, supplie
 					dbproxy.NameHasPrefix(prefix),
 				).Exec(ctx)
 			}
+		}
+	}
+	if cleanupProxyID != nil {
+		if err := retireExhaustedSystemProxyIfIdle(ctx, txClient, *cleanupProxyID); err != nil {
+			return err
 		}
 	}
 
@@ -1852,6 +1881,27 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 
 	setClauses = append(setClauses, "updated_at = NOW()")
 
+	trackProxyTransition := forceClearProxy || updates.ProxyID != nil
+	var oldProxyByAccount map[int64]*int64
+	if trackProxyTransition && r.sql != nil {
+		if qRows, qErr := r.sql.QueryContext(ctx, "SELECT id, proxy_id FROM accounts WHERE id = ANY($1) AND deleted_at IS NULL", pq.Array(ids)); qErr == nil {
+			oldProxyByAccount = make(map[int64]*int64, len(ids))
+			for qRows.Next() {
+				var accID int64
+				var oldPID sql.NullInt64
+				if scanErr := qRows.Scan(&accID, &oldPID); scanErr == nil {
+					if oldPID.Valid && oldPID.Int64 > 0 {
+						pid := oldPID.Int64
+						oldProxyByAccount[accID] = &pid
+					} else {
+						oldProxyByAccount[accID] = nil
+					}
+				}
+			}
+			_ = qRows.Close()
+		}
+	}
+
 	query := "UPDATE accounts SET " + joinClauses(setClauses, ", ") + " WHERE id = ANY($" + itoa(idx) + ") AND deleted_at IS NULL"
 	args = append(args, pq.Array(ids))
 
@@ -1864,6 +1914,35 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		return 0, err
 	}
 	if rows > 0 {
+		if trackProxyTransition && len(oldProxyByAccount) > 0 {
+			var targetProxyID *int64
+			if !forceClearProxy && updates.ProxyID != nil && *updates.ProxyID > 0 {
+				pid := *updates.ProxyID
+				targetProxyID = &pid
+			}
+			var newlyBound int64
+			releasedProxies := make(map[int64]struct{})
+			for _, oldPID := range oldProxyByAccount {
+				if targetProxyID != nil {
+					if oldPID == nil || *oldPID != *targetProxyID {
+						newlyBound++
+					}
+				}
+				if oldPID != nil && *oldPID > 0 && (targetProxyID == nil || *oldPID != *targetProxyID) {
+					releasedProxies[*oldPID] = struct{}{}
+				}
+			}
+			if targetProxyID != nil && newlyBound > 0 {
+				if err := recordProxyBindingUsage(ctx, r.sql, *targetProxyID, newlyBound); err != nil {
+					logger.LegacyPrintf("repository.account", "record proxy usage on bulk update failed: proxy=%d err=%v", *targetProxyID, err)
+				}
+			}
+			for oldPID := range releasedProxies {
+				if err := retireExhaustedSystemProxyIfIdle(ctx, r.sql, oldPID); err != nil {
+					logger.LegacyPrintf("repository.account", "retire exhausted proxy on bulk update failed: proxy=%d err=%v", oldPID, err)
+				}
+			}
+		}
 		payload := map[string]any{"account_ids": ids}
 		if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, payload); err != nil {
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bulk update failed: err=%v", err)

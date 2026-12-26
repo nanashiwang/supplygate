@@ -112,6 +112,17 @@
                 >
                   {{ proxy.account_count }}
                 </span>
+                <span
+                  v-if="typeof proxy.used_account_count === 'number'"
+                  class="inline-flex flex-shrink-0 items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
+                  :class="
+                    proxy.used_account_count >= 3
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+                      : 'bg-slate-100 text-slate-600 dark:bg-dark-600 dark:text-slate-300'
+                  "
+                >
+                  {{ t('admin.proxies.lifetimeUsed', { used: proxy.used_account_count, limit: 3 }) }}
+                </span>
                 <!-- Test result badges -->
                 <template v-if="testResults[proxy.id]">
                   <span

@@ -28,6 +28,7 @@ const sampleProxies: Proxy[] = [
     username: null,
     status: 'active',
     account_count: 2,
+    used_account_count: 3,
     created_at: '',
     updated_at: ''
   },
@@ -67,6 +68,7 @@ describe('ProxySelector', () => {
     // Auto option + No Proxy + 1 platform proxy (supplier private proxy #2 filtered out)
     expect(options).toHaveLength(3)
     expect(wrapper.text()).toContain('US-Node-01')
+    expect(wrapper.text()).toContain('admin.proxies.lifetimeUsed')
     expect(wrapper.text()).not.toContain('供号#42')
 
     // Selecting "No Proxy" under allowAuto emits PROXY_ID_CLEAR (0)

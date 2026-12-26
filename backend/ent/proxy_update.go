@@ -172,6 +172,27 @@ func (_u *ProxyUpdate) SetNillableStatus(v *string) *ProxyUpdate {
 	return _u
 }
 
+// SetUsedAccountCount sets the "used_account_count" field.
+func (_u *ProxyUpdate) SetUsedAccountCount(v int64) *ProxyUpdate {
+	_u.mutation.ResetUsedAccountCount()
+	_u.mutation.SetUsedAccountCount(v)
+	return _u
+}
+
+// SetNillableUsedAccountCount sets the "used_account_count" field if the given value is not nil.
+func (_u *ProxyUpdate) SetNillableUsedAccountCount(v *int64) *ProxyUpdate {
+	if v != nil {
+		_u.SetUsedAccountCount(*v)
+	}
+	return _u
+}
+
+// AddUsedAccountCount adds value to the "used_account_count" field.
+func (_u *ProxyUpdate) AddUsedAccountCount(v int64) *ProxyUpdate {
+	_u.mutation.AddUsedAccountCount(v)
+	return _u
+}
+
 // AddAccountIDs adds the "accounts" edge to the Account entity by IDs.
 func (_u *ProxyUpdate) AddAccountIDs(ids ...int64) *ProxyUpdate {
 	_u.mutation.AddAccountIDs(ids...)
@@ -340,6 +361,12 @@ func (_u *ProxyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(proxy.FieldStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.UsedAccountCount(); ok {
+		_spec.SetField(proxy.FieldUsedAccountCount, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedUsedAccountCount(); ok {
+		_spec.AddField(proxy.FieldUsedAccountCount, field.TypeInt64, value)
 	}
 	if _u.mutation.AccountsCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -549,6 +576,27 @@ func (_u *ProxyUpdateOne) SetNillableStatus(v *string) *ProxyUpdateOne {
 	return _u
 }
 
+// SetUsedAccountCount sets the "used_account_count" field.
+func (_u *ProxyUpdateOne) SetUsedAccountCount(v int64) *ProxyUpdateOne {
+	_u.mutation.ResetUsedAccountCount()
+	_u.mutation.SetUsedAccountCount(v)
+	return _u
+}
+
+// SetNillableUsedAccountCount sets the "used_account_count" field if the given value is not nil.
+func (_u *ProxyUpdateOne) SetNillableUsedAccountCount(v *int64) *ProxyUpdateOne {
+	if v != nil {
+		_u.SetUsedAccountCount(*v)
+	}
+	return _u
+}
+
+// AddUsedAccountCount adds value to the "used_account_count" field.
+func (_u *ProxyUpdateOne) AddUsedAccountCount(v int64) *ProxyUpdateOne {
+	_u.mutation.AddUsedAccountCount(v)
+	return _u
+}
+
 // AddAccountIDs adds the "accounts" edge to the Account entity by IDs.
 func (_u *ProxyUpdateOne) AddAccountIDs(ids ...int64) *ProxyUpdateOne {
 	_u.mutation.AddAccountIDs(ids...)
@@ -747,6 +795,12 @@ func (_u *ProxyUpdateOne) sqlSave(ctx context.Context) (_node *Proxy, err error)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(proxy.FieldStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.UsedAccountCount(); ok {
+		_spec.SetField(proxy.FieldUsedAccountCount, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedUsedAccountCount(); ok {
+		_spec.AddField(proxy.FieldUsedAccountCount, field.TypeInt64, value)
 	}
 	if _u.mutation.AccountsCleared() {
 		edge := &sqlgraph.EdgeSpec{
