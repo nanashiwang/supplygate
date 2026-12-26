@@ -241,6 +241,42 @@ describe('Finance module views', () => {
     view.unmount()
   })
 
+  it('shows explicit minimum $10 notice when balance is below threshold and never blocks on daily limit', async () => {
+    mocks.overview.mockResolvedValue({
+      ...baseOverview,
+      raw_balance: 0.170479,
+      withdrawable_balance: 0.17,
+      today_withdrawal_used: true
+    })
+    const lowView = mount(WithdrawalsView, {
+      global: { plugins: [createPinia(), makeI18n()], stubs }
+    })
+    await flushPromises()
+
+    expect(lowView.text()).toContain('随时可申请提现，每天不限次数')
+    expect(lowView.text()).toContain('单笔最低提现金额 $10.00')
+    expect(lowView.text()).toContain('当前可提现余额 $0.17，未达到单笔最低提现金额 $10.00')
+    expect(lowView.text()).toContain('未达到单笔最低提现金额 $10.00（已向下取整到分）')
+    expect(lowView.find('input[inputmode="decimal"]').attributes('disabled')).toBeDefined()
+    lowView.unmount()
+
+    // Even if today_withdrawal_used is true, sufficient balance with no pending withdrawal remains enabled.
+    mocks.overview.mockResolvedValue({
+      ...baseOverview,
+      withdrawable_balance: 25,
+      has_pending_withdrawal: false,
+      today_withdrawal_used: true
+    })
+    const readyView = mount(WithdrawalsView, {
+      global: { plugins: [createPinia(), makeI18n()], stubs }
+    })
+    await flushPromises()
+
+    expect(readyView.text()).not.toContain('未达到单笔最低提现金额')
+    expect(readyView.find('input[inputmode="decimal"]').attributes('disabled')).toBeUndefined()
+    readyView.unmount()
+  })
+
   it('renders balance details page with period reconciliation summary and ledger entries', async () => {
     const view = mount(BalanceView, {
       global: { plugins: [createPinia(), makeI18n()], stubs }

@@ -46,7 +46,6 @@ var (
 	ErrSupplierWithdrawalBelowMin        = infraerrors.BadRequest("SUPPLIER_WITHDRAWAL_BELOW_MIN", "单笔提现金额最少 $10.00")
 	ErrSupplierWithdrawalInsufficient    = infraerrors.BadRequest("SUPPLIER_WITHDRAWAL_INSUFFICIENT_BALANCE", "可提现余额不足")
 	ErrSupplierWithdrawalPendingExists   = infraerrors.Conflict("SUPPLIER_WITHDRAWAL_PENDING_EXISTS", "同一时间只能有一笔待审核的提现，请等待处理或撤销后再试")
-	ErrSupplierWithdrawalDailyLimit      = infraerrors.Conflict("SUPPLIER_WITHDRAWAL_DAILY_LIMIT", "每天仅可申请一次提现（按北京时间 0 点重置），撤销或驳回不计次数")
 	ErrSupplierWithdrawalAccountMismatch = infraerrors.BadRequest("SUPPLIER_WITHDRAWAL_ACCOUNT_MISMATCH", "两次填写的钱包地址或 UID 不一致")
 	ErrSupplierPayoutPasswordNotSet      = infraerrors.BadRequest("SUPPLIER_PAYOUT_PASSWORD_NOT_SET", "请先设置提现密码后再申请提现")
 	ErrSupplierPayoutPasswordInvalid     = infraerrors.BadRequest("SUPPLIER_PAYOUT_PASSWORD_INVALID", "提现密码错误")
@@ -245,7 +244,7 @@ type SupplierFinanceRepository interface {
 	ListPeriodAccountBreakdown(ctx context.Context, supplierID int64, start, end time.Time) ([]SupplierPeriodAccountItem, error)
 	GetSupplierPayoutPasswordHash(ctx context.Context, supplierID int64) (string, error)
 	SetSupplierPayoutPasswordHash(ctx context.Context, supplierID int64, hash string) error
-	CreateSupplierWithdrawal(ctx context.Context, supplierID int64, w *SupplierWithdrawal, todayStart, todayEnd time.Time, minAmount float64) (*SupplierWithdrawal, error)
+	CreateSupplierWithdrawal(ctx context.Context, supplierID int64, w *SupplierWithdrawal, minAmount float64) (*SupplierWithdrawal, error)
 	ListSupplierWithdrawals(ctx context.Context, params pagination.PaginationParams, filters SupplierWithdrawalListFilters) ([]SupplierWithdrawal, *pagination.PaginationResult, int64, error)
 	CancelSupplierWithdrawal(ctx context.Context, id, supplierID int64) (*SupplierWithdrawal, error)
 	MarkSupplierWithdrawalPaid(ctx context.Context, id, reviewerID int64, input AdminWithdrawalPayInput) (*SupplierWithdrawal, error)
@@ -309,8 +308,6 @@ func validatePayeeAccount(method, account, nickname string) error {
 func computeFinanceOverview(raw *SupplierFinanceRawData, now time.Time) *SupplierFinanceOverview {
 	loc := timezone.Location()
 	nowInLoc := now.In(loc)
-	todayStart := timezone.StartOfDay(nowInLoc)
-	todayEnd := todayStart.AddDate(0, 0, 1)
 
 	out := &SupplierFinanceOverview{
 		Timezone:          timezone.Name(),
@@ -341,10 +338,6 @@ func computeFinanceOverview(raw *SupplierFinanceRawData, now time.Time) *Supplie
 	for _, w := range raw.Withdrawals {
 		if w.Status == WithdrawalStatusPending || w.Status == WithdrawalStatusPaid {
 			out.WithdrawnTotal += w.Amount
-			createdLoc := w.CreatedAt.In(loc)
-			if !createdLoc.Before(todayStart) && createdLoc.Before(todayEnd) {
-				out.TodayWithdrawalUsed = true
-			}
 		}
 		if w.Status == WithdrawalStatusPending {
 			out.HasPendingWithdrawal = true
@@ -496,9 +489,6 @@ func (s *SupplierService) CreateMyWithdrawal(ctx context.Context, userID int64, 
 		return nil, ErrSupplierPayoutPasswordInvalid
 	}
 
-	now := timezone.Now()
-	todayStart := timezone.StartOfDay(now)
-	todayEnd := todayStart.AddDate(0, 0, 1)
 	w := &SupplierWithdrawal{
 		SupplierID:    profile.ID,
 		Amount:        amount,
@@ -507,7 +497,7 @@ func (s *SupplierService) CreateMyWithdrawal(ctx context.Context, userID int64, 
 		PayeeNickname: nickname,
 		Status:        WithdrawalStatusPending,
 	}
-	return s.supplierRepo.CreateSupplierWithdrawal(ctx, profile.ID, w, todayStart, todayEnd, MinSupplierWithdrawalUSD)
+	return s.supplierRepo.CreateSupplierWithdrawal(ctx, profile.ID, w, MinSupplierWithdrawalUSD)
 }
 
 func (s *SupplierService) ListMyWithdrawals(ctx context.Context, userID int64, params pagination.PaginationParams) ([]SupplierWithdrawal, *pagination.PaginationResult, error) {
@@ -966,5 +956,5 @@ func isUniqueViolationOnIndex(err error, indexName string) bool {
 
 // Helper for callers checking error wrapping
 func IsSupplierWithdrawalConflict(err error) bool {
-	return errors.Is(err, ErrSupplierWithdrawalPendingExists) || errors.Is(err, ErrSupplierWithdrawalDailyLimit)
+	return errors.Is(err, ErrSupplierWithdrawalPendingExists)
 }

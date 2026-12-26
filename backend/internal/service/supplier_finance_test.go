@@ -43,7 +43,7 @@ func (r *financeRepoStub) SetSupplierPayoutPasswordHash(_ context.Context, _ int
 	return nil
 }
 
-func (r *financeRepoStub) CreateSupplierWithdrawal(_ context.Context, _ int64, w *SupplierWithdrawal, _, _ time.Time, _ float64) (*SupplierWithdrawal, error) {
+func (r *financeRepoStub) CreateSupplierWithdrawal(_ context.Context, _ int64, w *SupplierWithdrawal, _ float64) (*SupplierWithdrawal, error) {
 	if r.createErr != nil {
 		return nil, r.createErr
 	}
@@ -83,31 +83,33 @@ func TestFloorToCentAndFinanceOverviewBalance(t *testing.T) {
 		},
 		Withdrawals: []SupplierWithdrawal{
 			{ID: 10, Amount: 400.00, Status: WithdrawalStatusPaid, CreatedAt: yesterday},
-			// Rejected today does NOT consume today's withdrawal quota or deduct balance.
+			// Paid today deducts balance, and does NOT block additional requests on the same day.
+			{ID: 14, Amount: 20.00, Status: WithdrawalStatusPaid, CreatedAt: todayMorning},
+			// Rejected today does NOT deduct balance.
 			{ID: 11, Amount: 50.00, Status: WithdrawalStatusRejected, CreatedAt: todayMorning},
-			// Cancelled today does NOT consume today's withdrawal quota or deduct balance.
+			// Cancelled today does NOT deduct balance.
 			{ID: 12, Amount: 20.00, Status: WithdrawalStatusCancelled, CreatedAt: todayMorning},
 		},
 	}
 
 	ov := computeFinanceOverview(raw, now)
-	// Raw = (485.74 + 100) + 25.129 + 60.43 - (400 + 100) = 171.299
-	require.InDelta(t, 171.299, ov.RawBalance, 1e-9)
-	require.Equal(t, 171.29, ov.WithdrawableBalance)
+	// Raw = (485.74 + 100) + 25.129 + 60.43 - (400 + 20 + 100) = 151.299
+	require.InDelta(t, 151.299, ov.RawBalance, 1e-9)
+	require.Equal(t, 151.29, ov.WithdrawableBalance)
 	require.False(t, ov.HasPendingWithdrawal)
 	require.False(t, ov.TodayWithdrawalUsed)
 	require.True(t, ov.HasPayoutPassword)
 
-	// Adding a pending withdrawal today deducts balance and marks both pending + daily used.
+	// Adding a pending withdrawal today deducts balance and marks pending (still no daily limit).
 	raw.Withdrawals = append(raw.Withdrawals, SupplierWithdrawal{
-		ID: 13, Amount: 71.29, Status: WithdrawalStatusPending, CreatedAt: todayMorning,
+		ID: 13, Amount: 51.29, Status: WithdrawalStatusPending, CreatedAt: todayMorning,
 	})
 	ov2 := computeFinanceOverview(raw, now)
 	require.InDelta(t, 100.009, ov2.RawBalance, 1e-9)
 	require.Equal(t, 100.00, ov2.WithdrawableBalance)
 	require.True(t, ov2.HasPendingWithdrawal)
-	require.True(t, ov2.TodayWithdrawalUsed)
-	require.Equal(t, 71.29, ov2.PendingWithdrawalUSD)
+	require.False(t, ov2.TodayWithdrawalUsed)
+	require.Equal(t, 51.29, ov2.PendingWithdrawalUSD)
 }
 
 func TestBalanceLedgerReconciliationMatchesOverview(t *testing.T) {

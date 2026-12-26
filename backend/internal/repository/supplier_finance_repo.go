@@ -397,7 +397,7 @@ func (r *supplierRepository) getWithdrawalByIDWith(ctx context.Context, q sqlQue
 	return item, rows.Err()
 }
 
-func (r *supplierRepository) CreateSupplierWithdrawal(ctx context.Context, supplierID int64, w *service.SupplierWithdrawal, todayStart, todayEnd time.Time, minAmount float64) (*service.SupplierWithdrawal, error) {
+func (r *supplierRepository) CreateSupplierWithdrawal(ctx context.Context, supplierID int64, w *service.SupplierWithdrawal, minAmount float64) (*service.SupplierWithdrawal, error) {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -420,19 +420,6 @@ func (r *supplierRepository) CreateSupplierWithdrawal(ctx context.Context, suppl
 	}
 	if pendingCount > 0 {
 		return nil, service.ErrSupplierWithdrawalPendingExists
-	}
-
-	var todayCount int64
-	if err := scanSingleRow(ctx, client, `
-		SELECT COUNT(*) FROM supplier_withdrawals
-		WHERE supplier_id = $1
-		  AND status IN ($2, $3)
-		  AND created_at >= $4 AND created_at < $5
-	`, []any{supplierID, service.WithdrawalStatusPending, service.WithdrawalStatusPaid, todayStart, todayEnd}, &todayCount); err != nil {
-		return nil, err
-	}
-	if todayCount > 0 {
-		return nil, service.ErrSupplierWithdrawalDailyLimit
 	}
 
 	raw, err := getSupplierFinanceRawDataWith(ctx, client, supplierID)

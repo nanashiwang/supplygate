@@ -42,8 +42,11 @@
               <template v-if="overview?.has_pending_withdrawal">
                 {{ t('finance.withdrawals.pendingNotice', { amount: formatFinanceUSD(overview.pending_withdrawal_usd) }) }}
               </template>
-              <template v-else-if="(overview?.withdrawable_balance ?? 0) <= 0">
+              <template v-else-if="withdrawable <= 0">
                 {{ t('finance.noWithdrawableBalance') }}
+              </template>
+              <template v-else-if="withdrawable < minAmount">
+                {{ t('finance.withdrawals.belowMinFoot', { min: formatFinanceUSD(minAmount) }) }}
               </template>
               <template v-else>
                 {{ t('finance.flooredToCent') }}
@@ -65,7 +68,7 @@
             <div class="rule-tip">
               <Info :size="16" class="rule-tip-icon" />
               <div>
-                <div>{{ t('finance.withdrawals.ruleDaily') }}</div>
+                <div>{{ t('finance.withdrawals.ruleAnytime') }}</div>
                 <div>{{ t('finance.withdrawals.ruleMin', { min: formatFinanceUSD(minAmount) }) }}</div>
               </div>
             </div>
@@ -80,8 +83,8 @@
             <div v-if="overview?.has_pending_withdrawal" class="notice-banner amber mb-4">
               <span>{{ t('finance.withdrawals.pendingNotice', { amount: formatFinanceUSD(overview.pending_withdrawal_usd) }) }}</span>
             </div>
-            <div v-else-if="overview?.today_withdrawal_used" class="notice-banner amber mb-4">
-              <span>{{ t('finance.withdrawals.todayUsedNotice') }}</span>
+            <div v-else-if="overview && withdrawable < minAmount" class="notice-banner amber mb-4">
+              <span>{{ t('finance.withdrawals.belowMinNotice', { balance: formatFinanceUSD(withdrawable), min: formatFinanceUSD(minAmount) }) }}</span>
             </div>
 
             <form class="max-w-[560px] space-y-4 text-sm" autocomplete="off" @submit.prevent="openConfirmModal">
@@ -493,7 +496,7 @@ const isExchangeMethod = computed(() =>
   form.value.payee_method === 'binance_uid' || form.value.payee_method === 'okx_uid'
 )
 const formBlocked = computed(() =>
-  Boolean(overview.value?.has_pending_withdrawal || overview.value?.today_withdrawal_used || withdrawable.value < minAmount.value)
+  Boolean(overview.value?.has_pending_withdrawal || withdrawable.value < minAmount.value)
 )
 
 const parsedAmount = computed(() => {
