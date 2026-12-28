@@ -55,6 +55,8 @@ func RegisterSupplierRoutes(
 	{
 		supplier.GET("/models", h.Supplier.ListModels)
 		secure := supplier.Group("", middleware.SecureSupplyTransport(trustedProxies))
+		secure.POST("/gemini/oauth/start", h.Supplier.StartGeminiSubscription)
+		secure.POST("/gemini/oauth/complete", h.Supplier.CompleteGeminiSubscription)
 		secure.POST("/antigravity/oauth/refresh-token", h.Supplier.StartAntigravityOAuth)
 		secure.POST("/project/start", h.Supplier.StartProjectOAuth)
 		secure.POST("/project/complete", h.Supplier.CompleteProjectOAuth)

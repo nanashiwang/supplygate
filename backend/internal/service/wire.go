@@ -464,6 +464,7 @@ func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRep
 	defer cancel()
 	site := settings.GetFrontendURL(ctx)
 	svc.oauth = newSupplyOAuth(gemini, store, vault, site)
+	svc.geminiSubscription = newSupplyGemini(gemini, store, vault)
 	svc.antigravity = newSupplyAntigravity(antigravity, store, vault)
 	svc.personal = newPersonalOAuth(store, vault, links, site)
 	svc.identities = newIdentityRegistry(settings, svc.personal, svc.oauth)

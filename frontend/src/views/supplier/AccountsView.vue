@@ -283,7 +283,7 @@ const quoted = ref<SupplyOffer>()
 
 function offerFor(account: Account, model: string) {
   return market.value?.offers.find(q => q.mode === account.supply_mode && q.channel === account.supply_channel &&
-    q.model === model && q.platform === account.platform && (q.auth === 'project') === (account.type === 'oauth'))
+    q.model === model && q.platform === account.platform && (q.auth !== 'key') === (account.type === 'oauth'))
 }
 function quotePaused(account: Account) {
   return !!market.value && !!account.supply_mode && account.approval_status === 'approved' &&

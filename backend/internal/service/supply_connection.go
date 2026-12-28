@@ -137,11 +137,11 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil ||
 		(strings.TrimSpace(input.ProxyMode) != "" && strings.ToLower(strings.TrimSpace(input.ProxyMode)) != SupplyProxyModeSystem) ||
 		input.CustomProxy != nil {
-		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
+		return supplierAccountInvalid("请通过对应的订阅授权入口提交账号")
 	}
 	switch input.Platform {
 	case PlatformGemini:
-		t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
+		t, err := s.readGeminiGrant(ctx, userID, input.OAuthGrantID, false)
 		if err != nil {
 			return err
 		}
@@ -149,6 +149,10 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 			return errSupplyOAuthExpired
 		}
 		input.oauthGrant = &t.Tokens
+		if isGeminiSubscription(t.Tokens.OAuthType) {
+			input.Credentials = map[string]any{"base_url": geminicli.GeminiCliBaseURL, "oauth_type": t.Tokens.OAuthType, "project_id": t.Tokens.Project, "tier_id": t.Tokens.PlanType, "oauth_grant_id": input.OAuthGrantID}
+			return prepareSupplyParameters(input, input.OAuthGrantID)
+		}
 		input.Credentials = map[string]any{
 			"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
 			"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
@@ -167,7 +171,7 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 			return errSupplyOAuthExpired
 		}
 		input.oauthGrant = &t.Tokens
-		creds := map[string]any{"base_url": supplyAntigravityBaseURL}
+		creds := map[string]any{"base_url": supplyAntigravityBaseURL, "oauth_grant_id": input.OAuthGrantID}
 		if t.Tokens.Project != "" {
 			creds["project_id"] = t.Tokens.Project
 		}
@@ -187,7 +191,7 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 		}
 		return nil
 	default:
-		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
+		return supplierAccountInvalid("请通过对应的订阅授权入口提交账号")
 	}
 }
 
@@ -207,10 +211,7 @@ func (s *SupplierService) protectSubmission(ctx context.Context, userID int64, i
 		}
 		t, err = s.antigravity.read(ctx, userID, "grant", input.OAuthGrantID, true)
 	} else {
-		if s.oauth == nil {
-			return errSupplyOAuthExpired
-		}
-		t, err = s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
+		t, err = s.readGeminiGrant(ctx, userID, input.OAuthGrantID, true)
 	}
 	if err != nil {
 		return err

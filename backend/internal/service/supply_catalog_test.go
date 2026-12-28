@@ -199,7 +199,7 @@ func TestSupplyCatalogSubscriptionSettlement(t *testing.T) {
 	code.Channel, code.Discount = "Claude Code", floatPtr(0.6696)
 	api.Mode, api.Discount = SupplyModeAPI, floatPtr(0.9)
 	gemini.Platform, gemini.BaseURL = PlatformGemini, geminicli.AIStudioBaseURL
-	gemini.Channel, gemini.Discount = "Gemini", floatPtr(0.253)
+	gemini.Mode, gemini.Channel, gemini.Discount = SupplyModeAPI, "Gemini", floatPtr(0.253)
 	rev := submitCatalog(t, s, 0, code, api, gemini, claude)
 
 	for _, tc := range []struct {

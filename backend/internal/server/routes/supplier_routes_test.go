@@ -41,14 +41,17 @@ func TestRegisterSupplierRoutesRemovesApplyAndSupplierProfileEndpoints(t *testin
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/pricing-change"])
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/edit-request"])
 	allowed := map[string]bool{
-		"GET /api/v1/supplier/oauth/providers":         true,
-		"POST /api/v1/supplier/oauth/start":            true,
-		"POST /api/v1/supplier/oauth/complete":         true,
-		"POST /api/v1/supplier/oauth/cancel":           true,
-		"GET /api/v1/supplier/oauth/links":             true,
-		"DELETE /api/v1/supplier/oauth/links/:id":      true,
-		"GET /api/v1/supplier/oauth/links/:id/models":  true,
-		"POST /api/v1/supplier/oauth/links/:id/invoke": true,
+		"POST /api/v1/supplier/antigravity/oauth/refresh-token": true,
+		"POST /api/v1/supplier/gemini/oauth/start":              true,
+		"POST /api/v1/supplier/gemini/oauth/complete":           true,
+		"GET /api/v1/supplier/oauth/providers":                  true,
+		"POST /api/v1/supplier/oauth/start":                     true,
+		"POST /api/v1/supplier/oauth/complete":                  true,
+		"POST /api/v1/supplier/oauth/cancel":                    true,
+		"GET /api/v1/supplier/oauth/links":                      true,
+		"DELETE /api/v1/supplier/oauth/links/:id":               true,
+		"GET /api/v1/supplier/oauth/links/:id/models":           true,
+		"POST /api/v1/supplier/oauth/links/:id/invoke":          true,
 	}
 	for route := range allowed {
 		require.True(t, routes[route], route)

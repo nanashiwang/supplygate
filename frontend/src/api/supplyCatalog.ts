@@ -25,7 +25,7 @@ export interface SupplyQuote {
   channel: string
   model: string
   platform: SupplyProtocol | ''
-  auth: 'key' | 'project' | 'refresh_token'
+  auth: 'key' | 'project' | 'refresh_token' | 'gemini_oauth'
   base_url: string
   discount: number | null
   enabled: boolean
@@ -46,6 +46,7 @@ export interface SupplyCatalog {
   live: SupplyQuote[]
   endpoints: SupplyEndpoint[]
   project_ready: boolean
+  gemini_ready?: boolean
   antigravity_ready?: boolean
 }
 
@@ -95,6 +96,14 @@ export const supplyCatalogAPI = {
   },
   async completeProject(state: string, code: string) {
     return (await apiClient.post<ProjectGrant>('/supplier/project/complete', { state, code }, { timeout: 90000 })).data
+  },
+  async startGemini(channel: string, oauthType: 'google_one' | 'code_assist', projectId: string) {
+    return (await apiClient.post<ProjectStart>('/supplier/gemini/oauth/start', {
+      channel, oauth_type: oauthType, project_id: projectId, consent: true
+    })).data
+  },
+  async completeGemini(state: string, code: string) {
+    return (await apiClient.post<ProjectGrant>('/supplier/gemini/oauth/complete', { state, code }, { timeout: 90000 })).data
   },
   async startAntigravity(channel: string, refreshToken: string, consent = true) {
     return (await apiClient.post<AntigravityGrant>('/supplier/antigravity/oauth/refresh-token', {

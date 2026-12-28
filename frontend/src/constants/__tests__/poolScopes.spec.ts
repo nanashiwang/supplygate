@@ -49,6 +49,8 @@ describe('poolScopes helpers', () => {
         platform: 'antigravity',
         type: 'oauth'
       })
-    ).toBeNull()
+    ).toBe('antigravity:subscription')
+    expect(poolScopePlatforms(['antigravity:subscription'])).toEqual(['anthropic', 'gemini'])
+    expect(deriveAccountPoolScope({ platform: 'antigravity', type: 'apikey' })).toBeNull()
   })
 })

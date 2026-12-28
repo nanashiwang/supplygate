@@ -10,18 +10,19 @@ import (
 )
 
 const (
-	PoolScopeAnthropicSubscription = "anthropic:subscription"
-	PoolScopeOpenAISubscription    = "openai:subscription"
-	PoolScopeGeminiSubscription    = "gemini:subscription"
-	PoolScopeAnthropicAPI          = "anthropic:api"
-	PoolScopeOpenAIAPI             = "openai:api"
-	PoolScopeGeminiAPI             = "gemini:api"
+	PoolScopeAnthropicSubscription   = "anthropic:subscription"
+	PoolScopeOpenAISubscription      = "openai:subscription"
+	PoolScopeGeminiSubscription      = "gemini:subscription"
+	PoolScopeAntigravitySubscription = "antigravity:subscription"
+	PoolScopeAnthropicAPI            = "anthropic:api"
+	PoolScopeOpenAIAPI               = "openai:api"
+	PoolScopeGeminiAPI               = "gemini:api"
 
 	PoolScopeFilterAll = "all"
 )
 
 var (
-	ErrInvalidPoolScope      = infraerrors.BadRequest("INVALID_POOL_SCOPE", "invalid pool scope")
+	ErrInvalidPoolScope       = infraerrors.BadRequest("INVALID_POOL_SCOPE", "invalid pool scope")
 	ErrPoolScopeGroupConflict = infraerrors.BadRequest("POOL_SCOPE_GROUP_CONFLICT", "cannot set both pool_scopes and group_id")
 )
 
@@ -29,6 +30,7 @@ var canonicalPoolScopes = []string{
 	PoolScopeAnthropicSubscription,
 	PoolScopeOpenAISubscription,
 	PoolScopeGeminiSubscription,
+	PoolScopeAntigravitySubscription,
 	PoolScopeAnthropicAPI,
 	PoolScopeOpenAIAPI,
 	PoolScopeGeminiAPI,

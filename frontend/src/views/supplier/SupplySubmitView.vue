@@ -200,22 +200,26 @@
                     </p>
                   </div>
 
+                  <GeminiSupplyAuthorization v-if="activeOffer.auth === 'gemini_oauth'" :key="activeOffer.channel"
+                    v-model="geminiGrant" :channel="activeOffer.channel" />
+
                   <!-- Antigravity OAuth via pasted refresh token -->
                   <div v-if="activeOffer.auth === 'refresh_token'">
                     <label for="supply-refresh-token" class="supply-label">{{ t('market.antigravityRefreshToken') }}</label>
                     <textarea
                       id="supply-refresh-token"
-                      v-model.trim="refreshToken"
+                      v-model="refreshToken"
                       rows="3"
                       required
                       autocomplete="off"
                       autocapitalize="off"
                       spellcheck="false"
-                      class="input mt-2 font-mono text-xs leading-6"
-                      maxlength="4096"
+                      class="input mt-2 font-mono text-xs leading-6 masked-textarea"
+                      maxlength="82000"
                       :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
                     />
-                    <p class="workspace-caption mt-1.5">{{ t('market.antigravityRefreshTokenHint') }}</p>
+                    <p class="workspace-caption mt-1.5">{{ t('market.antigravityBatch', { count: refreshRows.size }) }}</p>
+                    <p v-if="refreshRows.size > maxBatchKeys" role="alert" class="text-xs text-rose-600">{{ t('market.rtLimit') }}</p>
                   </div>
 
                   <!-- Azure Resource Endpoint (when channel uses Azure dynamic template) -->
@@ -328,7 +332,7 @@
                   <!-- Consent -->
                   <label class="supply-consent">
                     <input v-model="accepted" type="checkbox" required class="mt-0.5 rounded" />
-                    <span>{{ t(activeOffer.auth === 'refresh_token' ? 'market.antigravityConsent' : 'market.accept') }}</span>
+                    <span>{{ t(activeOffer.auth === 'refresh_token' ? 'market.antigravityConsent' : activeOffer.auth === 'gemini_oauth' ? 'market.geminiConsent' : 'market.accept') }}</span>
                   </label>
                 </template>
               </template>
@@ -362,7 +366,7 @@
                 {{ t('market.supplyForm.batchResultsTitle', { ok: succeededCount, fail: failedCount }) }}
               </h3>
               <div class="flex items-center gap-2">
-                <button v-if="failedCount > 0 && !busy" type="button" class="btn btn-secondary btn-sm" @click="keepFailedOnly">
+                <button v-if="failedCount > 0 && !busy && activeOffer?.auth === 'key'" type="button" class="btn btn-secondary btn-sm" @click="keepFailedOnly">
                   {{ t('market.supplyForm.keepFailed') }}
                 </button>
                 <RouterLink v-if="succeededCount > 0 && !busy" to="/supplier/accounts" class="btn btn-primary btn-sm">
@@ -440,7 +444,8 @@
                 {{ activeOffer?.auth === 'project'
                   ? t('market.supplyForm.summaryQuantityProject')
                   : activeOffer?.auth === 'refresh_token'
-                    ? '1'
+                    ? refreshRows.size
+                    : activeOffer?.auth === 'gemini_oauth' ? 1
                     : t('market.supplyForm.summaryQuantityKeys', { count: submissionItems.length }) }}
               </dd>
             </div>
@@ -485,8 +490,9 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import GeminiSupplyAuthorization from './components/GeminiSupplyAuthorization.vue'
 import SupplyProxyConfig from './components/SupplyProxyConfig.vue'
-import { formatPercent, priceUSD, supplyCatalogAPI, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
+import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
 import {
@@ -539,6 +545,16 @@ const accountName = ref('')
 const azureEndpoint = ref('')
 const keysInput = ref('')
 const refreshToken = ref('')
+const geminiGrant = ref<ProjectGrant>()
+const pendingRows = new Map<string, { line: number; grant?: string }>()
+const refreshRows = computed(() => {
+  const rows = new Map<string, number>()
+  refreshToken.value.split(/\r\n?|\n/).forEach((raw, index) => {
+    const token = raw.trim()
+    if (token && !rows.has(token)) rows.set(token, index + 1)
+  })
+  return rows
+})
 const showKeys = ref(false)
 const expiry = ref('')
 const notes = ref('')
@@ -707,12 +723,15 @@ const canSubmit = computed(() => {
   if (activeOffer.value.auth === 'project') {
     return projectConsent.value && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId.value)
   }
+  if (activeOffer.value.auth === 'gemini_oauth') {
+    return accepted.value && !!accountName.value && selectedModels.value.length > 0 && !!geminiGrant.value
+  }
   if (activeOffer.value.auth === 'refresh_token') {
     return (
       accepted.value &&
       !!accountName.value &&
       selectedModels.value.length > 0 &&
-      refreshToken.value.trim().length >= 8
+      refreshRows.value.size > 0 && refreshRows.value.size <= maxBatchKeys
     )
   }
   return (
@@ -734,7 +753,10 @@ const submitLabel = computed(() => {
     return t('market.testing')
   }
   if (activeOffer.value?.auth === 'project') return t('market.authorize')
-  if (activeOffer.value?.auth === 'refresh_token') return t('market.join')
+  if (activeOffer.value?.auth === 'refresh_token' && refreshRows.value.size > 1) {
+    return t('market.supplyForm.submitBatch', { count: refreshRows.value.size })
+  }
+  if (activeOffer.value?.auth === 'refresh_token' || activeOffer.value?.auth === 'gemini_oauth') return t('market.join')
   if (submissionItems.value.length > 1) {
     return t('market.supplyForm.submitBatch', { count: submissionItems.value.length })
   }
@@ -749,7 +771,15 @@ function maskKey(key: string) {
   return `${key.slice(0, 6)}***${key.slice(-4)}`
 }
 
+function clearSubmission() {
+  keysInput.value = refreshToken.value = projectId.value = ''
+  projectConsent.value = accepted.value = showKeys.value = false
+  results.value = []
+  pendingRows.clear()
+}
+
 function syncChannelDefaults(preferredModel?: string) {
+  clearSubmission()
   const list = channelsInMode.value
   if (!list.length) {
     selectedChannel.value = ''
@@ -823,6 +853,72 @@ async function loadMarket() {
   }
 }
 
+async function submitSubscriptions(offer: SupplyOffer, revision: number, until: number | null) {
+  const rt = offer.auth === 'refresh_token'
+  const rows = rt ? refreshRows.value : new Map([['', 1]])
+  const failed: string[] = []
+  busy.value = true
+  results.value = []
+  progress.value = { current: 0, total: rows.size }
+  try {
+    for (const [token, line] of rows) {
+      if (disposed) return
+      progress.value.current++
+      const row = pendingRows.get(token) ?? { line }
+      const name = rows.size > 1 || pendingRows.has(token)
+        ? accountName.value.slice(0, 73) + ' #' + row.line
+        : accountName.value
+      const masked = rt ? '#' + row.line : 'Gemini'
+      try {
+        if (rt && !row.grant) {
+          row.grant = (await supplyCatalogAPI.startAntigravity(offer.channel, token, true)).grant_id
+        }
+        if (disposed) return
+        const grant = rt ? row.grant : geminiGrant.value?.grant_id
+        if (!grant) throw new Error()
+        const payload: SupplierAccountInput = {
+          supply_mode: offer.mode, supply_channel: offer.channel, catalog_revision: revision,
+          name, authorized: true, connection_kind: 'oauth', platform: offer.platform,
+          type: 'oauth', oauth_grant_id: grant, expires_at: until, supported_models: [...selectedModels.value]
+        }
+        const receipt = await supplierAPI.testAccount(payload)
+        if (disposed) return
+        if (!receipt?.test_token) throw new Error()
+        const created = await supplierAPI.createAccount({ ...payload, test_token: receipt.test_token })
+        if (disposed) return
+        pendingRows.delete(token)
+        geminiGrant.value = undefined
+        results.value.push({ key: '', retryLine: '', masked, name, status: 'ok', accountId: created?.id })
+      } catch (cause) {
+        if (disposed) return
+        const { reason, message } = cause as { reason?: string; message?: string }
+        if (reason === 'SUPPLY_OAUTH_EXPIRED') {
+          row.grant = undefined
+          geminiGrant.value = undefined
+        }
+        if (rt) {
+          pendingRows.set(token, row)
+          failed.push(token)
+        }
+        const stale = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '')
+        const safe = message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant))
+        results.value.push({ key: '', retryLine: '', masked, name, status: 'error',
+          message: stale ? t('market.expired') : safe ? message : t('market.failed') })
+      }
+    }
+    refreshToken.value = failed.join('\n')
+    for (const token of pendingRows.keys()) if (!failed.includes(token)) pendingRows.delete(token)
+    if (succeededCount.value) {
+      accepted.value = false
+      if (auth.user) void workload.refresh(auth.user.id)
+      app.showSuccess(t('market.submitted'))
+    } else if (rows.size === 1) error.value = results.value[0]?.message || t('market.failed')
+  } finally {
+    busy.value = false
+    progress.value = { current: 0, total: 0 }
+  }
+}
+
 async function handleSubmit() {
   if (!canSubmit.value || !activeOffer.value || !market.value) return
   error.value = ''
@@ -841,62 +937,16 @@ async function handleSubmit() {
     return
   }
 
-  if (offer.auth === 'refresh_token') {
-    const until = expiry.value ? Math.floor(Date.parse(expiry.value) / 1000) : null
-    if (until !== null && (!Number.isFinite(until) || until <= Date.now() / 1000)) {
-      error.value = t('supply.invalidExpiry')
-      return
-    }
-    busy.value = true
-    try {
-      const grant = await supplyCatalogAPI.startAntigravity(offer.channel, refreshToken.value.trim(), true)
-      const payload: SupplierAccountInput = {
-        supply_mode: offer.mode,
-        supply_channel: offer.channel,
-        catalog_revision: market.value.revision,
-        name: accountName.value.trim(),
-        notes: notes.value.trim() || null,
-        authorized: true,
-        connection_kind: 'oauth',
-        platform: offer.platform,
-        type: 'oauth',
-        oauth_grant_id: grant.grant_id,
-        expires_at: until,
-        supported_models: [...selectedModels.value]
-      }
-      const receipt = await supplierAPI.testAccount(payload)
-      if (!receipt?.test_token) throw new Error()
-      payload.test_token = receipt.test_token
-      const created = await supplierAPI.createAccount(payload)
-      if (disposed) return
-      refreshToken.value = ''
-      accepted.value = false
-      app.showSuccess(t('market.submitted'))
-      results.value = [{
-        key: grant.grant_id,
-        retryLine: '',
-        masked: grant.email || grant.project_id || 'Antigravity',
-        name: accountName.value.trim(),
-        status: 'ok',
-        accountId: created?.id
-      }]
-      if (auth.user) void workload.refresh(auth.user.id)
-    } catch (cause) {
-      const errObj = cause as { reason?: string; message?: string }
-      const expired = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(errObj?.reason || '')
-      if (!disposed) error.value = expired ? t('market.expired') : (errObj?.message || t('market.failed'))
-    } finally {
-      if (!disposed) busy.value = false
-    }
-    return
-  }
-
   const until = expiry.value ? Math.floor(Date.parse(expiry.value) / 1000) : null
   if (until !== null && (!Number.isFinite(until) || until <= Date.now() / 1000)) {
     error.value = t('supply.invalidExpiry')
     return
   }
 
+  if (offer.auth === 'refresh_token' || offer.auth === 'gemini_oauth') {
+    await submitSubscriptions(offer, market.value.revision, until)
+    return
+  }
   const proxyPayload = buildSupplierProxyPayload(proxyConfig.value)
   if (!proxyPayload) {
     error.value = t('supplyProxy.incomplete')
@@ -1001,7 +1051,7 @@ function onLegacyDone() {
 onMounted(loadMarket)
 onBeforeUnmount(() => {
   disposed = true
-  keysInput.value = ''
+  clearSubmission()
   proxyConfig.value.password = ''
 })
 </script>

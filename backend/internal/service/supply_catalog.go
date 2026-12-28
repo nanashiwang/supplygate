@@ -139,6 +139,7 @@ type SupplyCatalog struct {
 type SupplyCatalogView struct {
 	*SupplyCatalog
 	Endpoints        []SupplyEndpoint `json:"endpoints"`
+	GeminiReady      bool             `json:"gemini_ready"`
 	ProjectReady     bool             `json:"project_ready"`
 	AntigravityReady bool             `json:"antigravity_ready"`
 }
@@ -313,7 +314,8 @@ func normalizeQuote(q *SupplyQuote) error {
 	}
 	project := q.Auth == "project" && q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini
 	antigravity := q.Auth == "refresh_token" && q.Mode == SupplyModeSubscription && q.Platform == PlatformAntigravity
-	if q.Auth != "key" && !project && !antigravity {
+	gemini := q.Auth == "gemini_oauth" && q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini
+	if q.Auth != "key" && !project && !antigravity && !gemini {
 		return errors.New("授权类型与模式不匹配")
 	}
 	if len(q.BaseURL) > 512 || strings.ContainsAny(q.BaseURL, "\r\n\t\x00?#@") {
@@ -338,6 +340,12 @@ func normalizeQuote(q *SupplyQuote) error {
 }
 
 func (s *SupplierService) quoteEndpointReady(q SupplyQuote) bool {
+	if q.Auth == "gemini_oauth" {
+		return q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini && q.BaseURL == geminicli.GeminiCliBaseURL && s.geminiSubscription != nil
+	}
+	if q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini && q.Auth == "key" {
+		return false
+	}
 	if q.Auth == "project" {
 		return q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini && q.BaseURL == geminicli.AIStudioBaseURL && s.oauth != nil
 	}
@@ -360,6 +368,9 @@ func supplyEndpointAllowed(platform, base string) bool {
 }
 
 func supplyEndpointMatches(platform, quoteBaseURL, accountBaseURL string) bool {
+	if platform == PlatformGemini && quoteBaseURL == geminicli.GeminiCliBaseURL {
+		return accountBaseURL == quoteBaseURL
+	}
 	if !supplyEndpointAllowed(platform, quoteBaseURL) {
 		return false
 	}
@@ -382,6 +393,10 @@ func (s *SupplierService) reviewCatalog(book *SupplyCatalog) *SupplyCatalogView 
 		case !s.quoteEndpointReady(*q):
 			if q.Auth == "project" {
 				q.Issue = "请配置 Google 项目授权"
+			} else if q.Auth == "gemini_oauth" {
+				q.Issue = "请配置 Gemini 订阅授权"
+			} else if q.Mode == SupplyModeSubscription && q.Platform == PlatformGemini {
+				q.Issue = "Gemini 订阅请选择 Google One / Code Assist 授权，API Key 请使用官方密钥模式"
 			} else if q.Auth == "refresh_token" {
 				q.Issue = "请配置 Antigravity 授权"
 			} else {
@@ -391,7 +406,7 @@ func (s *SupplierService) reviewCatalog(book *SupplyCatalog) *SupplyCatalogView 
 			q.Issue = "缺少该型号的美元基价"
 		}
 	}
-	return &SupplyCatalogView{SupplyCatalog: book, Endpoints: SupplyEndpoints(), ProjectReady: s.oauth != nil, AntigravityReady: s.antigravity != nil}
+	return &SupplyCatalogView{SupplyCatalog: book, Endpoints: SupplyEndpoints(), ProjectReady: s.oauth != nil, GeminiReady: s.geminiSubscription != nil, AntigravityReady: s.antigravity != nil}
 }
 
 // Publishing is a separate operation on an already saved version. No client
@@ -521,6 +536,8 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 	if in.ConnectionKind == "oauth" {
 		if in.Platform == PlatformAntigravity {
 			auth = "refresh_token"
+		} else if in.oauthGrant != nil && isGeminiSubscription(in.oauthGrant.OAuthType) {
+			auth = "gemini_oauth"
 		} else {
 			auth = "project"
 		}
@@ -558,6 +575,17 @@ func (a *Account) IsSupplyAntigravity() bool {
 		a.GetCredential(sealedSupplyKey) != "" && a.GetCredential("base_url") == supplyAntigravityBaseURL && a.ProxyID == nil
 }
 
+func (a *Account) IsSupplyGeminiSubscription() bool {
+	return a != nil && a.OwnerType == AccountOwnerTypeSupplier && a.Type == AccountTypeOAuth && a.Platform == PlatformGemini &&
+		a.SupplyMode() == SupplyModeSubscription && a.SupplyChannel() != "" && isGeminiSubscription(a.GetCredential("oauth_type")) &&
+		a.GetCredential("project_id") != "" && a.GetCredential("supply_quota_project") == "" && a.GetCredential("base_url") == geminicli.GeminiCliBaseURL &&
+		a.GetCredential(sealedSupplyKey) != "" && a.ProxyID == nil
+}
+
+func (a *Account) IsSupplyOAuth() bool {
+	return a.IsSupplyProject() || a.IsSupplyAntigravity() || a.IsSupplyGeminiSubscription()
+}
+
 func (a *Account) IsSupplyProject() bool {
 	return a != nil && a.OwnerType == AccountOwnerTypeSupplier && a.Type == AccountTypeOAuth && a.Platform == PlatformGemini &&
 		((a.SupplyMode() == SupplyModeSubscription && a.SupplyChannel() != "") || !a.usesSupplyCatalog()) &&
@@ -575,21 +603,21 @@ func (idx *catalogIndex) findAccountOffer(a *Account, model string) *SupplyQuote
 		return nil
 	}
 	if (q.Auth == "key" && a.Type == AccountTypeAPIKey) || (q.Auth == "project" && a.IsSupplyProject()) ||
-		(q.Auth == "refresh_token" && a.IsSupplyAntigravity()) {
+		(q.Auth == "gemini_oauth" && a.IsSupplyGeminiSubscription()) || (q.Auth == "refresh_token" && a.IsSupplyAntigravity()) {
 		return q
 	}
 	return nil
 }
 
 func (s *SupplierService) checkSupplyDispatch(ctx context.Context, a *Account) error {
-	if a.Type != AccountTypeAPIKey && !a.IsSupplyProject() && !a.IsSupplyAntigravity() {
+	if a.Type != AccountTypeAPIKey && !a.IsSupplyOAuth() {
 		return infraerrors.BadRequest("SUPPLIER_API_REQUIRED", "请选择可调用的订阅授权或官方 API Key")
 	}
 	if a.SupplyMode() == "" && a.SupplyChannel() == "" {
 		return nil
 	}
 	if len(a.SupportedModels) == 0 ||
-		(a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && s.oauth == nil) ||
+		(a.IsSupplyProject() && s.oauth == nil) || (a.IsSupplyGeminiSubscription() && s.geminiSubscription == nil) ||
 		(a.Type == AccountTypeOAuth && a.Platform == PlatformAntigravity && s.antigravity == nil) {
 		return ErrSupplyQuoteUnavailable
 	}

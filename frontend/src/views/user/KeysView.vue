@@ -1253,6 +1253,8 @@ const poolDotClass = (scope: PoolScope): string => {
       return 'bg-amber-500'
     case 'openai':
       return 'bg-emerald-500'
+    case 'antigravity':
+      return 'bg-violet-500'
     case 'gemini':
       return 'bg-sky-500'
     default:

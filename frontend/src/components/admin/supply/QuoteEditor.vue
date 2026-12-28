@@ -39,13 +39,17 @@
       <label class="block">调用接口
         <select v-model="endpoint" class="input mt-1" :required="row.enabled" @change="selectEndpoint">
           <option value="">待确认</option>
+          <option v-if="row.mode === 'subscription'" value="gemini_oauth" :disabled="!catalog.gemini_ready">
+            Gemini · Google One / Code Assist 授权{{ catalog.gemini_ready ? '' : '（未配置）' }}
+          </option>
           <option v-if="row.mode === 'subscription'" value="project" :disabled="!catalog.project_ready">
             Google Cloud 项目授权{{ catalog.project_ready ? '' : '（未配置）' }}
           </option>
           <option v-if="row.mode === 'subscription'" value="refresh_token" :disabled="!catalog.antigravity_ready">
             Antigravity · 粘贴 Refresh Token{{ catalog.antigravity_ready ? '' : '（未配置）' }}
           </option>
-          <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)">
+          <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)"
+            :disabled="row.mode === 'subscription' && ep.platform === 'gemini'" :hidden="row.mode === 'subscription' && ep.platform === 'gemini'">
             {{ row.mode === 'api' ? 'API Key' : '订阅专用凭证' }} · {{ ep.platform }} · {{ formatSupplyEndpointLabel(ep) }}
           </option>
         </select>
@@ -124,6 +128,7 @@ const fields = [
 ] as const
 
 function selectedEndpoint() {
+  if (row.value.auth === 'gemini_oauth') return 'gemini_oauth'
   if (row.value.auth === 'project') return 'project'
   if (row.value.auth === 'refresh_token') return 'refresh_token'
   const i = props.catalog.endpoints.findIndex(ep => ep.platform === row.value.platform && ep.base_url === row.value.base_url)
@@ -140,6 +145,11 @@ function resetEndpoint() {
   selectEndpoint()
 }
 function selectEndpoint() {
+  if (endpoint.value === 'gemini_oauth') {
+    Object.assign(row.value, { auth: 'gemini_oauth', platform: 'gemini', base_url: 'https://cloudcode-pa.googleapis.com' })
+    applyEndpoint.value = false
+    return
+  }
   const project = endpoint.value === 'project'
   const antigravity = endpoint.value === 'refresh_token'
   const ep = endpoint.value === '' || project || antigravity ? undefined : props.catalog.endpoints[Number(endpoint.value)]

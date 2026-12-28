@@ -5,13 +5,14 @@ export type PoolScope =
   | 'anthropic:subscription'
   | 'openai:subscription'
   | 'gemini:subscription'
+  | 'antigravity:subscription'
   | 'anthropic:api'
   | 'openai:api'
   | 'gemini:api'
 
 export interface PoolScopeOption {
   id: PoolScope
-  platform: PoolScopePlatform
+  platform: PoolScopePlatform | 'antigravity'
   mode: PoolScopeMode
   labelKey: string
   shortLabelKey: string
@@ -38,6 +39,13 @@ export const POOL_SCOPE_OPTIONS: readonly PoolScopeOption[] = [
     mode: 'subscription',
     labelKey: 'keys.poolScopes.geminiSubscription',
     shortLabelKey: 'keys.poolScopes.geminiSubscriptionShort'
+  },
+  {
+    id: 'antigravity:subscription',
+    platform: 'antigravity',
+    mode: 'subscription',
+    labelKey: 'keys.poolScopes.antigravitySubscription',
+    shortLabelKey: 'keys.poolScopes.antigravitySubscriptionShort'
   },
   {
     id: 'anthropic:api',
@@ -95,7 +103,10 @@ export function poolScopePlatforms(scopes?: readonly string[] | null): PoolScope
   const order: PoolScopePlatform[] = ['openai', 'anthropic', 'gemini']
   for (const scope of normalized) {
     const opt = POOL_SCOPE_MAP.get(scope)
-    if (opt) seen.add(opt.platform)
+    if (opt?.platform === 'antigravity') {
+      seen.add('anthropic')
+      seen.add('gemini')
+    } else if (opt) seen.add(opt.platform)
   }
   return order.filter((p) => seen.has(p))
 }
@@ -106,7 +117,7 @@ export function deriveAccountPoolScope(account: {
   extra?: Record<string, unknown> | null
 }): PoolScope | null {
   const platform = (account.platform || '').trim().toLowerCase()
-  if (platform !== 'anthropic' && platform !== 'openai' && platform !== 'gemini') {
+  if (platform !== 'anthropic' && platform !== 'openai' && platform !== 'gemini' && platform !== 'antigravity') {
     return null
   }
   const extraMode = typeof account.extra?.supply_mode === 'string'

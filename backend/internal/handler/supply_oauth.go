@@ -213,3 +213,35 @@ func (h *SupplierHandler) CompleteProjectOAuth(c *gin.Context) {
 		response.Success(c, result)
 	}
 }
+
+func (h *SupplierHandler) StartGeminiSubscription(c *gin.Context) {
+	var req struct {
+		Channel   string `json:"channel"`
+		OAuthType string `json:"oauth_type"`
+		Project   string `json:"project_id"`
+		Consent   bool   `json:"consent"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	start, err := h.supplierService.StartSupplyGemini(c.Request.Context(), uid, req.Channel, req.OAuthType, req.Project, req.Consent)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, start)
+	}
+}
+
+func (h *SupplierHandler) CompleteGeminiSubscription(c *gin.Context) {
+	var req struct {
+		State string `json:"state"`
+		Code  string `json:"code"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	result, err := h.supplierService.CompleteSupplyGemini(c.Request.Context(), uid, req.State, req.Code)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, result)
+	}
+}

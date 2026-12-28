@@ -41,10 +41,11 @@ type SupplyOAuthStore interface {
 }
 
 type supplyOAuth struct {
-	gemini   *GeminiOAuthService
-	store    SupplyOAuthStore
-	vault    *SupplyVault
-	redirect string
+	gemini       *GeminiOAuthService
+	store        SupplyOAuthStore
+	vault        *SupplyVault
+	redirect     string
+	subscription bool
 }
 
 func supplyRedirect(frontendURL string) string {
@@ -127,6 +128,9 @@ type supplyOAuthTicket struct {
 }
 
 func (o *supplyOAuth) clientID() string {
+	if o.subscription {
+		return geminicli.GeminiCLIOAuthClientID
+	}
 	return strings.TrimSpace(o.gemini.cfg.Gemini.OAuth.ClientID)
 }
 
@@ -169,7 +173,15 @@ func (o *supplyOAuth) read(ctx context.Context, userID int64, stage, id string, 
 	plain, err := o.vault.Encryptor.Decrypt(blob)
 	var t supplyOAuthTicket
 	if err != nil || json.Unmarshal([]byte(plain), &t) != nil || t.Binding != key || !time.Now().Before(t.ExpiresAt) ||
-		t.Tokens.ClientID != o.clientID() || !supplyProjectID.MatchString(t.Tokens.Project) {
+		t.Tokens.ClientID != o.clientID() {
+		return nil, errSupplyOAuthExpired
+	}
+	if o.subscription {
+		if !isGeminiSubscription(t.Tokens.OAuthType) || t.Channel == "" || (stage == "state" && t.Verifier == "") ||
+			((stage == "grant" || t.Tokens.Project != "") && !supplyProjectID.MatchString(t.Tokens.Project)) {
+			return nil, errSupplyOAuthExpired
+		}
+	} else if !supplyProjectID.MatchString(t.Tokens.Project) || isGeminiSubscription(t.Tokens.OAuthType) {
 		return nil, errSupplyOAuthExpired
 	}
 	return &t, nil
@@ -273,6 +285,13 @@ func (s *SupplierService) CompleteSupplyOAuth(ctx context.Context, userID int64,
 }
 
 func (s *SupplierService) CancelSupplyOAuth(ctx context.Context, userID int64, id string) error {
+	if strings.HasPrefix(id, supplyGeminiGrantPrefix) {
+		_, err := s.readGeminiGrant(ctx, userID, id, true)
+		if errors.Is(err, errSupplyOAuthExpired) {
+			return nil
+		}
+		return err
+	}
 	if s.oauth != nil {
 		_, err := s.oauth.read(ctx, userID, "grant", id, true)
 		if err == nil {

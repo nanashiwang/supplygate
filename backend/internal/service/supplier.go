@@ -390,6 +390,7 @@ type SupplierService struct {
 	testTokenSecret    []byte
 	vault              *SupplyVault
 	oauth              *supplyOAuth
+	geminiSubscription *supplyOAuth
 	antigravity        *supplyAntigravity
 	personal           *personalOAuth
 	identities         *identityRegistry
@@ -697,7 +698,7 @@ func canRenewSupplyAPI(account *Account, input SupplierAccountInput) bool {
 		account.SupplyChannel() != input.SupplyChannel {
 		return false
 	}
-	return account.Type == AccountTypeAPIKey || ((account.IsSupplyProject() || account.IsSupplyAntigravity()) &&
+	return account.Type == AccountTypeAPIKey || (account.IsSupplyOAuth() &&
 		input.SupplyMode == SupplyModeSubscription && input.ConnectionKind == "oauth" && input.OAuthGrantID != "")
 }
 
@@ -1419,6 +1420,7 @@ func normalizeSupportedModels(models []string) []string {
 func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int64) *Account {
 	account := &Account{
 		supplyPreflight:    input.oauthGrant,
+		SupportedModels:    input.SupportedModels,
 		ID:                 0,
 		Name:               strings.TrimSpace(input.Name),
 		Notes:              normalizeAccountNotes(input.Notes),

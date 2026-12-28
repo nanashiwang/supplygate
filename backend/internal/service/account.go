@@ -128,8 +128,8 @@ func (a *Account) EffectiveLoadFactor() int {
 func (a *Account) IsSchedulable() bool {
 	if a.OwnerType == AccountOwnerTypeSupplier {
 		// A scoped, sealed Cloud project grant is distinct from a personal login.
-		project := a.IsSupplyProject() || a.IsSupplyAntigravity() ||
-			(a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential("supply_project_metadata") == "true" && a.GetCredential("supply_quota_project") != "") ||
+		project := a.IsSupplyOAuth() ||
+			(a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential("supply_project_metadata") == "true" && (a.GetCredential("supply_quota_project") != "" || (isGeminiSubscription(a.GeminiOAuthType()) && a.GetCredential("project_id") != ""))) ||
 			(a.Type == AccountTypeOAuth && a.Platform == PlatformAntigravity && a.GetCredential("supply_project_metadata") == "true")
 		if a.ApprovalStatus != AccountApprovalStatusApproved || (a.Type != AccountTypeAPIKey && !project) {
 			return false
@@ -513,6 +513,19 @@ func (a *Account) GetModelMapping() map[string]string {
 }
 
 func (a *Account) resolveModelMapping(rawMapping map[string]any) map[string]string {
+	// Only the exact models in the supplier's consent are eligible. New
+	// catalog models need not be in the built-in admin mapping.
+	if a.OwnerType == AccountOwnerTypeSupplier && a.Platform == PlatformAntigravity && a.Type == AccountTypeOAuth && len(a.SupportedModels) > 0 {
+		mapping := make(map[string]string, len(a.SupportedModels))
+		for _, model := range a.SupportedModels {
+			mapped := domain.DefaultAntigravityModelMapping[model]
+			if mapped == "" {
+				mapped = model
+			}
+			mapping[model] = mapped
+		}
+		return mapping
+	}
 	if a.Credentials == nil {
 		// Antigravity 平台使用默认映射
 		if a.Platform == domain.PlatformAntigravity {

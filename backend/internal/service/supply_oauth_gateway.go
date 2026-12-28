@@ -22,23 +22,32 @@ type supplyOAuthAccounts interface {
 var errSupplyOAuthInactive = errors.New("gemini project authorization unavailable")
 
 func (p *GeminiTokenProvider) supplyAccessToken(ctx context.Context, a *Account) (string, error) {
-	if a.SupplierID == nil || *a.SupplierID < 1 || a.GeminiOAuthType() != "ai_studio" || a.ProxyID != nil || a.Proxy != nil ||
-		a.GetGeminiBaseURL(geminicli.AIStudioBaseURL) != geminicli.AIStudioBaseURL || a.GetCredential("project_id") != "" {
+	if a.SupplierID == nil || *a.SupplierID < 1 || a.ProxyID != nil || a.Proxy != nil {
 		return "", errSupplyOAuthInactive
 	}
+	kind := a.GeminiOAuthType()
+	subscription := isGeminiSubscription(kind)
 	project := a.GetCredential("supply_quota_project")
+	if subscription {
+		if project != "" || a.GetCredential("base_url") != geminicli.GeminiCliBaseURL || a.SupplyMode() != SupplyModeSubscription || a.SupplyChannel() == "" {
+			return "", errSupplyOAuthInactive
+		}
+		project = a.GetCredential("project_id")
+	} else if kind != "ai_studio" || a.GetGeminiBaseURL(geminicli.AIStudioBaseURL) != geminicli.AIStudioBaseURL || a.GetCredential("project_id") != "" {
+		return "", errSupplyOAuthInactive
+	}
 	if !supplyProjectID.MatchString(project) {
 		return "", errSupplyOAuthInactive
 	}
 	if a.ID == 0 {
 		g := a.supplyPreflight
-		if g == nil || g.Project != project || g.ExpiresAt <= time.Now().Unix() || g.Access == "" {
+		if g == nil || (subscription && (g.OAuthType != kind || g.ClientID != geminicli.GeminiCLIOAuthClientID)) || g.Project != project || g.ExpiresAt <= time.Now().Unix() || g.Access == "" {
 			return "", errSupplyOAuthInactive
 		}
 		return g.Access, nil
 	}
 	accounts, ok := p.accountRepo.(supplyOAuthAccounts)
-	if !ok || p.geminiOAuthService == nil || p.geminiOAuthService.cfg == nil || !p.geminiOAuthService.GetOAuthConfig().AIStudioOAuthEnabled {
+	if !ok || p.geminiOAuthService == nil || p.geminiOAuthService.cfg == nil || (!subscription && !p.geminiOAuthService.GetOAuthConfig().AIStudioOAuthEnabled) {
 		return "", errSupplyOAuthInactive
 	}
 	// Recheck revocation on the primary row even for a cached scheduler snapshot.
@@ -48,7 +57,12 @@ func (p *GeminiTokenProvider) supplyAccessToken(ctx context.Context, a *Account)
 		return "", errSupplyOAuthInactive
 	}
 	grant := current.openSupplyOAuth()
-	if grant == nil || grant.Project != project || grant.ClientID != strings.TrimSpace(p.geminiOAuthService.cfg.Gemini.OAuth.ClientID) {
+	expectedClient := strings.TrimSpace(p.geminiOAuthService.cfg.Gemini.OAuth.ClientID)
+	if subscription {
+		expectedClient = geminicli.GeminiCLIOAuthClientID
+	}
+	if grant == nil || grant.Project != project || grant.ClientID != expectedClient || current.GeminiOAuthType() != kind ||
+		current.SupplyMode() != a.SupplyMode() || current.SupplyChannel() != a.SupplyChannel() {
 		return "", errSupplyOAuthInactive
 	}
 	if grant.ExpiresAt > time.Now().Add(time.Minute).Unix() {
@@ -59,8 +73,20 @@ func (p *GeminiTokenProvider) supplyAccessToken(ctx context.Context, a *Account)
 	// as a fallback. A concurrent withdrawal must win over a slow refresh.
 	sealed := current.GetCredential(sealedSupplyKey)
 	value, err, _ := p.supplyRefresh.Do(fmt.Sprintf("%d:%s", a.ID, sealed), func() (any, error) {
-		resp, err := p.geminiOAuthService.oauthClient.RefreshToken(ctx, "ai_studio", grant.Refresh, "")
-		if err != nil || grant.apply(resp) != nil {
+		resp, err := p.geminiOAuthService.oauthClient.RefreshToken(ctx, kind, grant.Refresh, "")
+		if err != nil || resp == nil {
+			return "", errSupplyOAuthInactive
+		}
+		if subscription {
+			if strings.TrimSpace(resp.AccessToken) == "" || resp.ExpiresIn <= 60 || resp.ExpiresIn > 86400 {
+				return "", errSupplyOAuthInactive
+			}
+			grant.Access = resp.AccessToken
+			if strings.TrimSpace(resp.RefreshToken) != "" {
+				grant.Refresh = resp.RefreshToken
+			}
+			grant.ExpiresAt = time.Now().Unix() + resp.ExpiresIn
+		} else if grant.apply(resp) != nil {
 			return "", errSupplyOAuthInactive
 		}
 		if err := current.supplyVault.protectOAuth(current, grant); err != nil {

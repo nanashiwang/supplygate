@@ -66,6 +66,11 @@ func (v *SupplyVault) protectOAuth(a *Account, tokens *supplyOAuthTokens) error 
 			scope.BaseURL != geminicli.AIStudioBaseURL {
 			return ErrSupplierAccountInvalid
 		}
+	case "google_one", "code_assist":
+		if tokens.ClientID != geminicli.GeminiCLIOAuthClientID || !supplyProjectID.MatchString(tokens.Project) || a.Platform != PlatformGemini ||
+			scope.Mode != SupplyModeSubscription || scope.Channel == "" || scope.BaseURL != geminicli.GeminiCliBaseURL {
+			return ErrSupplierAccountInvalid
+		}
 	case "antigravity":
 		if a.Platform != PlatformAntigravity || scope.BaseURL != supplyAntigravityBaseURL {
 			return ErrSupplierAccountInvalid
@@ -100,6 +105,10 @@ func (v *SupplyVault) seal(a *Account, scope supplyAuthorization) error {
 			if scope.OAuth.PlanType != "" {
 				a.Credentials["plan_type"] = scope.OAuth.PlanType
 			}
+		} else if isGeminiSubscription(scope.OAuth.OAuthType) {
+			a.Credentials["oauth_type"] = scope.OAuth.OAuthType
+			a.Credentials["project_id"] = scope.OAuth.Project
+			a.Credentials["tier_id"] = scope.OAuth.PlanType
 		} else {
 			a.Credentials["oauth_type"] = "ai_studio"
 			a.Credentials["supply_quota_project"] = scope.OAuth.Project
@@ -135,8 +144,8 @@ func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
 	}
 	switch a.Platform {
 	case PlatformGemini:
-		if a.GetCredential("oauth_type") != "ai_studio" || a.GetCredential("project_id") != "" ||
-			a.GetCredential("base_url") != geminicli.AIStudioBaseURL {
+		if !a.IsSupplyGeminiSubscription() && (a.GetCredential("oauth_type") != "ai_studio" || a.GetCredential("project_id") != "" ||
+			a.GetCredential("base_url") != geminicli.AIStudioBaseURL) {
 			return nil
 		}
 	case PlatformAntigravity:
@@ -150,7 +159,12 @@ func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
 	if bound == nil || bound.OAuth == nil {
 		return nil
 	}
-	if a.Platform == PlatformGemini {
+	if a.IsSupplyGeminiSubscription() {
+		if bound.OAuth.Project != a.GetCredential("project_id") || bound.OAuth.OAuthType != a.GeminiOAuthType() ||
+			bound.OAuth.ClientID != geminicli.GeminiCLIOAuthClientID {
+			return nil
+		}
+	} else if a.Platform == PlatformGemini {
 		if bound.OAuth.Project != a.GetCredential("supply_quota_project") ||
 			(bound.OAuth.OAuthType != "" && bound.OAuth.OAuthType != "ai_studio") {
 			return nil

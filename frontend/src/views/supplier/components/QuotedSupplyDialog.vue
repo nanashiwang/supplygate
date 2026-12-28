@@ -23,6 +23,7 @@
           <label class="block">{{ t('market.name') }}
             <input v-model.trim="name" class="input mt-1" :disabled="renewing" maxlength="80" required>
           </label>
+          <GeminiSupplyAuthorization v-if="quote.auth === 'gemini_oauth'" v-model="geminiGrant" :channel="quote.channel" />
           <label v-if="isAntigravityQuote" class="block">{{ t('market.antigravityRefreshToken') }}
             <textarea
               v-model.trim="antigravityRefreshToken"
@@ -33,10 +34,12 @@
               class="input mt-1 font-mono text-xs leading-6"
               maxlength="4096"
               required
-              :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
+              :placeholder="t('market.rtSingle')"
             />
             <span class="workspace-caption mt-1 block leading-5">{{ t('market.antigravityRefreshTokenHint') }}</span>
           </label>
+          <a v-if="isAntigravityQuote && !account" class="text-sm text-primary-600 hover:underline"
+            :href="'/supplier/supply?mode=subscription&amp;channel=' + encodeURIComponent(quote.channel)">{{ t('market.rtBatchLink') }}</a>
           <label v-if="isAzureQuote && quote.auth === 'key'" class="block">{{ t('market.supplyForm.azureEndpointLabel') }}
             <input
               v-model.trim="azureEndpoint"
@@ -99,7 +102,7 @@
             <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
           </label>
           <label class="flex items-start gap-2 text-xs leading-5">
-            <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t(isAntigravityQuote ? 'market.antigravityConsent' : 'market.accept') }}
+            <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t(isAntigravityQuote ? 'market.antigravityConsent' : quote.auth === 'gemini_oauth' ? 'market.geminiConsent' : 'market.accept') }}
           </label>
         </template>
       </fieldset>
@@ -120,6 +123,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import GeminiSupplyAuthorization from './GeminiSupplyAuthorization.vue'
 import SupplyProxyConfig from './SupplyProxyConfig.vue'
 import { formatPercent, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
@@ -149,6 +153,7 @@ const azureEndpointResult = computed(() => normalizeAzureEndpointInput(azureEndp
 const isAntigravityQuote = computed(() => props.quote.auth === 'refresh_token')
 const secret = ref('')
 const antigravityRefreshToken = ref('')
+const geminiGrant = ref<ProjectGrant>()
 const project = ref('')
 const consent = ref(false)
 const accepted = ref(false)
@@ -167,8 +172,8 @@ const needsReview = computed(() => props.quote.mode === 'subscription' || choice
     (other.discount !== q.discount || JSON.stringify(other.base) !== JSON.stringify(q.base))))))
 const ready = computed(() => !busy.value && secure && (needsGrant
   ? consent.value && !!project.value
-  : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || (
-    (isAntigravityQuote.value ? antigravityRefreshToken.value.length >= 8 : secret.value.length >= 8) &&
+  : accepted.value && !!selected.value.length && !!name.value && (props.quote.auth === 'gemini_oauth' ? !!geminiGrant.value : !!props.grant || (
+    (isAntigravityQuote.value ? antigravityRefreshToken.value.length >= 8 && !/\s/.test(antigravityRefreshToken.value) : secret.value.length >= 8) &&
     (isAntigravityQuote.value || isProxyConfigReady(proxyConfig.value)) &&
     (!isAzureQuote.value || azureEndpointResult.value.ok)
   ))))
@@ -224,7 +229,7 @@ async function submit() {
       error.value = azureEndpointErrorText(azureEndpointResult.value.ok ? undefined : azureEndpointResult.value.reason)
       return
     }
-    let oauthGrantID = props.grant?.grant_id
+    let oauthGrantID = geminiGrant.value?.grant_id || props.grant?.grant_id
     if (isAntigravityQuote.value) {
       const grant = await supplyCatalogAPI.startAntigravity(q.channel, antigravityRefreshToken.value, true)
       if (disposed) return
@@ -244,6 +249,7 @@ async function submit() {
     payload.test_token = receipt.test_token
     if (id) await supplierAPI.updateAccount(id, payload)
     else await supplierAPI.createAccount(payload)
+    geminiGrant.value = undefined
     submitted = true
     if (disposed) return
     secret.value = ''
@@ -253,6 +259,7 @@ async function submit() {
     emit('submitted', q.platform)
   } catch (cause) {
     const reason = (cause as { reason?: string })?.reason
+    if (reason === 'SUPPLY_OAUTH_EXPIRED') geminiGrant.value = undefined
     error.value = t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
   } finally {
     busy.value = false

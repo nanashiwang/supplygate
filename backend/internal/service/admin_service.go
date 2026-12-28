@@ -2452,12 +2452,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			account.ProxyID = nil
 			account.Proxy = nil
 		case input.ProxyID != nil && *input.ProxyID > 0 && (oldProxyID == nil || *input.ProxyID != *oldProxyID):
-			if account.IsSupplyProject() {
+			if account.IsSupplyOAuth() {
 				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
 			}
 			account.ProxyID = input.ProxyID
 			account.Proxy = nil
-		case (oldProxyID != nil || (input.ProxyID != nil && *input.ProxyID == ProxyIDAuto)) && !account.IsSupplyProject():
+		case (oldProxyID != nil || (input.ProxyID != nil && *input.ProxyID == ProxyIDAuto)) && !account.IsSupplyOAuth():
 			picked, pickErr := s.pickSystemProxyForAccount(ctx, oldProxyID)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
@@ -2475,7 +2475,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		case ProxyIDClear:
 			account.ProxyID = nil
 		case ProxyIDAuto:
-			if account.IsSupplyProject() {
+			if account.IsSupplyOAuth() {
 				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
 			}
 			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.ProxyID)
@@ -2488,13 +2488,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			pid := picked.ID
 			account.ProxyID = &pid
 		default:
-			if *input.ProxyID > 0 && account.IsSupplyProject() {
+			if *input.ProxyID > 0 && account.IsSupplyOAuth() {
 				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
 			}
 			account.ProxyID = input.ProxyID
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
-	} else if wasDisabled && targetStatus == StatusActive && account.ProxyID == nil && !account.IsSupplyProject() && s.proxyRepo != nil {
+	} else if wasDisabled && targetStatus == StatusActive && account.ProxyID == nil && !account.IsSupplyOAuth() && s.proxyRepo != nil {
 		picked, pickErr := s.getSystemProxyPool().PickOne(ctx)
 		if pickErr != nil {
 			return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
@@ -2632,7 +2632,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 						}
 					}
 				}
-				if account.IsSupplyProject() {
+				if account.IsSupplyOAuth() {
 					supplyProjectIDs[account.ID] = true
 				}
 				if account.Status == StatusDisabled {

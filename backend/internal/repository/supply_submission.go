@@ -190,7 +190,7 @@ func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*ser
 		}
 		update := client.Account.UpdateOneID(a.ID).SetSchedulable(a.Schedulable)
 		if a.Schedulable {
-			if (current.Type != service.AccountTypeAPIKey && !accountEntityToService(current).IsSupplyProject()) || current.Status != service.StatusActive ||
+			if (current.Type != service.AccountTypeAPIKey && !accountEntityToService(current).IsSupplyOAuth()) || current.Status != service.StatusActive ||
 				(current.ExpiresAt != nil && !current.ExpiresAt.After(time.Now())) {
 				return service.ErrSupplyReviewChanged
 			}
@@ -233,7 +233,7 @@ func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*ser
 // group or override the operator's priority, multiplier or cooldown.
 func (r *accountRepository) RenewSupplyAPI(ctx context.Context, a *service.Account) error {
 	return r.saveSupply(ctx, a, service.AccountApprovalStatusApproved, func(accounts *accountRepository, _ *supplierRepository) error {
-		project := a.IsSupplyProject() && a.SupplyMode() == service.SupplyModeSubscription
+		project := a.IsSupplyOAuth() && a.SupplyMode() == service.SupplyModeSubscription
 		if (a.Type != service.AccountTypeAPIKey && !project) || a.SupplierTestedAt == nil || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {
 			return service.ErrSupplyReviewChanged
 		}

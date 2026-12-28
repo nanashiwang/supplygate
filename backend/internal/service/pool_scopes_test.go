@@ -90,6 +90,12 @@ func TestEffectiveAccountPoolScopeAndFiltering(t *testing.T) {
 
 	all := []Account{claudeSub, claudeAPI, openaiLegacyOAuth, openaiLegacyAPI, geminiSub, antigravity}
 
+	scopes, err := NormalizeAndValidatePoolScopes([]string{"antigravity:subscription"})
+	require.NoError(t, err)
+	require.Equal(t, []string{PoolScopeAntigravitySubscription}, scopes)
+	require.Equal(t, []Account{antigravity}, FilterAccountsByPoolScopes(WithPoolScopes(context.Background(), scopes), all))
+	require.Equal(t, []Account{geminiSub}, FilterAccountsByPoolScopes(WithPoolScopes(context.Background(), []string{PoolScopeGeminiSubscription}), all))
+
 	// Empty context = all pools
 	require.Len(t, FilterAccountsByPoolScopes(context.Background(), all), len(all))
 

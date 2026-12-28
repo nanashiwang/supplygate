@@ -467,6 +467,10 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 		return nil, fmt.Errorf("invalid state")
 	}
 
+	return s.exchangeSession(ctx, input, session)
+}
+
+func (s *GeminiOAuthService) exchangeSession(ctx context.Context, input *GeminiExchangeCodeInput, session *geminicli.OAuthSession) (*GeminiTokenInfo, error) {
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
 		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, input.ProxyID)
@@ -521,7 +525,9 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] Token expires_in: %d seconds", tokenResp.ExpiresIn)
 
 	sessionProjectID := strings.TrimSpace(session.ProjectID)
-	s.sessionStore.Delete(input.SessionID)
+	if input.SessionID != "" {
+		s.sessionStore.Delete(input.SessionID)
+	}
 
 	// 计算过期时间：减去 5 分钟安全时间窗口（考虑网络延迟和时钟偏差）
 	// 同时设置下界保护，防止 expires_in 过小导致过去时间（引发刷新风暴）

@@ -14,6 +14,9 @@ import UsageView from '../UsageView.vue'
 const mocks = vi.hoisted(() => ({
   market: vi.fn(),
   startProject: vi.fn(),
+  startAntigravity: vi.fn(),
+  startGemini: vi.fn(),
+  completeGemini: vi.fn(),
   completeProject: vi.fn(),
   cancelProject: vi.fn(),
   testAccount: vi.fn(),
@@ -39,6 +42,9 @@ vi.mock('@/api/supplyCatalog', async (importOriginal) => {
     supplyCatalogAPI: {
       market: mocks.market,
       startProject: mocks.startProject,
+      startAntigravity: mocks.startAntigravity,
+      startGemini: mocks.startGemini,
+      completeGemini: mocks.completeGemini,
       completeProject: mocks.completeProject,
       cancelProject: mocks.cancelProject
     }
@@ -171,6 +177,84 @@ describe('Supply module views', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  async function subscriptionForm(channel: string) {
+    const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=subscription&channel=' + channel)
+    const models = ['gemini-3.8-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium']
+    mocks.market.mockResolvedValueOnce({
+      ...sampleMarket,
+      offers: [...sampleMarket.offers, ...models.flatMap(model => [
+        { ...sampleMarket.offers[3], channel: 'Antigravity', model, platform: 'antigravity', auth: 'refresh_token', discount: 0.29 },
+        { ...sampleMarket.offers[3], channel: 'Gemini', model, auth: 'gemini_oauth', discount: 0.29 }
+      ])]
+    })
+    const wrapper = mount(SupplySubmitView, {
+      global: { plugins: [pinia, router, i18n], stubs: { AppLayout: { template: '<div><slot /></div>' } } }
+    })
+    await flushPromises()
+    expect(wrapper.find('#supply-keys').exists()).toBe(false)
+    expect(wrapper.text()).toContain('29%')
+    expect(wrapper.findAll('input[type=checkbox]:not([required])')).toHaveLength(6)
+    return wrapper
+  }
+
+  it('Antigravity 逐行去重，整批锁定，重试只提交未成功的授权', async () => {
+    const w = await subscriptionForm('Antigravity')
+    const input = w.get('#supply-refresh-token')
+    await input.setValue('1//example-one\n1//example-one\n1//example-two')
+    await w.get('input[type=checkbox][required]').setValue(true)
+    mocks.startAntigravity.mockResolvedValueOnce({ grant_id: 'g1' }).mockResolvedValueOnce({ grant_id: 'g2' })
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tested' }).mockRejectedValueOnce({ message: '1//example-two' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 11 })
+    await w.get('form').trigger('submit')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.startAntigravity).toHaveBeenCalledTimes(2)
+    expect(mocks.createAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({ oauth_grant_id: 'g1', type: 'oauth', test_token: 'tested' })
+    expect(JSON.stringify(mocks.testAccount.mock.calls)).not.toContain('1//')
+    expect((input.element as HTMLTextAreaElement).value).toBe('1//example-two')
+    expect(w.text()).not.toContain('1//example')
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'again' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 12 })
+    await w.get('input[type=checkbox][required]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.startAntigravity).toHaveBeenCalledTimes(2)
+    expect(mocks.createAccount.mock.calls[1][0]).toMatchObject({ oauth_grant_id: 'g2', name: 'Antigravity #3' })
+    expect((input.element as HTMLTextAreaElement).value).toBe('')
+    w.unmount()
+  })
+
+  it.each(['google_one', 'code_assist'])('Gemini 订阅在 %s 授权后仅提交一次性凭证', async kind => {
+    const w = await subscriptionForm('Gemini')
+    mocks.startGemini.mockResolvedValue({ authorization_url: 'https://accounts.google.com/auth', state: 'new' })
+    mocks.completeGemini.mockResolvedValue({ grant_id: 'google-grant', project_id: 'my-project' })
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tested' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 12 })
+    await w.get('input[value="' + kind + '"]').setValue()
+    await w.get('input[placeholder="example-project"]').setValue('my-project')
+    await w.get('[data-gemini-start]').trigger('click')
+    await flushPromises()
+    expect(mocks.startGemini).toHaveBeenCalledWith('Gemini', kind, 'my-project')
+    await w.get('[data-gemini-code]').setValue('https://example.test/?code=abc&state=old')
+    await w.get('[data-gemini-complete]').trigger('click')
+    expect(mocks.completeGemini).not.toHaveBeenCalled()
+    await w.get('[data-gemini-code]').setValue('current-code')
+    await w.get('[data-gemini-complete]').trigger('click')
+    await flushPromises()
+    expect(mocks.completeGemini).toHaveBeenCalledWith('new', 'current-code')
+    await w.get('input[type=checkbox][required]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({ oauth_grant_id: 'google-grant', type: 'oauth', platform: 'gemini', test_token: 'tested' })
+    expect(mocks.createAccount.mock.calls[0][0]).not.toHaveProperty('credentials')
+    await w.get('#supply-channel-select').setValue('Antigravity')
+    expect(w.find('#supply-refresh-token').exists()).toBe(true)
+    expect(w.find('[data-gemini-start]').exists()).toBe(false)
+    w.unmount()
   })
 
   it('SupplySubmitView pre-fills from query, deduplicates batch keys, submits with notes, and hides raw keys on error', async () => {
