@@ -70,6 +70,23 @@ function createUser(overrides: Partial<User> = {}): User {
 }
 
 describe('ProfileInfoCard', () => {
+  it('keeps the regular profile when personal key access is granted', async () => {
+    const wrapper = mount(ProfileInfoCard, {
+      props: { user: createUser() },
+      global: { stubs: { Icon: true } }
+    })
+    const overview = () => wrapper.get('[data-testid="profile-overview-hero"]')
+    const regular = overview().text()
+    await wrapper.setProps({ user: createUser({ role: 'key_admin' }) })
+    expect(overview().text()).toBe(regular)
+    expect(overview().find('[data-testid="profile-overview-metric-concurrency"]').exists()).toBe(false)
+    await wrapper.setProps({ user: createUser({ role: 'admin' }) })
+    expect(overview().text()).toContain('Administrator')
+    expect(overview().text()).toContain('Account Balance')
+    expect(overview().text()).toContain('Concurrency Limit')
+    wrapper.unmount()
+  })
+
   it('renders basic account information inside the new overview shell', () => {
     const wrapper = mount(ProfileInfoCard, {
       props: {

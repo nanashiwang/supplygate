@@ -24,8 +24,8 @@
                 <h2 class="truncate text-2xl font-semibold text-gray-900 dark:text-white">
                   {{ displayName }}
                 </h2>
-                <span :class="['badge', user?.role === 'admin' ? 'badge-primary' : 'badge-gray']">
-                  {{ user?.role === 'admin' ? t('profile.administrator') : user?.role === 'key_admin' ? t('admin.users.roles.key_admin') : t('profile.user') }}
+                <span :class="['badge', isAdmin ? 'badge-primary' : 'badge-gray']">
+                  {{ isAdmin ? t('profile.administrator') : t('profile.user') }}
                 </span>
                 <span
                   :class="['badge', user?.status === 'active' ? 'badge-success' : 'badge-danger']"
@@ -61,9 +61,9 @@
               </div>
             </div>
 
-            <div class="grid gap-3" :class="{ 'sm:grid-cols-3': user?.role === 'admin' }">
+            <div class="grid gap-3" :class="{ 'sm:grid-cols-3': isAdmin }">
               <div
-                v-if="user?.role === 'admin'"
+                v-if="isAdmin"
                 data-testid="profile-overview-metric-balance"
                 class="rounded-2xl bg-white/85 px-4 py-3 shadow-sm ring-1 ring-white/70 dark:bg-dark-900/60 dark:ring-dark-700"
               >
@@ -75,7 +75,7 @@
                 </p>
               </div>
               <div
-                v-if="user?.role === 'admin' || user?.role === 'key_admin'"
+                v-if="isAdmin"
                 data-testid="profile-overview-metric-concurrency"
                 class="rounded-2xl bg-white/85 px-4 py-3 shadow-sm ring-1 ring-white/70 dark:bg-dark-900/60 dark:ring-dark-700"
               >
@@ -210,6 +210,7 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useI18n()
+const isAdmin = computed(() => props.user?.role === 'admin')
 
 function normalizeBindingStatus(binding: boolean | UserAuthBindingStatus | undefined): boolean | null {
   if (typeof binding === 'boolean') {
