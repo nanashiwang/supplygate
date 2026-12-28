@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -455,4 +456,50 @@ func TestTransformClaudeToGeminiWithOptions_PreservesWebSearchAlongsideFunctions
 	require.Len(t, req.Request.Tools[0].FunctionDeclarations, 1)
 	require.Equal(t, "get_weather", req.Request.Tools[0].FunctionDeclarations[0].Name)
 	require.NotNil(t, req.Request.Tools[1].GoogleSearch)
+}
+
+func TestTransformClaudeToGemini_SessionIDMatchesOfficialShape(t *testing.T) {
+	newReq := func(userID, text string) *ClaudeRequest {
+		req := &ClaudeRequest{
+			Model: "claude-3-5-sonnet-latest",
+			Messages: []ClaudeMessage{
+				{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"` + text + `"}]`)},
+			},
+		}
+		if userID != "" {
+			req.Metadata = &ClaudeMetadata{UserID: userID}
+		}
+		return req
+	}
+
+	// 同一会话（同一 metadata.user_id）多轮请求应得到同一个 sessionId，且为有符号 int64 十进制。
+	first, err := TransformClaudeToGeminiWithOptions(newReq("user_abc_session_1", "say hi"), "p", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+	second, err := TransformClaudeToGeminiWithOptions(newReq("user_abc_session_1", "second turn"), "p", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+	var r1, r2 V1InternalRequest
+	require.NoError(t, json.Unmarshal(first, &r1))
+	require.NoError(t, json.Unmarshal(second, &r2))
+	require.Equal(t, r1.Request.SessionID, r2.Request.SessionID)
+	_, parseErr := strconv.ParseInt(r1.Request.SessionID, 10, 64)
+	require.NoError(t, parseErr, "sessionId 应为有符号 int64 十进制: %q", r1.Request.SessionID)
+
+	// 不同会话应得到不同 sessionId。
+	other, err := TransformClaudeToGeminiWithOptions(newReq("user_abc_session_2", "say hi"), "p", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+	var r3 V1InternalRequest
+	require.NoError(t, json.Unmarshal(other, &r3))
+	require.NotEqual(t, r1.Request.SessionID, r3.Request.SessionID)
+
+	// 没有 metadata.user_id 时，相同首条消息仍稳定。
+	plain1, err := TransformClaudeToGeminiWithOptions(newReq("", "say hi"), "p", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+	plain2, err := TransformClaudeToGeminiWithOptions(newReq("", "say hi"), "p", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+	var p1, p2 V1InternalRequest
+	require.NoError(t, json.Unmarshal(plain1, &p1))
+	require.NoError(t, json.Unmarshal(plain2, &p2))
+	require.Equal(t, p1.Request.SessionID, p2.Request.SessionID)
+	_, parseErr = strconv.ParseInt(p1.Request.SessionID, 10, 64)
+	require.NoError(t, parseErr)
 }

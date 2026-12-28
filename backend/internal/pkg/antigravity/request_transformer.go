@@ -20,23 +20,31 @@ var (
 	sessionRandMutex sync.Mutex
 )
 
-// generateStableSessionID 基于用户消息内容生成稳定的 session ID
-func generateStableSessionID(contents []GeminiContent) string {
-	// 查找第一个 user 消息的文本
-	for _, content := range contents {
-		if content.Role == "user" && len(content.Parts) > 0 {
-			if text := content.Parts[0].Text; text != "" {
-				h := sha256.Sum256([]byte(text))
-				n := int64(binary.BigEndian.Uint64(h[:8])) & 0x7FFFFFFFFFFFFFFF
-				return "-" + strconv.FormatInt(n, 10)
-			}
-		}
+// generateStableSessionID 生成与官方客户端一致的会话级 session ID：
+// 每个会话一个随机有符号 int64 的十进制字符串（可正可负），同一会话内所有请求保持一致。
+// seed 为空时退回随机值。
+func generateStableSessionID(seed string) string {
+	if seed != "" {
+		h := sha256.Sum256([]byte(seed))
+		return strconv.FormatInt(int64(binary.BigEndian.Uint64(h[:8])), 10)
 	}
 	// 回退：生成随机 session ID
 	sessionRandMutex.Lock()
-	n := sessionRand.Int63n(9_000_000_000_000_000_000)
+	n := int64(sessionRand.Uint64())
 	sessionRandMutex.Unlock()
-	return "-" + strconv.FormatInt(n, 10)
+	return strconv.FormatInt(n, 10)
+}
+
+// firstUserMessageText 返回首条用户消息的文本，用作会话种子。
+func firstUserMessageText(contents []GeminiContent) string {
+	for _, content := range contents {
+		if content.Role == "user" && len(content.Parts) > 0 {
+			if text := content.Parts[0].Text; text != "" {
+				return text
+			}
+		}
+	}
+	return ""
 }
 
 type TransformOptions struct {
@@ -134,6 +142,12 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 4. 构建 tools
 	tools := buildTools(claudeReq.Tools)
 
+	// 优先用 metadata.user_id 作为会话种子，其次用首条用户消息，同一会话得到相同 sessionId
+	sessionSeed := strings.TrimSpace(firstUserMessageText(contents))
+	if claudeReq.Metadata != nil && strings.TrimSpace(claudeReq.Metadata.UserID) != "" {
+		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
+	}
+
 	// 5. 构建内部请求
 	innerRequest := GeminiRequest{
 		Contents: contents,
@@ -143,8 +157,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 				Mode: "VALIDATED",
 			},
 		},
-		// 总是生成 sessionId，基于用户消息内容
-		SessionID: generateStableSessionID(contents),
+		SessionID: generateStableSessionID(sessionSeed),
 	}
 
 	if systemInstruction != nil {
@@ -155,11 +168,6 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	}
 	if len(tools) > 0 {
 		innerRequest.Tools = tools
-	}
-
-	// 如果提供了 metadata.user_id，优先使用
-	if claudeReq.Metadata != nil && claudeReq.Metadata.UserID != "" {
-		innerRequest.SessionID = claudeReq.Metadata.UserID
 	}
 
 	// 6. 包装为 v1internal 请求
