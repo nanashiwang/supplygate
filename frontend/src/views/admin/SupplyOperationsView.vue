@@ -49,7 +49,11 @@
       </div>
       <div v-if="!data && loading" class="flex justify-center py-16"><LoadingSpinner /></div>
       <template v-if="data && summary">
-        <div class="workspace-grid" :aria-busy="loading">
+        <div class="workspace-grid" :class="{ five: report }" :aria-busy="loading">
+          <MetricCard v-if="report" compact :label="t('supplyOps.official') + ' (USD)'" :value="usd(summary.official)"
+            :title="exactUSD(summary.official)" :hint="summary.pending_requests ? t('supplyOps.pendingPrice', { n: summary.pending_requests }) : t('supplyOps.officialNote')">
+            <template #indicator><ChartPie /></template>
+          </MetricCard>
           <MetricCard compact :label="t('supplyOps.estimated') + ' (USD)'" :value="usd(summary.supply)"
             :title="exactUSD(summary.supply)" :hint="t('supplyOps.estimatedNote')">
             <template #indicator><CircleDollarSign /></template>
@@ -76,7 +80,7 @@
               </div>
             </div>
             <TrendChart :key="metric" class="mt-6" :values="data.trend.map(p => p[metric])"
-              :labels="data.trend.map(p => p.bucket.slice(-5))" :label="chartLabel" :format="metric === 'supply' ? usd : compact" />
+              :labels="data.trend.map(p => p.bucket.slice(-5))" :label="chartLabel" :format="metric === 'supply' || metric === 'official' ? usd : compact" />
           </section>
           <section v-else-if="!summary.providers" class="workspace-panel spectrum setup">
             <h2>{{ t('supplyOps.first') }}</h2>
@@ -110,7 +114,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
-import { Activity, ArrowRight, CircleDollarSign, Compass, RefreshCw, Search, UsersRound, Wallet, X } from '@lucide/vue'
+import { Activity, ArrowRight, ChartPie, CircleDollarSign, Compass, RefreshCw, Search, UsersRound, Wallet, X } from '@lucide/vue'
 import type { ReportPreset, SupplyProvider, SupplyQuery, SupplyReport } from '@/api/admin/suppliers'
 import { suppliersAPI } from '@/api/admin/suppliers'
 import { compact, formatCount, offsetDay } from '@/utils/supplierReport'
@@ -147,8 +151,9 @@ const loading = ref(false)
 const failed = ref(false)
 const invalid = ref(false)
 const selected = ref<SupplyProvider>()
-const metric = ref<'supply' | 'requests' | 'tokens'>('supply')
+const metric = ref<'official' | 'supply' | 'requests' | 'tokens'>(props.report ? 'official' : 'supply')
 const charts = computed(() => [
+  { key: 'official', label: t('supplyOps.official') },
   { key: 'supply', label: t('supplyOps.estimated') },
   { key: 'requests', label: t('supplyOps.request') },
   { key: 'tokens', label: 'Tokens' }

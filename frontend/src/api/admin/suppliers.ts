@@ -51,7 +51,15 @@ export interface SupplyQuery {
   page_size?: number
 }
 
+export interface SupplyDrilldown {
+  account_id?: number
+  model?: string
+  pool?: string
+}
+
 export interface SupplyAmounts {
+  official: number
+  pending_requests: number
   requests: number
   tokens: number
   standard: number
@@ -101,6 +109,7 @@ export interface SupplyReport extends SupplyPeriod {
 }
 
 export interface SupplyBreakdown extends SupplyAmounts {
+  pool?: string
   name: string
   account_id?: number
   withdrawn?: boolean
@@ -108,9 +117,12 @@ export interface SupplyBreakdown extends SupplyAmounts {
 
 export interface SupplyDetail extends SupplyPeriod {
   total: number
+  summary: SupplyAmounts
+  pools: SupplyBreakdown[]
   accounts: SupplyBreakdown[]
   models: SupplyBreakdown[]
-  calls: (Omit<SupplyAmounts, 'requests'> & {
+  calls: (Omit<SupplyAmounts, 'requests' | 'pending_requests'> & {
+    pool: string
     id: number
     created_at: string
     supply_mode?: string
@@ -155,7 +167,7 @@ export const suppliersAPI = {
     return data
   },
 
-  async detail(supplierID: number, params: SupplyQuery, signal?: AbortSignal): Promise<SupplyDetail> {
+  async detail(supplierID: number, params: SupplyQuery & SupplyDrilldown, signal?: AbortSignal): Promise<SupplyDetail> {
     const { data } = await apiClient.get<SupplyDetail>(`/admin/suppliers/operations/${supplierID}`, { params, signal })
     return data
   },

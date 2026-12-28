@@ -65,7 +65,7 @@ func TestSupplyOperationsAttribution(t *testing.T) {
 	r, err := repo.SupplyReport(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, service.SupplySummary{
-		SupplyAmounts: service.SupplyAmounts{Requests: 3, Tokens: 300, Standard: 15, Charged: 12, Supply: 7.5},
+		SupplyAmounts: service.SupplyAmounts{Requests: 3, Tokens: 300, Standard: 15, Official: 15, Charged: 12, Supply: 7.5},
 		Providers:     3, Active: 2, Accounts: 4, Available: 2, Pending: 3, Confirmed: 1, Outstanding: 30, Paid: 7,
 	}, r.Summary)
 	require.Len(t, r.Items, 1)
@@ -83,7 +83,8 @@ func TestSupplyOperationsAttribution(t *testing.T) {
 	require.Len(t, d.Calls, 1)
 	require.Equal(t, a2, d.Calls[0].AccountID)
 	require.Equal(t, key, d.Calls[0].KeyID)
-	require.Len(t, d.Accounts, 2)
+	require.Len(t, d.Accounts, 3)
+	require.Zero(t, d.Accounts[2].Requests)
 	require.True(t, d.Accounts[0].Withdrawn)
 	require.Equal(t, "model2", d.Models[0].Name)
 	f.Page = 2
@@ -155,4 +156,81 @@ func TestSupplySettlementStateTransitions(t *testing.T) {
 	var count int
 	require.NoError(t, tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM supplier_settlement_payments WHERE supplier_id=$1", sid).Scan(&count))
 	require.Equal(t, 1, count)
+}
+
+func TestSupplyUsageDashboard(t *testing.T) {
+	ctx := context.Background()
+	tx := testTx(t)
+	repo := &supplierRepository{sql: tx}
+	owner := workspaceUser(t, tx, "dashboard")
+	operator := workspaceUser(t, tx, "caller")
+	key := workspaceInsertID(t, tx, "INSERT INTO api_keys(user_id,key,name) VALUES($1,$2,'key')", operator, fmt.Sprintf("caller-%d", operator))
+	sid := workspaceInsertID(t, tx, "INSERT INTO supplier_profiles(user_id,company_name) VALUES($1,'provider')", owner)
+	other := workspaceInsertID(t, tx, "INSERT INTO supplier_profiles(user_id,company_name) VALUES($1,'other')", operator)
+	account := func(supplier int64, name string) int64 {
+		return workspaceInsertID(t, tx, `INSERT INTO accounts(supplier_id,owner_type,platform,type,name)
+			VALUES ($1,'supplier','openai','oauth',$2)`, supplier, name)
+	}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f := service.SupplyReportFilter{Start: start, End: start.AddDate(0, 0, 1), Month: start, Page: 1, PageSize: 2}
+	call := func(id int64, model string, pricing any) {
+		t.Helper()
+		_, err := tx.ExecContext(ctx, `INSERT INTO usage_logs(user_id,api_key_id,account_id,supplier_id,model,requested_model,created_at,
+			total_cost,actual_cost,account_stats_cost,account_rate_multiplier,supplier_pricing,account_owner_type,input_tokens)
+			VALUES ($1,$2,$3,$4,'routed',$5,$6,2,1,0.5,1,$7,'supplier',11)`, operator, key, id, sid, model, start, pricing)
+		require.NoError(t, err)
+	}
+	for i := 0; i < 11; i++ {
+		call(account(sid, "same name"), fmt.Sprintf("model-%02d", i), nil)
+	}
+	id := account(sid, "target")
+	call(id, "alias", `{"source":"catalog","platform":"gemini","supply_mode":"api","model":"quoted","official_usd":20,"reviewed_by":1}`)
+	call(id, "second", nil)
+	call(account(other, "private name"), "second", `{"source":"pending"}`)
+	d, err := repo.SupplyDetail(ctx, sid, f)
+	require.NoError(t, err)
+	require.Len(t, d.Accounts, 13)
+	require.Len(t, d.Models, 13)
+	require.Len(t, d.Pools, 3)
+	require.Len(t, d.Calls, 2)
+	require.Equal(t, service.SupplyAmounts{Requests: 14, Tokens: 154, Standard: 28, Official: 46, Charged: 14, Supply: 7, PendingRequests: 1}, d.Summary)
+	require.Equal(t, id, d.Accounts[0].AccountID)
+	require.Equal(t, 22.0, d.Accounts[0].Official)
+	require.Empty(t, d.Accounts[0].Pool, "do not assign a mixed account to one pool")
+	require.Equal(t, "openai:subscription", d.Pools[0].Name)
+	require.Equal(t, int64(12), d.Pools[0].Requests)
+	require.Equal(t, "unknown", d.Pools[2].Name)
+	require.Empty(t, d.Calls[0].AccountName)
+	require.True(t, d.Calls[0].Pending)
+	require.Equal(t, "quoted", d.Models[0].Name)
+	for _, rows := range [][]service.SupplyBreakdown{d.Pools, d.Accounts, d.Models} {
+		var sum float64
+		for _, row := range rows {
+			require.NotEqual(t, "private name", row.Name)
+			sum += row.Official
+		}
+		require.Equal(t, d.Summary.Official, sum)
+	}
+	reportFilter := f
+	reportFilter.UserID = owner
+	r, err := repo.SupplyReport(ctx, reportFilter)
+	require.NoError(t, err)
+	require.Equal(t, d.Summary, r.Summary.SupplyAmounts)
+	require.Equal(t, d.Summary, r.Items[0].SupplyAmounts)
+	require.Equal(t, d.Summary, r.Trend[0].SupplyAmounts)
+
+	f.SupplyDrilldown = service.SupplyDrilldown{AccountID: id, Pool: "gemini:api", Model: "quoted"}
+	d, err = repo.SupplyDetail(ctx, sid, f)
+	require.NoError(t, err)
+	require.Len(t, d.Calls, 1)
+	require.Equal(t, 20.0, d.Calls[0].Official)
+	require.Equal(t, "gemini:api", d.Calls[0].Pool)
+	require.Equal(t, "quoted", d.Calls[0].Model)
+	require.Equal(t, d.Summary, d.Accounts[0].SupplyAmounts)
+	f.Model = "second"
+	d, err = repo.SupplyDetail(ctx, sid, f)
+	require.NoError(t, err)
+	require.Zero(t, d.Total)
+	require.Empty(t, d.Accounts)
+	require.Empty(t, d.Calls)
 }

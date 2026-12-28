@@ -22,7 +22,19 @@ type SupplyReportParams struct {
 	PageSize  int    `form:"page_size"`
 }
 
+type SupplyDrilldown struct {
+	AccountID int64  `form:"account_id"`
+	Pool      string `form:"pool"`
+	Model     string `form:"model"`
+}
+
+type SupplyDetailParams struct {
+	SupplyReportParams
+	SupplyDrilldown
+}
+
 type SupplyReportFilter struct {
+	SupplyDrilldown
 	Start, End, Month time.Time
 	Search            string
 	UserID            int64
@@ -69,14 +81,16 @@ func (p SupplyReportParams) filter(now time.Time) (SupplyReportFilter, error) {
 	return SupplyReportFilter{Start: start, End: end, Month: timezone.StartOfMonth(end.AddDate(0, 0, -1)), Search: search, UserID: p.UserID, Page: p.Page, PageSize: p.PageSize}, nil
 }
 
-// The three amounts have different meanings. Never calculate settlement from
+// The amounts have different meanings. Never calculate settlement from
 // the key holder's charge or from the current (possibly changed) account price.
 type SupplyAmounts struct {
-	Requests int64   `json:"requests"`
-	Tokens   int64   `json:"tokens"`
-	Standard float64 `json:"standard"`
-	Charged  float64 `json:"charged"`
-	Supply   float64 `json:"supply"`
+	Official        float64 `json:"official"`
+	PendingRequests int64   `json:"pending_requests"`
+	Requests        int64   `json:"requests"`
+	Tokens          int64   `json:"tokens"`
+	Standard        float64 `json:"standard"`
+	Charged         float64 `json:"charged"`
+	Supply          float64 `json:"supply"`
 }
 
 type SupplySummary struct {
@@ -136,6 +150,7 @@ type SupplyReport struct {
 }
 
 type SupplyBreakdown struct {
+	Pool      string `json:"pool,omitempty"`
 	Name      string `json:"name"`
 	AccountID int64  `json:"account_id,omitempty"`
 	Withdrawn bool   `json:"withdrawn,omitempty"`
@@ -143,6 +158,8 @@ type SupplyBreakdown struct {
 }
 
 type SupplyCall struct {
+	Official    float64   `json:"official"`
+	Pool        string    `json:"pool"`
 	SupplyMode  string    `json:"supply_mode,omitempty"`
 	Channel     string    `json:"channel,omitempty"`
 	Discount    float64   `json:"discount,omitempty"`
@@ -163,6 +180,8 @@ type SupplyCall struct {
 type SupplyDetail struct {
 	SupplyPeriod
 	Total    int64             `json:"total"`
+	Summary  SupplyAmounts     `json:"summary"`
+	Pools    []SupplyBreakdown `json:"pools"`
 	Accounts []SupplyBreakdown `json:"accounts"`
 	Models   []SupplyBreakdown `json:"models"`
 	Calls    []SupplyCall      `json:"calls"`
@@ -193,7 +212,7 @@ func (s *SupplierService) SupplyReport(ctx context.Context, p SupplyReportParams
 	return result, nil
 }
 
-func (s *SupplierService) SupplyDetail(ctx context.Context, supplierID int64, p SupplyReportParams) (*SupplyDetail, error) {
+func (s *SupplierService) SupplyDetail(ctx context.Context, supplierID int64, p SupplyDetailParams) (*SupplyDetail, error) {
 	f, err := p.filter(timezone.Now())
 	if err != nil {
 		return nil, err
@@ -201,6 +220,12 @@ func (s *SupplierService) SupplyDetail(ctx context.Context, supplierID int64, p 
 	if supplierID <= 0 || f.UserID != 0 || f.Search != "" {
 		return nil, infraerrors.BadRequest("INVALID_PROVIDER", "Choose a single supplier")
 	}
+	// Pool and model are exact historical labels, including retired pools.
+	if p.AccountID < 0 || utf8.RuneCountInString(p.Pool) > 128 || utf8.RuneCountInString(p.Model) > 512 ||
+		strings.ContainsRune(p.Pool, 0) || strings.ContainsRune(p.Model, 0) {
+		return nil, infraerrors.BadRequest("INVALID_SUPPLY_FILTER", "Invalid usage breakdown filters")
+	}
+	f.SupplyDrilldown = p.SupplyDrilldown
 	result, err := s.supplierRepo.SupplyDetail(ctx, supplierID, f)
 	if err != nil {
 		return nil, err

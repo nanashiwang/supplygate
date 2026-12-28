@@ -35,18 +35,21 @@ WITH providers AS (
  WHERE a.deleted_at IS NULL AND a.owner_type='supplier'
  GROUP BY a.supplier_id
 ), buckets AS (
- SELECT l.supplier_id, to_char(l.created_at AT TIME ZONE $6::text, $7) bucket,
-   MAX(l.created_at) last_used, COUNT(*) requests, SUM(` + supplyTokensSQL + `) tokens,
+ SELECT u.supplier_id, to_char(u.created_at AT TIME ZONE $6::text, $7) bucket,
+   MAX(u.created_at) last_used, COUNT(*) requests, SUM(` + supplyTokensSQL + `) tokens,
+   SUM(` + supplierOfficialCostExpr + `) official, COUNT(*) FILTER(WHERE supplier_pricing->>'source'='pending') pending_requests,
    SUM(total_cost) standard, SUM(actual_cost) charged, SUM(` + supplierSettlementCostExpr + `) supply
- FROM usage_logs l JOIN providers p ON p.supplier_id=l.supplier_id
- WHERE l.created_at >= $3 AND l.created_at < $4 AND l.supplier_id IS NOT NULL
- GROUP BY l.supplier_id, bucket
+ FROM usage_logs u JOIN providers p ON p.supplier_id=u.supplier_id
+ WHERE u.created_at >= $3 AND u.created_at < $4 AND u.supplier_id IS NOT NULL
+ GROUP BY u.supplier_id, bucket
 ), totals AS (
  SELECT supplier_id, MAX(last_used) last_used, SUM(requests) requests,
-   SUM(tokens) tokens, SUM(standard) standard, SUM(charged) charged, SUM(supply) supply
+   SUM(tokens) tokens, SUM(official) official, SUM(pending_requests) pending_requests,
+   SUM(standard) standard, SUM(charged) charged, SUM(supply) supply
  FROM buckets GROUP BY supplier_id
 ), report AS (
  SELECT p.*, t.last_used, COALESCE(t.requests,0) requests, COALESCE(t.tokens,0) tokens,
+   COALESCE(t.official,0) official, COALESCE(t.pending_requests,0) pending_requests,
    COALESCE(t.standard,0) standard, COALESCE(t.charged,0) charged, COALESCE(t.supply,0) supply,
    COALESCE(i.accounts,0) accounts, COALESCE(i.available,0) available, COALESCE(i.pending,0) pending,
    COALESCE(b.status,'') statement_status, COALESCE(b.payable_amount,0) payable,
@@ -59,13 +62,15 @@ WITH providers AS (
 ), summary AS (
  SELECT COUNT(*) providers, COUNT(*) FILTER(WHERE requests>0) active,
    SUM(accounts) accounts, SUM(available) available, SUM(pending) pending,
-   SUM(requests) requests, SUM(tokens) tokens, SUM(standard) standard, SUM(charged) charged, SUM(supply) supply,
+   SUM(requests) requests, SUM(tokens) tokens, SUM(official) official, SUM(pending_requests) pending_requests,
+   SUM(standard) standard, SUM(charged) charged, SUM(supply) supply,
    COUNT(*) FILTER(WHERE statement_status='draft') drafts,
    COUNT(*) FILTER(WHERE statement_status='confirmed') confirmed,
    SUM(payable) FILTER(WHERE statement_status='confirmed') outstanding, SUM(paid) paid
  FROM report
 ), trend AS (
- SELECT bucket, SUM(requests) requests, SUM(tokens) tokens, SUM(standard) standard,
+ SELECT bucket, SUM(requests) requests, SUM(tokens) tokens, SUM(official) official, SUM(pending_requests) pending_requests,
+   SUM(standard) standard,
    SUM(charged) charged, SUM(supply) supply FROM buckets GROUP BY bucket
 ), page AS (
  SELECT * FROM report ORDER BY supply DESC, requests DESC, pending DESC, supplier_id DESC LIMIT $8 OFFSET $9
@@ -125,38 +130,63 @@ func (r *supplierRepository) SupplyReport(ctx context.Context, f service.SupplyR
 
 // Only identifiers and metering fields are exposed. No credentials, key
 // material, prompts or customer IPs are needed to reconcile a call.
+// Prefer the pricing snapshot. Only use a still-owned account to fill gaps
+// in legacy logs, following EffectiveAccountPoolScope for pre-catalog accounts.
+// GROUPING SETS computes all three independent totals before paging the calls.
 const supplyDetailSQL = `
-WITH traffic AS (
- SELECT id,created_at,request_id,account_id,api_key_id key_id,model,
-   supplier_pricing->>'supply_mode' AS supply_mode, supplier_pricing->>'channel' AS channel,
-   (supplier_pricing->>'discount')::numeric AS discount, supplier_pricing->>'source'='pending' AS pending,
-   ` + supplyTokensSQL + ` tokens, total_cost standard, actual_cost charged, ` + supplierSettlementCostExpr + ` supply
- FROM usage_logs WHERE supplier_id=$1 AND created_at >= $2 AND created_at < $3
+WITH owned AS (
+ SELECT id, name, deleted_at, platform,
+   CASE WHEN extra->>'supply_mode' IN ('api','subscription') THEN extra->>'supply_mode'
+        WHEN type IN ('oauth','setup-token') THEN 'subscription' ELSE 'api' END AS mode
+ FROM accounts WHERE supplier_id=$1 AND owner_type='supplier'
+), metered AS (
+ SELECT u.id,u.created_at,u.request_id,u.account_id,u.api_key_id key_id,
+   COALESCE(NULLIF(u.supplier_pricing->>'model',''),NULLIF(u.requested_model,''),u.model) AS model,
+   COALESCE(NULLIF(u.supplier_pricing->>'platform',''),a.platform) AS platform,
+   COALESCE(NULLIF(u.supplier_pricing->>'supply_mode',''),a.mode) AS supply_mode,
+   u.supplier_pricing->>'channel' AS channel, (u.supplier_pricing->>'discount')::numeric AS discount,
+   u.supplier_pricing->>'source'='pending' AS pending,
+   ` + supplyTokensSQL + ` tokens, ` + supplierOfficialCostExpr + ` official,
+   total_cost standard, actual_cost charged, ` + supplierSettlementCostExpr + ` supply
+ FROM usage_logs u LEFT JOIN owned a ON a.id=u.account_id
+ WHERE u.supplier_id=$1 AND u.created_at >= $2 AND u.created_at < $3
+   AND ($6::bigint=0 OR u.account_id=$6)
+), labeled AS (
+ SELECT *, COALESCE(platform || ':' || supply_mode, 'unknown') AS pool FROM metered
+), traffic AS (
+ SELECT * FROM labeled WHERE ($7::text='' OR pool=$7) AND ($8::text='' OR model=$8)
+), grouped AS (
+ SELECT account_id, model, pool, COUNT(*) requests, COUNT(*) FILTER(WHERE pending) pending_requests,
+   SUM(tokens) tokens,SUM(official) official,SUM(standard) standard,SUM(charged) charged,SUM(supply) supply,
+   CASE WHEN MIN(pool)=MAX(pool) THEN MIN(pool) END single_pool
+ FROM traffic GROUP BY GROUPING SETS ((account_id),(model),(pool),())
+), summary AS (
+ SELECT * FROM grouped WHERE account_id IS NULL AND model IS NULL AND pool IS NULL
 ), by_account AS (
- SELECT account_id,COUNT(*) requests,SUM(tokens) tokens,SUM(standard) standard,
-   SUM(charged) charged,SUM(supply) supply
- FROM traffic GROUP BY account_id ORDER BY supply DESC, requests DESC, account_id LIMIT 10
-), ranked_accounts AS (
- SELECT b.*,COALESCE(a.name,'') name,(a.id IS NULL OR a.deleted_at IS NOT NULL) withdrawn
- FROM by_account b LEFT JOIN accounts a ON a.id=b.account_id AND a.supplier_id=$1
-), by_model AS (
- SELECT model name,COUNT(*) requests,SUM(tokens) tokens,SUM(standard) standard,
-   SUM(charged) charged,SUM(supply) supply
- FROM traffic GROUP BY model ORDER BY supply DESC, requests DESC, model LIMIT 10
+ SELECT COALESCE(g.account_id,a.id) account_id,COALESCE(a.name,'') name,
+   (a.id IS NULL OR a.deleted_at IS NOT NULL) withdrawn,
+   CASE WHEN g.account_id IS NULL THEN a.platform || ':' || a.mode ELSE g.single_pool END pool,
+   g.requests,g.pending_requests,g.tokens,g.official,g.standard,g.charged,g.supply
+ FROM (SELECT * FROM grouped WHERE account_id IS NOT NULL) g FULL JOIN owned a ON a.id=g.account_id
+ WHERE g.account_id IS NOT NULL OR (a.deleted_at IS NULL AND ($6=0 OR a.id=$6) AND $7='' AND $8='')
 ), page AS (
  SELECT * FROM traffic ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5
 ), calls AS (
- SELECT p.*,COALESCE(a.name,'') account_name
- FROM page p LEFT JOIN accounts a ON a.id=p.account_id AND a.supplier_id=$1
+ SELECT p.*,COALESCE(a.name,'') account_name FROM page p LEFT JOIN owned a ON a.id=p.account_id
 )
-SELECT json_build_object('total',(SELECT count(*) FROM traffic),
- 'accounts',COALESCE((SELECT json_agg(r ORDER BY supply DESC,requests DESC,account_id) FROM ranked_accounts r),'[]'),
- 'models',COALESCE((SELECT json_agg(m ORDER BY supply DESC,requests DESC,name) FROM by_model m),'[]'),
+SELECT json_build_object('summary',(SELECT row_to_json(summary) FROM summary),
+ 'accounts',COALESCE((SELECT json_agg(r ORDER BY official DESC NULLS LAST,supply DESC,requests DESC,account_id) FROM by_account r),'[]'),
+ 'models',COALESCE((SELECT json_agg(m ORDER BY official DESC,supply DESC,requests DESC,name)
+   FROM (SELECT model name, single_pool pool, requests,pending_requests,tokens,official,standard,charged,supply
+         FROM grouped WHERE model IS NOT NULL) m),'[]'),
+ 'pools',COALESCE((SELECT json_agg(p ORDER BY official DESC,supply DESC,requests DESC,name)
+   FROM (SELECT pool name, requests,pending_requests,tokens,official,standard,charged,supply
+         FROM grouped WHERE pool IS NOT NULL) p),'[]'),
  'calls',COALESCE((SELECT json_agg(c ORDER BY created_at DESC,id DESC) FROM calls c),'[]'))::text
 FROM supplier_profiles WHERE id=$1`
 
 func (r *supplierRepository) SupplyDetail(ctx context.Context, supplierID int64, f service.SupplyReportFilter) (*service.SupplyDetail, error) {
-	args := []any{supplierID, f.Start, f.End, f.PageSize, (f.Page - 1) * f.PageSize}
+	args := []any{supplierID, f.Start, f.End, f.PageSize, (f.Page - 1) * f.PageSize, f.AccountID, f.Pool, f.Model}
 	var raw string
 	if err := scanSingleRow(ctx, r.sql, supplyDetailSQL, args, &raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -168,5 +198,6 @@ func (r *supplierRepository) SupplyDetail(ctx context.Context, supplierID int64,
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		return nil, err
 	}
+	result.Total = result.Summary.Requests
 	return &result, nil
 }

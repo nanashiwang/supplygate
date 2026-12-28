@@ -23,7 +23,7 @@ func (h *SupplierHandler) SupplyReport(c *gin.Context) {
 
 func (h *SupplierHandler) SupplyDetail(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	var params service.SupplyReportParams
+	var params service.SupplyDetailParams
 	if err != nil || id <= 0 || c.ShouldBindQuery(&params) != nil {
 		response.BadRequest(c, "Invalid supplier or report parameters")
 		return

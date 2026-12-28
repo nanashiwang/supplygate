@@ -26,6 +26,7 @@
             <th>{{ t('supplyOps.user') }}</th>
             <th>{{ t('supplyOps.inventory') }}</th>
             <th>{{ t('supplyOps.request') }} / Tokens</th>
+            <th>{{ t('supplyOps.official') }}</th>
             <th>{{ t('supplyOps.charged') }}</th>
             <th>{{ t('supplyOps.estimated') }}</th>
             <th v-if="!auth.isSimpleMode">{{ data.statement_month }} · {{ t('supplyOps.bill') }}</th>
@@ -48,6 +49,10 @@
             <td :data-label="t('supplyOps.request') + ' / Tokens'">
               <span>{{ formatCount(row.requests) }}<small :title="formatCount(row.tokens)">{{ compact(row.tokens) }} tokens</small></span>
             </td>
+            <td :data-label="t('supplyOps.official')">
+              <strong :title="exactUSD(row.official)">{{ usd(row.official) }}</strong>
+              <small v-if="row.pending_requests">{{ t('supplyOps.pendingPrice', { n: row.pending_requests }) }}</small>
+            </td>
             <td :data-label="t('supplyOps.charged')" :title="exactUSD(row.charged)">{{ usd(row.charged) }}</td>
             <td :data-label="t('supplyOps.estimated')">
               <strong :title="exactUSD(row.supply)">{{ usd(row.supply) }}</strong>
@@ -59,7 +64,7 @@
               </RouterLink>
             </td>
             <td class="actions">
-              <button class="btn btn-secondary btn-sm" @click="emit('open', row)">{{ t('supplyOps.detail') }}</button>
+              <button class="btn btn-secondary btn-sm" @click="emit('open', row)">{{ t('supplyOps.dashboard') }}</button>
               <RouterLink v-if="!auth.isSimpleMode" :to="statementRoute(row, data.statement_month)" class="workspace-tool">
                 {{ t('supplyOps.settle') }} <ArrowUpRight />
               </RouterLink>
@@ -89,9 +94,9 @@ const { t } = useI18n()
 function exportPage() {
   const { items, start_date, end_date, page } = props.data
   downloadUsageCSV(
-    ['User ID', t('supplyOps.user'), 'Email', t('supplyOps.request'), 'Tokens', t('supplyOps.standard') + ' (USD)',
+    ['User ID', t('supplyOps.user'), 'Email', t('supplyOps.request'), 'Tokens', t('supplyOps.official') + ' (USD)', t('supplyOps.standard') + ' (USD)',
       t('supplyOps.charged') + ' (USD)', t('supplyOps.estimated') + ' (USD)', t('supplyOps.last')],
-    items.map(p => [p.user_id, providerName(p), p.email, p.requests, p.tokens, p.standard, p.charged, p.supply, p.last_used || '']),
+    items.map(p => [p.user_id, providerName(p), p.email, p.requests, p.tokens, p.official, p.standard, p.charged, p.supply, p.last_used || '']),
     'starpool-' + start_date + '-' + end_date + '-p' + page
   )
 }
