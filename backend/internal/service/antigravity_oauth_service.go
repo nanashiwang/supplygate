@@ -133,19 +133,24 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 		}
 	}
 
+	info, err := s.exchangeCodeViaProxy(ctx, input.Code, session.CodeVerifier, proxyURL)
+	if err == nil {
+		s.sessionStore.Delete(input.SessionID)
+	}
+	return info, err
+}
+
+// Both flows exchange a PKCE code only after checking their own session store.
+func (s *AntigravityOAuthService) exchangeCodeViaProxy(ctx context.Context, code, verifier, proxyURL string) (*AntigravityTokenInfo, error) {
 	client, err := antigravity.NewClient(proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("create antigravity client failed: %w", err)
 	}
 
-	// 交换 token
-	tokenResp, err := client.ExchangeCode(ctx, input.Code, session.CodeVerifier)
+	tokenResp, err := client.ExchangeCode(ctx, code, verifier)
 	if err != nil {
 		return nil, fmt.Errorf("token 交换失败: %w", err)
 	}
-
-	// 删除 session
-	s.sessionStore.Delete(input.SessionID)
 
 	// 计算过期时间（减去 5 分钟安全窗口）
 	expiresAt := time.Now().Unix() + tokenResp.ExpiresIn - 300

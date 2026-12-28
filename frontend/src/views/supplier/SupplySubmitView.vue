@@ -203,29 +203,31 @@
                   <GeminiSupplyAuthorization v-if="activeOffer.auth === 'gemini_oauth'" :key="activeOffer.channel"
                     v-model="geminiGrant" :channel="activeOffer.channel" />
 
-                  <!-- Antigravity OAuth via pasted refresh token -->
-                  <div v-if="activeOffer.auth === 'refresh_token'">
-                    <label for="supply-refresh-token" class="supply-label">{{ t('market.antigravityRefreshToken') }}</label>
-                    <textarea
-                      id="supply-refresh-token"
-                      v-model="refreshToken"
-                      rows="3"
-                      required
-                      autocomplete="off"
-                      autocapitalize="off"
-                      spellcheck="false"
-                      class="input mt-2 font-mono text-xs leading-6 masked-textarea"
-                      maxlength="82000"
-                      :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
-                    />
-                    <p class="workspace-caption mt-1.5">{{ t('market.antigravityBatch', { count: refreshRows.size }) }}</p>
-                    <p class="workspace-caption mt-1">{{ t('market.rtHelp') }}</p>
-                    <p v-if="refreshRows.size > 1" class="mt-1.5 text-xs font-medium" aria-live="polite">
-                      {{ t(proxyConfig.mode === 'custom' ? 'market.rtBatchCustom' : 'market.rtBatchSystem', { count: refreshRows.size }) }}
-                    </p>
-                    <p v-if="refreshRows.size > maxBatchKeys" role="alert" class="text-xs text-rose-600">{{ t('market.rtLimit') }}</p>
-                  </div>
-
+                  <AntigravitySupplyAuthorization v-if="activeOffer.auth === 'refresh_token'" :key="activeOffer.channel"
+                    v-model="antigravityGrant" v-model:method="antigravityMethod"
+                    :channel="activeOffer.channel" :proxy-config="proxyConfig">
+                    <div>
+                      <label for="supply-refresh-token" class="supply-label">{{ t('market.antigravityRefreshToken') }}</label>
+                      <textarea
+                        id="supply-refresh-token"
+                        v-model="refreshToken"
+                        rows="3"
+                        required
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        class="input mt-2 font-mono text-xs leading-6 masked-textarea"
+                        maxlength="82000"
+                        :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
+                      />
+                      <p class="workspace-caption mt-1.5">{{ t('market.antigravityBatch', { count: refreshRows.size }) }}</p>
+                      <p class="workspace-caption mt-1">{{ t('market.rtHelp') }}</p>
+                      <p v-if="refreshRows.size > 1" class="mt-1.5 text-xs font-medium" aria-live="polite">
+                        {{ t(proxyConfig.mode === 'custom' ? 'market.rtBatchCustom' : 'market.rtBatchSystem', { count: refreshRows.size }) }}
+                      </p>
+                      <p v-if="refreshRows.size > maxBatchKeys" role="alert" class="text-xs text-rose-600">{{ t('market.rtLimit') }}</p>
+                    </div>
+                  </AntigravitySupplyAuthorization>
                   <!-- Azure Resource Endpoint (when channel uses Azure dynamic template) -->
                   <div v-if="isAzureOffer" class="space-y-2">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -448,7 +450,7 @@
                 {{ activeOffer?.auth === 'project'
                   ? t('market.supplyForm.summaryQuantityProject')
                   : activeOffer?.auth === 'refresh_token'
-                    ? refreshRows.size
+                    ? (antigravityMethod === 'rt' ? refreshRows.size : 1)
                     : activeOffer?.auth === 'gemini_oauth' ? 1
                     : t('market.supplyForm.summaryQuantityKeys', { count: submissionItems.length }) }}
               </dd>
@@ -494,9 +496,10 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import AntigravitySupplyAuthorization from './components/AntigravitySupplyAuthorization.vue'
 import GeminiSupplyAuthorization from './components/GeminiSupplyAuthorization.vue'
 import SupplyProxyConfig from './components/SupplyProxyConfig.vue'
-import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
+import { formatPercent, priceUSD, supplyCatalogAPI, type AntigravityGrant, type ProjectGrant, type SupplyMarket, type SupplyMode, type SupplyOffer } from '@/api/supplyCatalog'
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
 import {
@@ -549,6 +552,8 @@ const modelFilter = ref('')
 const accountName = ref('')
 const azureEndpoint = ref('')
 const keysInput = ref('')
+const antigravityMethod = ref<'google' | 'rt'>('google')
+const antigravityGrant = ref<AntigravityGrant>()
 const refreshToken = ref('')
 const geminiGrant = ref<ProjectGrant>()
 const pendingRows = new Map<string, { line: number; grant?: string }>()
@@ -736,7 +741,8 @@ const canSubmit = computed(() => {
       accepted.value &&
       !!accountName.value &&
       selectedModels.value.length > 0 &&
-      isProxyConfigReady(proxyConfig.value) && refreshRows.value.size > 0 && refreshRows.value.size <= maxBatchKeys
+      isProxyConfigReady(proxyConfig.value) &&
+      (antigravityMethod.value === 'google' ? !!antigravityGrant.value : refreshRows.value.size > 0 && refreshRows.value.size <= maxBatchKeys)
     )
   }
   return (
@@ -758,7 +764,7 @@ const submitLabel = computed(() => {
     return t('market.testing')
   }
   if (activeOffer.value?.auth === 'project') return t('market.authorize')
-  if (activeOffer.value?.auth === 'refresh_token' && refreshRows.value.size > 1) {
+  if (activeOffer.value?.auth === 'refresh_token' && antigravityMethod.value === 'rt' && refreshRows.value.size > 1) {
     return t('market.supplyForm.submitBatch', { count: refreshRows.value.size })
   }
   if (activeOffer.value?.auth === 'refresh_token' || activeOffer.value?.auth === 'gemini_oauth') return t('market.join')
@@ -785,6 +791,7 @@ function clearSubmission() {
 
 function syncChannelDefaults(preferredModel?: string) {
   clearSubmission()
+  antigravityMethod.value = route.query.auth === 'rt' ? 'rt' : 'google'
   const list = channelsInMode.value
   if (!list.length) {
     selectedChannel.value = ''
@@ -831,6 +838,16 @@ function selectFirstModel() {
   if (channelOffers.value.length) selectedModels.value = [channelOffers.value[0].model]
 }
 
+watch(antigravityMethod, () => {
+  for (const row of pendingRows.values()) {
+    if (row.grant) void supplyCatalogAPI.cancelProject(row.grant).catch(() => {})
+  }
+  pendingRows.clear()
+  refreshToken.value = error.value = ''
+  results.value = []
+  accepted.value = false
+})
+
 watch(proxyConfig, () => {
   if (activeOffer.value?.auth !== 'refresh_token') return
   for (const row of pendingRows.values()) row.grant = undefined
@@ -865,9 +882,10 @@ async function loadMarket() {
 }
 
 async function submitSubscriptions(offer: SupplyOffer, revision: number, until: number | null) {
-  const rt = offer.auth === 'refresh_token'
-  const proxy = rt ? buildSupplierProxyPayload(proxyConfig.value) : null
-  if (rt && !proxy) {
+  const antigravity = offer.auth === 'refresh_token'
+  const rt = antigravity && antigravityMethod.value === 'rt'
+  const proxy = antigravity ? buildSupplierProxyPayload(proxyConfig.value) : null
+  if (antigravity && !proxy) {
     error.value = t('supplyProxy.incomplete')
     return
   }
@@ -884,13 +902,13 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
       const name = rows.size > 1 || pendingRows.has(token)
         ? accountName.value.slice(0, 73) + ' #' + row.line
         : accountName.value
-      const masked = rt ? '#' + row.line : 'Gemini'
+      const masked = rt ? '#' + row.line : antigravity ? 'Antigravity' : 'Gemini'
       try {
         if (rt && proxy && !row.grant) {
           row.grant = (await supplyCatalogAPI.startAntigravity(offer.channel, token, true, proxy)).grant_id
         }
         if (disposed) return
-        const grant = rt ? row.grant : geminiGrant.value?.grant_id
+        const grant = rt ? row.grant : (antigravity ? antigravityGrant.value : geminiGrant.value)?.grant_id
         if (!grant) throw new Error()
         const payload: SupplierAccountInput = {
           supply_mode: offer.mode, supply_channel: offer.channel, catalog_revision: revision,
@@ -904,22 +922,22 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
         const created = await supplierAPI.createAccount({ ...payload, test_token: receipt.test_token })
         if (disposed) return
         pendingRows.delete(token)
-        geminiGrant.value = undefined
+        geminiGrant.value = antigravityGrant.value = undefined
         results.value.push({ key: '', retryLine: '', masked, name, status: 'ok', accountId: created?.id })
       } catch (cause) {
         if (disposed) return
         const { reason, message } = cause as { reason?: string; message?: string }
         if (reason === 'SUPPLY_OAUTH_EXPIRED' || reason === 'NO_AVAILABLE_SYSTEM_PROXY') {
           row.grant = undefined
-          geminiGrant.value = undefined
+          geminiGrant.value = antigravityGrant.value = undefined
         }
         if (rt) {
           pendingRows.set(token, row)
           failed.push(token)
         }
         const stale = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '')
-        const proxyError = rt && antigravitySupplyErrorKey(reason)
-        const safe = message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant)) &&
+        const proxyError = antigravity && antigravitySupplyErrorKey(reason)
+        const safe = (!antigravity || rt) && message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant)) &&
           !(proxy?.custom_proxy?.password && message.includes(proxy.custom_proxy.password))
         results.value.push({ key: '', retryLine: '', masked, name, status: 'error',
           message: stale ? t('market.expired') : proxyError ? t(proxyError) : safe ? message : t('market.failed') })

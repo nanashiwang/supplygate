@@ -6,6 +6,7 @@ import QuotedSupplyDialog from '../components/QuotedSupplyDialog.vue'
 
 const api = vi.hoisted(() => ({
   testAccount: vi.fn(), createAccount: vi.fn(), testAccountUpdate: vi.fn(), updateAccount: vi.fn(), testProxy: vi.fn(),
+  startAntigravityOAuth: vi.fn(), completeAntigravityOAuth: vi.fn(),
   startProject: vi.fn(), beginProjectOAuth: vi.fn(), cancelProject: vi.fn(), startAntigravity: vi.fn(), showSuccess: vi.fn()
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -125,11 +126,59 @@ describe('按渠道接入供给', () => {
     expect(api.cancelProject).not.toHaveBeenCalled()
   })
 
+  it('报价弹窗直接用 Google 授权码提交 Antigravity，不再调用 RT 验证', async () => {
+    const wrapper = render(antigravity)
+    api.startAntigravityOAuth.mockResolvedValueOnce({ authorization_url: 'https://accounts.google.com/auth', state: 'one' })
+    api.completeAntigravityOAuth.mockResolvedValueOnce({ grant_id: 'ag-google' })
+    await wrapper.get('[data-antigravity-start]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-antigravity-code]').setValue('4%2Fcode')
+    await wrapper.get('[data-antigravity-complete]').trigger('click')
+    await flushPromises()
+    expect(api.completeAntigravityOAuth).toHaveBeenCalledWith('one', '4/code', { proxy_mode: 'system' })
+    await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.startAntigravity).not.toHaveBeenCalled()
+    expect(api.createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      oauth_grant_id: 'ag-google', connection_kind: 'oauth', proxy_mode: 'system', test_token: 'receipt'
+    }))
+    expect(api.createAccount.mock.calls[0][0]).not.toHaveProperty('credentials')
+    wrapper.unmount()
+  })
+
+  it('切换为手动导入时撤销 Google 授权，切回后清空 RT 并隐藏错误详情', async () => {
+    const wrapper = render(antigravity)
+    api.startAntigravityOAuth.mockResolvedValue({ authorization_url: 'https://accounts.google.com/auth', state: 'one' })
+    api.completeAntigravityOAuth.mockResolvedValueOnce({ grant_id: 'unused' })
+      .mockRejectedValueOnce({ message: 'secret-response' })
+    for (let i = 0; i < 2; i++) {
+      await wrapper.get('[data-antigravity-start]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-antigravity-code]').setValue('private-code')
+      await wrapper.get('[data-antigravity-complete]').trigger('click')
+      await flushPromises()
+      if (i === 0) {
+        await wrapper.get('input[value="rt"]').setValue(true)
+        expect(api.cancelProject).toHaveBeenCalledWith('unused')
+        await wrapper.get('textarea').setValue('private-rt')
+        await wrapper.get('input[value="google"]').setValue(true)
+      }
+    }
+    expect(wrapper.text()).not.toContain('secret-response')
+    expect(wrapper.get('[role=alert]').text()).toBe('market.antigravityAuthFailed')
+    await wrapper.get('input[value="rt"]').setValue(true)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(api.testAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('Antigravity 粘贴 RT 后换取一次性授权并提交', async () => {
     const wrapper = render(antigravity)
     expect(wrapper.find('input[type=password]').exists()).toBe(false)
     expect((wrapper.get('input[value="system"]').element as HTMLInputElement).checked).toBe(true)
     expect(wrapper.find('input[value="custom"]').exists()).toBe(true)
+    await wrapper.get('input[value="rt"]').setValue(true)
     await wrapper.get('textarea').setValue('1//fixture-refresh-token')
     await wrapper.get('form').trigger('submit')
     expect(api.startAntigravity).not.toHaveBeenCalled()
@@ -161,6 +210,7 @@ describe('按渠道接入供给', () => {
       global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } }
     })
     expect((wrapper.get('input[value="keep"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('input[value="rt"]').setValue(true)
     await wrapper.get('textarea').setValue('1//fixture')
     await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
     api.startAntigravity.mockResolvedValueOnce({ grant_id: 'renewed' })
@@ -174,6 +224,7 @@ describe('按渠道接入供给', () => {
 
   it('Antigravity 授权失败时不提交账号', async () => {
     const wrapper = render(antigravity)
+    await wrapper.get('input[value="rt"]').setValue(true)
     await wrapper.get('textarea').setValue('1//fixture-refresh-token')
     await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
     api.startAntigravity.mockRejectedValueOnce({ reason: 'SUPPLY_ANTIGRAVITY_FAILED' })

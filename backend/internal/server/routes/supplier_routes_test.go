@@ -41,6 +41,8 @@ func TestRegisterSupplierRoutesRemovesApplyAndSupplierProfileEndpoints(t *testin
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/pricing-change"])
 	require.False(t, routes[http.MethodPost+" /api/v1/supplier/accounts/:id/edit-request"])
 	allowed := map[string]bool{
+		"POST /api/v1/supplier/antigravity/oauth/start":         true,
+		"POST /api/v1/supplier/antigravity/oauth/complete":      true,
 		"POST /api/v1/supplier/antigravity/oauth/refresh-token": true,
 		"POST /api/v1/supplier/gemini/oauth/start":              true,
 		"POST /api/v1/supplier/gemini/oauth/complete":           true,

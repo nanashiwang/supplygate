@@ -13,7 +13,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 )
 
 // supplyAntigravityBaseURL is the operator-approved destination stored for
@@ -28,12 +27,12 @@ var (
 	errSupplyAntigravityInvalid   = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_FAILED", "Refresh Token 无效或已失效，请重新获取后重试")
 )
 
-// supplyAntigravity stores short-lived, encrypted grants created from a
-// supplier-provided Antigravity refresh token. Only a single-use reference is
-// returned to the browser; access and refresh tokens remain sealed.
+// OAuth and manual imports share encrypted, owner-bound grants. Only a
+// single-use reference goes to the browser, never the exchanged tokens.
 type supplyAntigravity struct {
 	store    SupplyOAuthStore
 	vault    *SupplyVault
+	exchange func(ctx context.Context, code, verifier, proxyURL string) (*AntigravityTokenInfo, error)
 	validate func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error)
 }
 
@@ -43,6 +42,7 @@ func newSupplyAntigravity(oauth *AntigravityOAuthService, store SupplyOAuthStore
 	}
 	return &supplyAntigravity{
 		store: store, vault: vault,
+		exchange: oauth.exchangeCodeViaProxy,
 		validate: func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error) {
 			return oauth.validateRefreshTokenViaProxy(ctx, refreshToken, proxyURL, nil, true)
 		},
@@ -120,19 +120,8 @@ func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int6
 	if len(refreshToken) > 4096 || !supplyAntigravityRefreshToken.MatchString(refreshToken) {
 		return nil, errSupplyAntigravityInvalid
 	}
-	market, err := s.SupplyMarket(ctx)
-	if err != nil {
+	if err := s.checkAntigravityOffer(ctx, channel); err != nil {
 		return nil, err
-	}
-	available := false
-	for _, q := range market.Offers {
-		if q.Auth == "refresh_token" && q.Channel == channel && q.Mode == SupplyModeSubscription && q.Platform == PlatformAntigravity {
-			available = true
-			break
-		}
-	}
-	if !available {
-		return nil, ErrSupplyQuoteUnavailable
 	}
 	binding, proxy, err := s.startAntigravityProxy(ctx, userID, option, refreshToken)
 	if err != nil {
@@ -157,7 +146,95 @@ func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int6
 	if refresh == "" {
 		refresh = refreshToken
 	}
-	id, err := geminicli.GenerateState()
+	return a.issueGrant(ctx, userID, channel, binding, tokenInfo, refresh)
+}
+
+func (s *SupplierService) checkAntigravityOffer(ctx context.Context, channel string) error {
+	market, err := s.SupplyMarket(ctx)
+	if err != nil {
+		return err
+	}
+	for _, q := range market.Offers {
+		if q.Auth == "refresh_token" && q.Channel == channel && q.Mode == SupplyModeSubscription && q.Platform == PlatformAntigravity {
+			return nil
+		}
+	}
+	return ErrSupplyQuoteUnavailable
+}
+
+// StartSupplyAntigravity keeps the verifier on the server, isolated from admin sessions.
+func (s *SupplierService) StartSupplyAntigravity(ctx context.Context, userID int64, channel string, consent bool) (*SupplyOAuthStart, error) {
+	a := s.antigravity
+	if a == nil || a.exchange == nil {
+		return nil, errSupplyAntigravityNotReady
+	}
+	channel = strings.TrimSpace(channel)
+	if userID < 1 || !consent || channel == "" {
+		return nil, supplierAccountInvalid("请确认账号授权范围")
+	}
+	if err := s.checkAntigravityOffer(ctx, channel); err != nil {
+		return nil, err
+	}
+	state, err := antigravity.GenerateState()
+	if err != nil {
+		return nil, errSupplyOAuthStore
+	}
+	verifier, err := antigravity.GenerateCodeVerifier()
+	if err != nil {
+		return nil, errSupplyOAuthStore
+	}
+	ticket := supplyOAuthTicket{
+		Channel: channel, Verifier: verifier,
+		Tokens: supplyOAuthTokens{OAuthType: PlatformAntigravity, ClientID: antigravity.ClientID},
+	}
+	if _, err := a.save(ctx, userID, "state", state, ticket, supplyOAuthStateTTL); err != nil {
+		return nil, err
+	}
+	link := antigravity.BuildAuthorizationURL(state, antigravity.GenerateCodeChallenge(verifier))
+	return &SupplyOAuthStart{URL: link, State: state}, nil
+}
+
+func (s *SupplierService) CompleteSupplyAntigravity(ctx context.Context, userID int64, state, code string, option SupplyAntigravityProxy) (*supplyAntigravityGrant, error) {
+	a := s.antigravity
+	if a == nil || a.exchange == nil {
+		return nil, errSupplyAntigravityNotReady
+	}
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 4096 || strings.ContainsAny(code, " \t\r\n") {
+		return nil, errSupplyOAuthExchange
+	}
+	ticket, err := a.read(ctx, userID, "state", state, true)
+	if err != nil {
+		return nil, err
+	}
+	if ticket.Verifier == "" || ticket.Tokens.ClientID != antigravity.ClientID {
+		return nil, errSupplyOAuthExpired
+	}
+	if err := s.checkAntigravityOffer(ctx, ticket.Channel); err != nil {
+		return nil, err
+	}
+	// A new Google authorization has no previous RT to reuse on renewal.
+	binding, proxy, err := s.startAntigravityProxy(ctx, userID, option, "")
+	if err != nil {
+		return nil, err
+	}
+	info, err := a.exchange(ctx, code, ticket.Verifier, proxy.URL())
+	if err != nil {
+		// Google's raw error can include credentials. A failed code is not an invalid pasted RT.
+		safe := antigravityValidationError(err)
+		if infraerrors.Reason(safe) == "ANTIGRAVITY_INVALID_RT" {
+			return nil, errSupplyOAuthExchange
+		}
+		return nil, safe
+	}
+	if info == nil || strings.TrimSpace(info.AccessToken) == "" || strings.TrimSpace(info.RefreshToken) == "" {
+		return nil, errSupplyOAuthExchange
+	}
+	return a.issueGrant(ctx, userID, ticket.Channel, binding, info, strings.TrimSpace(info.RefreshToken))
+}
+
+func (a *supplyAntigravity) issueGrant(ctx context.Context, userID int64, channel string, binding *antigravityProxyBinding, tokenInfo *AntigravityTokenInfo, refresh string) (*supplyAntigravityGrant, error) {
+	id, err := antigravity.GenerateState()
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}

@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   market: vi.fn(),
   startProject: vi.fn(),
   startAntigravity: vi.fn(),
+  startAntigravityOAuth: vi.fn(),
+  completeAntigravityOAuth: vi.fn(),
   startGemini: vi.fn(),
   completeGemini: vi.fn(),
   completeProject: vi.fn(),
@@ -43,6 +45,8 @@ vi.mock('@/api/supplyCatalog', async (importOriginal) => {
       market: mocks.market,
       startProject: mocks.startProject,
       startAntigravity: mocks.startAntigravity,
+      startAntigravityOAuth: mocks.startAntigravityOAuth,
+      completeAntigravityOAuth: mocks.completeAntigravityOAuth,
       startGemini: mocks.startGemini,
       completeGemini: mocks.completeGemini,
       completeProject: mocks.completeProject,
@@ -199,8 +203,66 @@ describe('Supply module views', () => {
     return wrapper
   }
 
+  it('Antigravity 默认 Google 授权，拒绝过期或外部回调，检测和创建仅携带授权引用', async () => {
+    const w = await subscriptionForm('Antigravity')
+    expect(w.find('#supply-refresh-token').exists()).toBe(false)
+    mocks.startAntigravityOAuth.mockResolvedValueOnce({ authorization_url: 'https://accounts.google.com/auth', state: 'new' })
+    mocks.completeAntigravityOAuth.mockResolvedValueOnce({ grant_id: 'ag-one', email: 'demo@example.test' })
+    await w.get('[data-antigravity-start]').trigger('click')
+    await flushPromises()
+    expect(mocks.startAntigravityOAuth).toHaveBeenCalledWith('Antigravity')
+    for (const url of ['http://localhost:8085/callback?code=x&state=old', 'https://other.test/?code=x&state=new']) {
+      await w.get('[data-antigravity-code]').setValue(url)
+      await w.get('[data-antigravity-complete]').trigger('click')
+      expect(mocks.completeAntigravityOAuth).not.toHaveBeenCalled()
+    }
+    await w.get('[data-antigravity-code]').setValue('http://localhost:8085/callback?state=new&code=4%2Ftest-code')
+    await w.get('[data-antigravity-complete]').trigger('click')
+    await flushPromises()
+    expect(mocks.completeAntigravityOAuth).toHaveBeenCalledWith('new', '4/test-code', { proxy_mode: 'system' })
+    expect(w.text()).toContain('demo@example.test')
+    await w.get('form').trigger('submit')
+    expect(mocks.testAccount).not.toHaveBeenCalled()
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'tested' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 11 })
+    await w.get('input[type=checkbox][required]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.startAntigravity).not.toHaveBeenCalled()
+    expect(mocks.createAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({
+      oauth_grant_id: 'ag-one', platform: 'antigravity', proxy_mode: 'system', type: 'oauth', test_token: 'tested'
+    })
+    expect(mocks.createAccount.mock.calls[0][0]).not.toHaveProperty('credentials')
+    expect(JSON.stringify(mocks.testAccount.mock.calls)).not.toContain('test-code')
+    expect(w.text()).not.toContain('demo@example.test')
+    w.unmount()
+  })
+
+  it('更换代理后忽略并撤销迟到的 Google 授权，不将它用于下一次提交', async () => {
+    const w = await subscriptionForm('Antigravity')
+    mocks.startAntigravityOAuth.mockResolvedValueOnce({ authorization_url: 'https://accounts.google.com/auth', state: 'one' })
+    mocks.cancelProject.mockResolvedValueOnce(undefined)
+    let finish!: (result: { grant_id: string }) => void
+    mocks.completeAntigravityOAuth.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await w.get('[data-antigravity-start]').trigger('click')
+    await flushPromises()
+    await w.get('[data-antigravity-code]').setValue('code')
+    await w.get('[data-antigravity-complete]').trigger('click')
+    await w.get('input[value="custom"]').setValue(true)
+    finish({ grant_id: 'discarded' })
+    await flushPromises()
+    expect(mocks.cancelProject).toHaveBeenCalledWith('discarded')
+    await w.get('input[value="system"]').setValue(true)
+    await w.get('input[type=checkbox][required]').setValue(true)
+    await w.get('form').trigger('submit')
+    expect(mocks.testAccount).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('Antigravity 更换自带代理后重新授权，系统模式重试不携带旧代理', async () => {
     const w = await subscriptionForm('Antigravity')
+    await w.get('input[value="rt"]').setValue(true)
     await w.get('input[value="custom"]').setValue(true)
     await w.get('#supply-refresh-token').setValue('1//fixture-rt')
     await w.get('input[type=checkbox][required]').setValue(true)
@@ -227,6 +289,7 @@ describe('Supply module views', () => {
 
   it('Antigravity 逐行去重，整批锁定，重试只提交未成功的授权', async () => {
     const w = await subscriptionForm('Antigravity')
+    await w.get('input[value="rt"]').setValue(true)
     const input = w.get('#supply-refresh-token')
     await input.setValue('1//example-one\n1//example-one\n1//example-two')
     await w.get('input[type=checkbox][required]').setValue(true)
@@ -280,7 +343,7 @@ describe('Supply module views', () => {
     expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({ oauth_grant_id: 'google-grant', type: 'oauth', platform: 'gemini', test_token: 'tested' })
     expect(mocks.createAccount.mock.calls[0][0]).not.toHaveProperty('credentials')
     await w.get('#supply-channel-select').setValue('Antigravity')
-    expect(w.find('#supply-refresh-token').exists()).toBe(true)
+    expect(w.find('[data-antigravity-start]').exists()).toBe(true)
     expect(w.find('[data-gemini-start]').exists()).toBe(false)
     w.unmount()
   })

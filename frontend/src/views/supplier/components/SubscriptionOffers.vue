@@ -20,7 +20,7 @@
           </button>
           <p v-if="series.models[0].auth === 'project'" class="workspace-caption">{{ t('market.project') }}</p>
           <p v-else-if="series.models[0].auth === 'gemini_oauth'" class="workspace-caption">Google One / Code Assist</p>
-          <p v-else-if="series.models[0].auth === 'refresh_token'" class="workspace-caption">Refresh Token</p>
+          <p v-else-if="series.models[0].auth === 'refresh_token'" class="workspace-caption">Google OAuth / Refresh Token</p>
         </div>
         <span class="font-semibold tabular-nums max-md:text-right">
           {{ series.discount ? subscriptionPercent(series.discount) : t('market.seeModels') }}

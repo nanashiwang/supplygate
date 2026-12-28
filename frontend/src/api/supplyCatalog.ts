@@ -73,6 +73,8 @@ export interface ProjectGrant {
   expires_at: string
 }
 
+type AntigravityProxy = Pick<SupplierAccountInput, 'proxy_mode' | 'custom_proxy'> & { account_id?: number }
+
 export interface AntigravityGrant {
   grant_id: string
   project_id?: string
@@ -105,9 +107,17 @@ export const supplyCatalogAPI = {
   async completeGemini(state: string, code: string) {
     return (await apiClient.post<ProjectGrant>('/supplier/gemini/oauth/complete', { state, code }, { timeout: 90000 })).data
   },
+  async startAntigravityOAuth(channel: string) {
+    return (await apiClient.post<ProjectStart>('/supplier/antigravity/oauth/start', { channel, consent: true })).data
+  },
+  async completeAntigravityOAuth(state: string, code: string, proxy: AntigravityProxy) {
+    return (await apiClient.post<AntigravityGrant>('/supplier/antigravity/oauth/complete', {
+      state, code, ...proxy
+    }, { timeout: 90000 })).data
+  },
   async startAntigravity(
     channel: string, refreshToken: string, consent: boolean,
-    proxy: Pick<SupplierAccountInput, 'proxy_mode' | 'custom_proxy'> & { account_id?: number }
+    proxy: AntigravityProxy
   ) {
     return (await apiClient.post<AntigravityGrant>('/supplier/antigravity/oauth/refresh-token', {
       channel, refresh_token: refreshToken, consent, ...proxy

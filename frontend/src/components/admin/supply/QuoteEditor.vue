@@ -46,7 +46,7 @@
             Google Cloud 项目授权{{ catalog.project_ready ? '' : '（未配置）' }}
           </option>
           <option v-if="row.mode === 'subscription'" value="refresh_token" :disabled="!catalog.antigravity_ready">
-            Antigravity · 粘贴 Refresh Token{{ catalog.antigravity_ready ? '' : '（未配置）' }}
+            Antigravity · Google OAuth / Refresh Token{{ catalog.antigravity_ready ? '' : '（未配置）' }}
           </option>
           <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)"
             :disabled="row.mode === 'subscription' && ep.platform === 'gemini'" :hidden="row.mode === 'subscription' && ep.platform === 'gemini'">

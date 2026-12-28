@@ -169,6 +169,37 @@ func (h *SupplierHandler) SupplyMarket(c *gin.Context) {
 
 func (h *SupplierHandler) StartAntigravityOAuth(c *gin.Context) {
 	var req struct {
+		Channel string `json:"channel"`
+		Consent bool   `json:"consent"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	start, err := h.supplierService.StartSupplyAntigravity(c.Request.Context(), uid, req.Channel, req.Consent)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, start)
+	}
+}
+
+func (h *SupplierHandler) CompleteAntigravityOAuth(c *gin.Context) {
+	var req struct {
+		service.SupplyAntigravityProxy
+		State string `json:"state"`
+		Code  string `json:"code"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	result, err := h.supplierService.CompleteSupplyAntigravity(c.Request.Context(), uid, req.State, req.Code, req.SupplyAntigravityProxy)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, result)
+	}
+}
+
+func (h *SupplierHandler) ImportAntigravityRefreshToken(c *gin.Context) {
+	var req struct {
 		service.SupplyAntigravityProxy
 		RefreshToken string `json:"refresh_token"`
 		Channel      string `json:"channel"`
