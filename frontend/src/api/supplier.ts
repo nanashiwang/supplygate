@@ -106,6 +106,8 @@ export interface SupplierAccountInput {
   submit_note?: string
 }
 
+type SupplierAccountPretestInput = (SupplierAccountInput | CreateAccountRequest) & { test_model?: string }
+
 export interface SupplierAccountPretestResult {
   test_token: string
   expires_at: string
@@ -499,7 +501,7 @@ export const supplierAPI = {
     return data.map(normalizeChannelPricing)
   },
 
-  async testAccount(input: SupplierAccountInput | CreateAccountRequest): Promise<SupplierAccountPretestResult> {
+  async testAccount(input: SupplierAccountPretestInput): Promise<SupplierAccountPretestResult> {
     const { data } = await apiClient.post<SupplierAccountPretestResult>('/supplier/accounts/test', input, {
       timeout: 120000
     })
@@ -513,7 +515,7 @@ export const supplierAPI = {
     return data
   },
 
-  async testAccountUpdate(id: number, input: SupplierAccountInput | CreateAccountRequest): Promise<SupplierAccountPretestResult> {
+  async testAccountUpdate(id: number, input: SupplierAccountPretestInput): Promise<SupplierAccountPretestResult> {
     const { data } = await apiClient.post<SupplierAccountPretestResult>(`/supplier/accounts/${id}/test`, input, {
       timeout: 120000
     })

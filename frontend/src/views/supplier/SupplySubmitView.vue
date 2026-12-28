@@ -181,7 +181,12 @@
                         </span>
                       </label>
                     </div>
-                    <p class="workspace-caption mt-1.5">{{ t('market.limit') }}</p>
+                    <AntigravityTestModel
+                      v-if="activeOffer.auth === 'refresh_token'"
+                      v-model="testModel"
+                      :models="selectedModels"
+                    />
+                    <p v-else class="workspace-caption mt-1.5">{{ t('market.limit') }}</p>
                   </div>
 
                   <!-- Name / prefix -->
@@ -496,6 +501,7 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SupplyConnectionDialog from './components/SupplyConnectionDialog.vue'
+import AntigravityTestModel from './components/AntigravityTestModel.vue'
 import AntigravitySupplyAuthorization from './components/AntigravitySupplyAuthorization.vue'
 import GeminiSupplyAuthorization from './components/GeminiSupplyAuthorization.vue'
 import SupplyProxyConfig from './components/SupplyProxyConfig.vue'
@@ -554,6 +560,7 @@ const azureEndpoint = ref('')
 const keysInput = ref('')
 const antigravityMethod = ref<'google' | 'rt'>('google')
 const antigravityGrant = ref<AntigravityGrant>()
+const testModel = ref('')
 const refreshToken = ref('')
 const geminiGrant = ref<ProjectGrant>()
 const pendingRows = new Map<string, { line: number; grant?: string }>()
@@ -783,6 +790,7 @@ function maskKey(key: string) {
 }
 
 function clearSubmission() {
+  testModel.value = ''
   keysInput.value = refreshToken.value = projectId.value = ''
   projectConsent.value = accepted.value = showKeys.value = false
   results.value = []
@@ -854,7 +862,7 @@ watch(proxyConfig, () => {
   error.value = ''
 }, { deep: true })
 
-watch(selectedModels, () => { accepted.value = false }, { deep: true })
+watch([selectedModels, testModel], () => { accepted.value = false }, { deep: true })
 
 async function loadMarket() {
   loading.value = true
@@ -916,7 +924,7 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
           type: 'oauth', oauth_grant_id: grant, expires_at: until, supported_models: [...selectedModels.value],
           ...proxy
         }
-        const receipt = await supplierAPI.testAccount(payload)
+        const receipt = await supplierAPI.testAccount(antigravity ? { ...payload, test_model: testModel.value } : payload)
         if (disposed) return
         if (!receipt?.test_token) throw new Error()
         const created = await supplierAPI.createAccount({ ...payload, test_token: receipt.test_token })
@@ -940,7 +948,7 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
         const safe = (!antigravity || rt) && message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant)) &&
           !(proxy?.custom_proxy?.password && message.includes(proxy.custom_proxy.password))
         results.value.push({ key: '', retryLine: '', masked, name, status: 'error',
-          message: stale ? t('market.expired') : proxyError ? t(proxyError) : safe ? message : t('market.failed') })
+          message: stale ? t('market.expired') : proxyError ? t(proxyError, { model: testModel.value }) : safe ? message : t('market.failed') })
       }
     }
     refreshToken.value = failed.join('\n')

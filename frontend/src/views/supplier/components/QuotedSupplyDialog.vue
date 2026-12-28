@@ -98,7 +98,8 @@
                 <span v-if="!rate" class="font-medium tabular-nums">{{ formatPercent(q.discount) }}</span>
               </label>
             </div>
-            <p class="workspace-caption mt-1">{{ t('market.limit') }}</p>
+            <AntigravityTestModel v-if="isAntigravityQuote" v-model="testModel" :models="selected" />
+            <p v-else class="workspace-caption mt-1">{{ t('market.limit') }}</p>
             <p v-if="needsReview" class="workspace-caption mt-1 text-amber-700 dark:text-amber-300">{{ t(renewing && account?.schedulable ? 'market.reviewRenewal' : 'market.review') }}</p>
           </div>
           <label class="block text-xs">
@@ -127,6 +128,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import AntigravityTestModel from './AntigravityTestModel.vue'
 import AntigravitySupplyAuthorization from './AntigravitySupplyAuthorization.vue'
 import GeminiSupplyAuthorization from './GeminiSupplyAuthorization.vue'
 import SupplyProxyConfig from './SupplyProxyConfig.vue'
@@ -160,6 +162,7 @@ const isAntigravityQuote = computed(() => props.quote.auth === 'refresh_token')
 const secret = ref('')
 const antigravityRefreshToken = ref('')
 const antigravityGrant = ref<AntigravityGrant>()
+const testModel = ref('')
 const antigravityMethod = ref<'google' | 'rt'>('google')
 const geminiGrant = ref<ProjectGrant>()
 const project = ref('')
@@ -207,7 +210,7 @@ function azureEndpointErrorText(reason?: 'empty' | 'https' | 'host' | 'invalid')
 }
 let disposed = false
 let submitted = false
-watch(selected, () => { accepted.value = false }, { deep: true })
+watch([selected, testModel], () => { accepted.value = false }, { deep: true })
 
 function close() {
   if (!busy.value) emit('close')
@@ -266,7 +269,8 @@ async function submit() {
         ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: oauthGrantID }
         : { connection_kind: 'api', type: 'apikey', credentials: { base_url: resolvedBaseUrl, api_key: secret.value } })
     }
-    const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
+    const testInput = isAntigravityQuote.value ? { ...payload, test_model: testModel.value } : payload
+    const receipt = id ? await supplierAPI.testAccountUpdate(id, testInput) : await supplierAPI.testAccount(testInput)
     if (disposed) return
     if (!receipt.test_token) throw new Error()
     payload.test_token = receipt.test_token
@@ -286,7 +290,7 @@ async function submit() {
       geminiGrant.value = antigravityGrant.value = undefined
     }
     const proxyError = isAntigravityQuote.value && antigravitySupplyErrorKey(reason)
-    error.value = proxyError ? t(proxyError) : t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
+    error.value = proxyError ? t(proxyError, { model: testModel.value }) : t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
   } finally {
     busy.value = false
     if (disposed && props.grant && !submitted) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})

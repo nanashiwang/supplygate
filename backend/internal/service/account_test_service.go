@@ -996,6 +996,10 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 			return errAntigravityClientVersion
 		}
 		if account.OwnerType == AccountOwnerTypeSupplier {
+			if errors.Is(err, errSupplyAntigravityRateLimited) {
+				s.sendEvent(c, TestEvent{Type: "error", Error: errSupplyAntigravityRateLimited.Message})
+				return errSupplyAntigravityRateLimited
+			}
 			if errors.Is(err, errSupplyAntigravityForbidden) {
 				s.sendEvent(c, TestEvent{Type: "error", Error: errSupplyAntigravityForbidden.Message})
 				return errSupplyAntigravityForbidden

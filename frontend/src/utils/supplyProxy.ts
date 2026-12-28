@@ -2,6 +2,9 @@ export type SupplyProxyMode = 'system' | 'custom' | 'keep'
 // Avoid displaying raw upstream errors that can contain tokens or proxy credentials.
 export function antigravitySupplyErrorKey(reason?: string): string | undefined {
   switch (reason) {
+    case 'SUPPLY_ANTIGRAVITY_RATE_LIMITED': return 'market.antigravityRateLimited'
+    case 'ANTIGRAVITY_CLIENT_OUTDATED': return 'market.antigravityClientOutdated'
+    case 'SUPPLIER_ACCOUNT_TEST_FAILED': return 'market.antigravityTestFailed'
     case 'SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN': return 'market.rtForbidden'
     case 'SUPPLY_ANTIGRAVITY_AUTH_CODE': return 'market.rtCode'
     case 'ANTIGRAVITY_CONNECTION_FAILED': return 'market.rtNetwork'

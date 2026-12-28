@@ -20,11 +20,12 @@ import (
 const supplyAntigravityBaseURL = "https://cloudcode-pa.googleapis.com"
 
 var (
-	errSupplyAntigravityForbidden = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN", "Antigravity 授权成功，但上游拒绝模型检测（403），请检查账号和模型访问权限")
-	supplyAntigravityRefreshToken = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,}$`)
-	errSupplyAntigravityNotReady  = infraerrors.ServiceUnavailable("SUPPLY_ANTIGRAVITY_UNAVAILABLE", "本站暂未启用 Antigravity 授权，请联系管理员")
-	errSupplyAntigravityCode      = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_AUTH_CODE", "这看起来是 Google 一次性授权码，请在原授权页面完成授权或填写 Antigravity 的 Refresh Token")
-	errSupplyAntigravityInvalid   = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_FAILED", "Refresh Token 无效或已失效，请重新获取后重试")
+	errSupplyAntigravityRateLimited = infraerrors.TooManyRequests("SUPPLY_ANTIGRAVITY_RATE_LIMITED", "Antigravity 授权成功，但 Google 限流或可用额度不足（429）。请稍后重试，或选择其他已勾选的模型检测")
+	errSupplyAntigravityForbidden   = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN", "Antigravity 授权成功，但上游拒绝模型检测（403），请检查账号和模型访问权限")
+	supplyAntigravityRefreshToken   = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,}$`)
+	errSupplyAntigravityNotReady    = infraerrors.ServiceUnavailable("SUPPLY_ANTIGRAVITY_UNAVAILABLE", "本站暂未启用 Antigravity 授权，请联系管理员")
+	errSupplyAntigravityCode        = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_AUTH_CODE", "这看起来是 Google 一次性授权码，请在原授权页面完成授权或填写 Antigravity 的 Refresh Token")
+	errSupplyAntigravityInvalid     = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_FAILED", "Refresh Token 无效或已失效，请重新获取后重试")
 )
 
 // OAuth and manual imports share encrypted, owner-bound grants. Only a

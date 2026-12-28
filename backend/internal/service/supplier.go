@@ -118,8 +118,9 @@ type SupplierAccountInput struct {
 
 type SupplierAccountPretestInput struct {
 	SupplierAccountInput
-	Prompt string `json:"prompt"`
-	Mode   string `json:"mode"`
+	TestModel string `json:"test_model"`
+	Prompt    string `json:"prompt"`
+	Mode      string `json:"mode"`
 }
 
 type SupplierAccountPretestResult struct {
@@ -637,7 +638,14 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	if s.accountTestService == nil {
 		return nil, infraerrors.ServiceUnavailable("SUPPLIER_ACCOUNT_TEST_UNAVAILABLE", "account test service is unavailable")
 	}
-	// 仅对首个代表模型做快速连通性验证，避免选中多模型时串行耗时与偶发波动导致整单失败。
+	// 只测一个已授权的代表模型。旧客户端沿用首个模型，签名仍绑定完整的报价范围。
+	testModel := models[0]
+	if requested := strings.TrimSpace(input.TestModel); requested != "" {
+		if input.Platform != PlatformAntigravity || input.Type != AccountTypeOAuth || !slices.Contains(models, requested) {
+			return nil, infraerrors.BadRequest("SUPPLIER_TEST_MODEL_INVALID", "请选择已勾选的 Antigravity 模型进行检测")
+		}
+		testModel = requested
+	}
 	account := supplierInputToTransientAccount(input.SupplierAccountInput, profile.ID)
 	var assignedSystemProxyID int64
 	if input.ProxyMode == SupplyProxyModeSystem && input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth {
@@ -654,7 +662,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 			account.Proxy = sysProxy
 		}
 	}
-	if err := s.runSupplierPretest(c, account, models[0], "", ""); err != nil {
+	if err := s.runSupplierPretest(c, account, testModel, "", ""); err != nil {
 		return nil, err
 	}
 	now := time.Now()
@@ -676,7 +684,7 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	if err != nil {
 		return nil, err
 	}
-	return &SupplierAccountPretestResult{TestToken: token, ExpiresAt: expiresAt, Models: models[:1], TestedAt: now}, nil
+	return &SupplierAccountPretestResult{TestToken: token, ExpiresAt: expiresAt, Models: []string{testModel}, TestedAt: now}, nil
 }
 
 func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, model string, prompt string, mode string) error {
@@ -686,6 +694,9 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	err := s.accountTestService.TestAccountConnectionWithAccount(ginCtx, account, model, prompt, mode)
 	if errors.Is(err, errAntigravityClientVersion) {
 		return errAntigravityClientVersion
+	}
+	if errors.Is(err, errSupplyAntigravityRateLimited) {
+		return errSupplyAntigravityRateLimited.WithMetadata(map[string]string{"model": model})
 	}
 	if errors.Is(err, errSupplyAntigravityForbidden) {
 		return errSupplyAntigravityForbidden

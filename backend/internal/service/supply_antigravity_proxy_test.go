@@ -20,11 +20,12 @@ import (
 type antigravityProxyUpstream struct {
 	httpUpstreamStub
 	target, proxy, model string
-	status               int
+	status, calls        int
 	body                 string
 }
 
 func (s *antigravityProxyUpstream) Do(r *http.Request, proxy string, _ int64, _ int) (*http.Response, error) {
+	s.calls++
 	s.target = r.URL.Scheme + "://" + r.URL.Host
 	s.proxy = proxy
 	s.model = gjson.GetBytes(readAntigravityTestRequest(r), "model").String()

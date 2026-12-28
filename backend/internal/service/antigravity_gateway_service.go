@@ -647,6 +647,14 @@ urlFallbackLoop:
 			if err == nil && resp == nil {
 				err = errors.New("upstream returned nil response")
 			}
+			// 供货预检只发起一次真实调用。临时账号不参与调度、积分重试或账号限流状态更新。
+			if p.account.supplyPreflight != nil {
+				if err != nil {
+					return nil, err
+				}
+				logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Test] supply_preflight status=%d model=%s", resp.StatusCode, p.requestedModel)
+				return &antigravityRetryLoopResult{resp: resp}, nil
+			}
 			if err != nil {
 				safeErr := sanitizeUpstreamErrorMessage(err.Error())
 				appendOpsUpstreamError(p.c, OpsUpstreamErrorEvent{
@@ -1098,7 +1106,7 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 		proxyURL = account.Proxy.URL()
 	}
 
-	// 复用 antigravityRetryLoop：完整的重试 / credits overages / 智能重试
+	// 复用网关请求构建，临时供货授权不自动重试。
 	prefix := fmt.Sprintf("[antigravity-Test] account=%d(%s)", account.ID, account.Name)
 	p := antigravityRetryLoopParams{
 		ctx:            ctx,
@@ -1138,6 +1146,9 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 
 	if result.resp.StatusCode >= 400 {
 		if account.OwnerType == AccountOwnerTypeSupplier {
+			if result.resp.StatusCode == http.StatusTooManyRequests {
+				return nil, errSupplyAntigravityRateLimited
+			}
 			if result.resp.StatusCode == http.StatusForbidden {
 				return nil, errSupplyAntigravityForbidden
 			}
@@ -1150,7 +1161,7 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 	if strings.HasPrefix(strings.TrimSpace(text), antigravityVersionNotice) {
 		return nil, errAntigravityClientVersion
 	}
-	if strings.HasPrefix(modelID, "gemini-4-") && strings.TrimSpace(text) == "" {
+	if (account.supplyPreflight != nil || strings.HasPrefix(modelID, "gemini-4-")) && strings.TrimSpace(text) == "" {
 		return nil, errors.New("Antigravity 未返回有效的模型检测内容")
 	}
 	return &TestConnectionResult{Text: text, MappedModel: mappedModel}, nil

@@ -203,6 +203,51 @@ describe('Supply module views', () => {
     return wrapper
   }
 
+  it('Google 授权后只检测指定模型，429 后保留授权并允许改测其他已选模型', async () => {
+    const w = await subscriptionForm('Antigravity')
+    const picker = w.get<HTMLSelectElement>('[data-antigravity-test-model]')
+    expect(picker.element.value).toBe('gemini-4-carbon')
+    expect(picker.findAll('option')).toHaveLength(6)
+    await w.get('input[value="gemini-4-carbon"]').setValue(false)
+    expect(picker.element.value).toBe('gemini-4-neon')
+    expect(picker.text()).not.toContain('gemini-4-carbon')
+    await picker.setValue('gemini-3.8-flash')
+    mocks.startAntigravityOAuth.mockResolvedValueOnce({ authorization_url: 'https://accounts.google.com/auth', state: 'one' })
+    mocks.completeAntigravityOAuth.mockResolvedValueOnce({ grant_id: 'ag-retry', email: 'demo@example.test' })
+    await w.get('[data-antigravity-start]').trigger('click')
+    await flushPromises()
+    await w.get('[data-antigravity-code]').setValue('4/code')
+    await w.get('[data-antigravity-complete]').trigger('click')
+    await flushPromises()
+    mocks.testAccount.mockRejectedValueOnce({ reason: 'SUPPLY_ANTIGRAVITY_RATE_LIMITED', message: 'private-response' })
+    const consent = w.get<HTMLInputElement>('input[type=checkbox][required]')
+    await consent.setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.testAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount).not.toHaveBeenCalled()
+    expect(w.text()).toContain('gemini-3.8-flash 返回了 429')
+    expect(w.text()).not.toContain('private-response')
+    expect(w.text()).toContain('demo@example.test')
+    await picker.setValue('gemini-4-neon')
+    expect(consent.element.checked).toBe(false)
+    await consent.setValue(true)
+    mocks.testAccount.mockResolvedValueOnce({ test_token: 'retried' })
+    mocks.createAccount.mockResolvedValueOnce({ id: 12 })
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.completeAntigravityOAuth).toHaveBeenCalledTimes(1)
+    expect(mocks.testAccount.mock.calls[1][0]).toMatchObject({
+      test_model: 'gemini-4-neon', oauth_grant_id: 'ag-retry', supported_models: mocks.testAccount.mock.calls[0][0].supported_models
+    })
+    expect(mocks.createAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.createAccount.mock.calls[0][0]).not.toHaveProperty('test_model')
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({
+      oauth_grant_id: 'ag-retry', test_token: 'retried', supported_models: mocks.testAccount.mock.calls[0][0].supported_models
+    })
+    w.unmount()
+  })
+
   it('Antigravity 默认 Google 授权，拒绝过期或外部回调，检测和创建仅携带授权引用', async () => {
     const w = await subscriptionForm('Antigravity')
     expect(w.find('#supply-refresh-token').exists()).toBe(false)
