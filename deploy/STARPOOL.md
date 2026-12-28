@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.67 更新说明
+
+- 修复 Antigravity 订阅调用 `gemini-helium` 和 `gemini-3.8-flash` 时仍请求旧端点并缺少推理档位后缀而返回 429 或 404 的问题。检测和调用统一使用 Google 公开的 Hub 端点，Helium 按推理档位映射为 `low`/`medium`/`high`/`xhigh`（默认 `high`），3.8 Flash 映射为 `gemini-3.8-flash-tiered`。
+- 对外保留原报价型号和结算比例，授权范围和账号调度不变；`gemini-4-argon` 已在 v0.0.65 下架，不再转发到不存在的上游型号。
+
 ## v0.0.66 更新说明
 
 - 系统 IP 优先分给其他厂商已经使用的健康节点。每个 IP 同时最多绑定 1 个 OpenAI、1 个 Anthropic 和 1 个 Google 账号，Gemini 与 Antigravity 共用 Google 名额。

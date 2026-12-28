@@ -27,6 +27,9 @@ func TestAntigravityGemini4Hub(t *testing.T) {
 		{"gemini-4-carbon", "", "gemini-4-carbon-medium", false},
 		{"gemini-4-carbon", "LOW", "gemini-4-carbon-low", true},
 		{"gemini-4-neon", "XHIGH", "gemini-4-neon-xhigh", false},
+		{"gemini-helium", "", "gemini-helium-high", true},
+		{"gemini-helium", "XHIGH", "gemini-helium-xhigh", false},
+		{"gemini-3.8-flash", "", "gemini-3.8-flash-tiered", true},
 	} {
 		t.Run(tc.upstream, func(t *testing.T) {
 			svc := newAntigravityTestService(&config.Config{})
@@ -64,7 +67,9 @@ func TestAntigravityGemini4Hub(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	require.Equal(t, "gemini-3.8-flash", antigravityHubModel("gemini-3.8-flash", ""))
+	require.Equal(t, "gemini-3.8-flash-tiered", antigravityHubModel("gemini-3.8-flash", ""))
+	require.Equal(t, "gemini-3.8-flash-tiered", antigravityHubModel("gemini-3.8-flash", "LOW"))
+	require.Equal(t, "gemini-helium-medium", antigravityHubModel("gemini-helium", "MEDIUM"))
 }
 
 func TestRetiredGeminiModelScope(t *testing.T) {

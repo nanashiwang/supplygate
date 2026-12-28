@@ -155,7 +155,7 @@ func TestSupplyAntigravityOAuthRetrySelectedModel(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, infraerrors.Code(err))
 	require.Equal(t, flash.Model, infraerrors.FromError(err).Metadata["model"])
 	require.NotContains(t, err.Error(), "private-response")
-	require.Equal(t, flash.Model, upstream.model)
+	require.Equal(t, "gemini-3.8-flash-tiered", upstream.model)
 	require.Equal(t, 1, upstream.calls)
 	proxy := upstream.proxy
 

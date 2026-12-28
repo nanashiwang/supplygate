@@ -135,6 +135,8 @@ var DefaultAntigravityModelMapping = map[string]string{
 	"gemini-4-neon":     "gemini-4-neon",
 	"gemini-4-carbon":   "gemini-4-carbon",
 	"gemini-4-hydrogen": "gemini-4-hydrogen",
+	"gemini-helium":     "gemini-helium",
+	"gemini-3.8-flash":  "gemini-3.8-flash",
 	// 其他官方模型
 	"gpt-oss-120b-medium":    "gpt-oss-120b-medium",
 	"tab_flash_lite_preview": "tab_flash_lite_preview",

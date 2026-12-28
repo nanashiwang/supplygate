@@ -598,7 +598,7 @@ func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopP
 			return nil, errSupplyOAuthInactive
 		}
 		baseURL = supplyAntigravityBaseURL
-		if strings.HasPrefix(p.requestedModel, "gemini-4-") {
+		if antigravityNeedsHub(p.requestedModel) || antigravityNeedsHub(mapAntigravityModel(p.account, p.requestedModel)) {
 			baseURL = antigravity.HubBaseURL
 		}
 	}
@@ -1022,11 +1022,14 @@ func (s *AntigravityGatewayService) getMappedModel(account *Account, requestedMo
 // Apply it only to the wire request, after checking the supplier's exact
 // allowlist. The model returned by Google and priced by the catalog is the base ID.
 func antigravityHubModel(model, level string) string {
+	if model == "gemini-3.8-flash" {
+		return "gemini-3.8-flash-tiered"
+	}
 	var defaultLevel string
 	switch model {
 	case "gemini-4-carbon":
 		defaultLevel = "medium"
-	case "gemini-4-neon", "gemini-4-hydrogen":
+	case "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium":
 		defaultLevel = "high"
 	default:
 		return model
@@ -1041,6 +1044,15 @@ func antigravityHubModel(model, level string) string {
 		}
 	}
 	return model + "-" + defaultLevel
+}
+
+// antigravityNeedsHub reports whether a model is served by the public Hub
+// endpoint. The production endpoint rejects these models with 429 or 404.
+func antigravityNeedsHub(model string) bool {
+	model = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	return strings.HasPrefix(model, "gemini-4-") ||
+		model == "gemini-helium" || strings.HasPrefix(model, "gemini-helium-") ||
+		model == "gemini-3.8-flash" || strings.HasPrefix(model, "gemini-3.8-flash-")
 }
 
 // applyThinkingModelSuffix 根据 thinking 配置调整模型名
