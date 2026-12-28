@@ -42,7 +42,19 @@ func ProvideEmailQueueService(emailService *EmailService) *EmailQueueService {
 	return NewEmailQueueService(emailService, 3)
 }
 
-// Both Google OAuth flows use the same health cache and short-lived reservations.
+// Share health checks and outstanding reservations across all entry points.
+func ProvideOAuthService(pool *SystemProxyPool, client ClaudeOAuthClient) *OAuthService {
+	s := NewOAuthService(pool.proxyRepo, client)
+	s.proxyPool = pool
+	return s
+}
+
+func ProvideOpenAIOAuthService(pool *SystemProxyPool, client OpenAIOAuthClient) *OpenAIOAuthService {
+	s := NewOpenAIOAuthService(pool.proxyRepo, client)
+	s.proxyPool = pool
+	return s
+}
+
 func ProvideGeminiOAuthService(pool *SystemProxyPool, client GeminiOAuthClient, assist GeminiCliCodeAssistClient, drive geminicli.DriveClient, cfg *config.Config) *GeminiOAuthService {
 	s := NewGeminiOAuthService(pool.proxyRepo, client, assist, drive, cfg)
 	s.proxyPool = pool
@@ -449,10 +461,10 @@ func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
 }
 
 // All replicas must recognize the same short-lived preflight receipts.
-func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, proxyLatencyCache ProxyLatencyCache, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, antigravity *AntigravityOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
+func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, pool *SystemProxyPool, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, antigravity *AntigravityOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
 	svc := NewSupplierService(repo, accounts, groups, proxies, users, tests, billing)
 	svc.SetProxyProber(proxyProber)
-	svc.SetProxyLatencyCache(proxyLatencyCache)
+	svc.systemProxyPool = pool
 	key, err := hkdf.Key(sha256.New, []byte(cfg.JWT.Secret), nil, "supplygate/preflight/v1", 32)
 	if err != nil {
 		return nil, err
@@ -495,8 +507,8 @@ var ProviderSet = wire.NewSet(
 	NewAdminService,
 	NewGatewayService,
 	NewOpenAIGatewayService,
-	NewOAuthService,
-	NewOpenAIOAuthService,
+	ProvideOAuthService,
+	ProvideOpenAIOAuthService,
 	NewSystemProxyPool,
 	ProvideGeminiOAuthService,
 	NewGeminiQuotaService,

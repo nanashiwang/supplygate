@@ -16,6 +16,7 @@ import (
 type OpenAIOAuthService struct {
 	sessionStore         *openai.SessionStore
 	proxyRepo            ProxyRepository
+	proxyPool            *SystemProxyPool
 	oauthClient          OpenAIOAuthClient
 	privacyClientFactory PrivacyClientFactory // 用于调用 chatgpt.com/backend-api（ImpersonateChrome）
 }
@@ -25,6 +26,7 @@ func NewOpenAIOAuthService(proxyRepo ProxyRepository, oauthClient OpenAIOAuthCli
 	return &OpenAIOAuthService{
 		sessionStore: openai.NewSessionStore(),
 		proxyRepo:    proxyRepo,
+		proxyPool:    NewSystemProxyPool(proxyRepo, nil),
 		oauthClient:  oauthClient,
 	}
 }
@@ -67,7 +69,7 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformOpenAI, proxyID)
 		if err != nil {
 			if *proxyID == ProxyIDAuto {
 				return nil, err
@@ -154,7 +156,7 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 	// Get proxy URL: prefer explicit input.ProxyID, keep session.ProxyURL on auto
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformOpenAI, input.ProxyID)
 		if err != nil {
 			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
 		}

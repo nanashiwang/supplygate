@@ -79,7 +79,7 @@ func newAccountRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor, schedul
 	return &accountRepository{client: client, sql: sqlq, schedulerCache: schedulerCache}
 }
 
-func (r *accountRepository) Create(ctx context.Context, account *service.Account) error {
+func (r *accountRepository) create(ctx context.Context, account *service.Account) error {
 	if account == nil {
 		return service.ErrAccountNilInput
 	}
@@ -183,7 +183,7 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 	account.UpdatedAt = created.UpdatedAt
 	if account.ProxyID != nil && *account.ProxyID > 0 {
 		if err := recordProxyBindingUsage(ctx, r.sql, *account.ProxyID, 1); err != nil {
-			logger.LegacyPrintf("repository.account", "record proxy usage on account create failed: account=%d proxy=%d err=%v", account.ID, *account.ProxyID, err)
+			return err
 		}
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(account.GroupIDs)); err != nil {
@@ -362,7 +362,7 @@ func (r *accountRepository) ListCRSAccountIDs(ctx context.Context) (map[string]i
 	return result, nil
 }
 
-func (r *accountRepository) Update(ctx context.Context, account *service.Account) error {
+func (r *accountRepository) update(ctx context.Context, account *service.Account) error {
 	if account == nil {
 		return nil
 	}
@@ -510,7 +510,7 @@ func (r *accountRepository) Update(ctx context.Context, account *service.Account
 	newProxyID := account.ProxyID
 	if newProxyID != nil && *newProxyID > 0 && (oldProxyID == nil || *oldProxyID != *newProxyID || account.ProxyKeyReplaced) {
 		if err := recordProxyBindingUsage(ctx, r.sql, *newProxyID, 1); err != nil {
-			logger.LegacyPrintf("repository.account", "record proxy usage on account update failed: account=%d proxy=%d err=%v", account.ID, *newProxyID, err)
+			return err
 		}
 	}
 	if oldProxyID != nil && *oldProxyID > 0 && (newProxyID == nil || *oldProxyID != *newProxyID) {
@@ -1794,7 +1794,7 @@ func isSchedulerNeutralExtraKey(key string) bool {
 	return false
 }
 
-func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
+func (r *accountRepository) bulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -1934,7 +1934,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			}
 			if targetProxyID != nil && newlyBound > 0 {
 				if err := recordProxyBindingUsage(ctx, r.sql, *targetProxyID, newlyBound); err != nil {
-					logger.LegacyPrintf("repository.account", "record proxy usage on bulk update failed: proxy=%d err=%v", *targetProxyID, err)
+					return 0, err
 				}
 			}
 			for oldPID := range releasedProxies {

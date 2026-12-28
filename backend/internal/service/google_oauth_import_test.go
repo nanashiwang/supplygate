@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -63,6 +64,9 @@ func TestGoogleOAuthVerifiedProxy(t *testing.T) {
 	}}
 	gemini := ProvideGeminiOAuthService(pool, client, nil, &mockDriveClient{}, &config.Config{})
 	t.Cleanup(gemini.Stop)
+	_, err = gemini.GenerateAuthURL(ctx, auto, "", "manual-project", "google_one", "")
+	require.Equal(t, "NO_AVAILABLE_SYSTEM_PROXY", infraerrors.Reason(err), "Antigravity reserved the Google slot")
+	pool.nowFn = func() time.Time { return time.Now().Add(time.Minute) }
 	auth, err := gemini.GenerateAuthURL(ctx, auto, "", "manual-project", "google_one", "")
 	require.NoError(t, err)
 	require.Equal(t, *link.ProxyID, *auth.ProxyID)
@@ -94,7 +98,7 @@ func TestGoogleOAuthVerifiedProxy(t *testing.T) {
 	require.Len(t, accounts.createdAccounts, 1)
 	input.ProxyAutoSelected = false
 	_, err = svc.CreateAccount(ctx, input)
-	require.NoError(t, err)
+	require.Equal(t, "NO_AVAILABLE_SYSTEM_PROXY", infraerrors.Reason(err))
 }
 
 type privacyTestRepo struct {

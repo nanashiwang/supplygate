@@ -1696,14 +1696,21 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
+watch([showCreate, showEdit, showBulkEdit], async (open) => {
+  if (!open.some(Boolean)) return
+  try {
+    proxies.value = await adminAPI.proxies.getAllWithCount()
+  } catch (error) {
+    console.error('Failed to load proxies:', error)
+  }
+})
+
 onMounted(async () => {
   load()
   try {
-    const [p, g] = await Promise.all([adminAPI.proxies.getAll(), adminAPI.groups.getAll()])
-    proxies.value = p
-    groups.value = g
+    groups.value = await adminAPI.groups.getAll()
   } catch (error) {
-    console.error('Failed to load proxies/groups:', error)
+    console.error('Failed to load groups:', error)
   }
   window.addEventListener('scroll', handleScroll, true)
   document.addEventListener('click', handleClickOutside)

@@ -147,6 +147,9 @@
               <div class="truncate text-xs text-gray-500 dark:text-gray-400">
                 {{ proxy.protocol }}://{{ proxy.host }}:{{ proxy.port }}
               </div>
+              <div v-if="proxy.platform_account_counts" class="text-xs text-gray-600 dark:text-gray-300">
+                {{ t('admin.proxies.boundVendors', { vendors: boundProxyVendors(proxy.platform_account_counts) }) }}
+              </div>
             </div>
 
             <!-- Individual test button -->
@@ -203,7 +206,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Icon from '@/components/icons/Icon.vue'
-import { PROXY_ID_AUTO, PROXY_ID_CLEAR, isSupplierScopedProxyName } from '@/utils/supplyProxy'
+import { PROXY_ID_AUTO, PROXY_ID_CLEAR, boundProxyVendors, isSupplierScopedProxyName } from '@/utils/supplyProxy'
 import type { Proxy } from '@/types'
 
 const { t } = useI18n()

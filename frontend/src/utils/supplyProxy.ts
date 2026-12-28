@@ -29,6 +29,17 @@ export function isSupplierScopedProxyName(name?: string | null): boolean {
   return /^供号#\d+ · /.test(name)
 }
 
+export function boundProxyVendors(counts?: Record<string, number>): string {
+  const names: Record<string, string> = {
+    gemini: 'Google', antigravity: 'Google', google: 'Google',
+    openai: 'OpenAI', gpt: 'OpenAI', anthropic: 'Anthropic', claude: 'Anthropic'
+  }
+  const vendors = Object.entries(counts ?? {})
+    .filter(([, count]) => count > 0)
+    .map(([platform]) => names[platform.trim().toLowerCase()] ?? platform)
+  return [...new Set(vendors)].sort().join(' · ')
+}
+
 export interface SupplyProxyConfigValue {
   mode: SupplyProxyMode
   protocol: SupplyProxyProtocol

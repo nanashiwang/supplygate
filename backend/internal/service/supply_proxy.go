@@ -270,7 +270,7 @@ func isSupplierOwnedProxy(account *Account) bool {
 // When keyChanged is true, the old system proxy binding is released and a fresh
 // proxy (preferring a different IP below the lifetime cap) is selected.
 // Gemini project OAuth supplies stay direct (ProxyID == nil) by design.
-func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, existing *Account, hintedProxyID *int64, keyChanged bool) (*int64, *Proxy, error) {
+func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, platform string, existing *Account, hintedProxyID *int64, keyChanged bool) (*int64, *Proxy, error) {
 	if s == nil || s.proxyRepo == nil {
 		return nil, nil, nil
 	}
@@ -282,74 +282,33 @@ func (s *SupplierService) resolveSupplierSystemProxy(ctx context.Context, existi
 		existingSysProxyID = &pid
 	}
 
-	if !keyChanged {
-		if hintedProxyID != nil && *hintedProxyID > 0 {
-			if existingSysProxyID != nil && *existingSysProxyID == *hintedProxyID {
-				// Same-key renewal on its currently bound proxy: allow continuing even
-				// if the proxy already reached 3 lifetime uses (no new slot consumed).
-				if p, ok, err := pool.IsHealthySystemProxy(ctx, *hintedProxyID); err != nil {
-					return nil, nil, err
-				} else if ok && p != nil {
-					id := p.ID
-					return &id, p, nil
-				}
-			} else {
-				if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID); err != nil {
-					return nil, nil, err
-				} else if ok && p != nil {
-					id := p.ID
-					return &id, p, nil
-				}
-			}
-		}
-		if existingSysProxyID != nil {
-			if p, ok, err := pool.IsHealthySystemProxy(ctx, *existingSysProxyID); err != nil {
-				return nil, nil, err
-			} else if ok && p != nil {
-				id := p.ID
-				return &id, p, nil
-			}
-		}
-		picked, err := pool.PickOne(ctx)
+	// Preserve the route verified by the pretest. If another account has taken
+	// the slot, require a new pretest instead of silently changing the exit.
+	if hintedProxyID != nil && *hintedProxyID > 0 {
+		p, ok, err := pool.checkBinding(ctx, *hintedProxyID, platform, existingSysProxyID, keyChanged)
 		if err != nil {
 			return nil, nil, err
 		}
-		if picked == nil {
-			return nil, nil, newSupplierNoAvailableSystemProxyError()
+		if !ok {
+			return nil, nil, ErrSupplySystemProxyFull
 		}
-		id := picked.ID
-		return &id, picked, nil
+		return &p.ID, p, nil
 	}
-
-	// Key changed on an existing account: release the previous binding and pick
-	// a proxy with remaining lifetime quota (< 3), preferring a different IP first.
-	if hintedProxyID != nil && *hintedProxyID > 0 {
-		if p, ok, err := pool.IsHealthySystemProxyWithCapacity(ctx, *hintedProxyID); err != nil {
+	if existingSysProxyID != nil && !keyChanged {
+		if p, ok, err := pool.IsHealthySystemProxy(ctx, *existingSysProxyID); err != nil {
 			return nil, nil, err
-		} else if ok && p != nil {
-			id := p.ID
-			return &id, p, nil
+		} else if ok {
+			return &p.ID, p, nil
 		}
 	}
-
-	if existingSysProxyID != nil {
-		if picked, err := pool.PickOne(ctx, *existingSysProxyID); err != nil {
-			return nil, nil, err
-		} else if picked != nil {
-			id := picked.ID
-			return &id, picked, nil
-		}
-	}
-
-	picked, err := pool.PickOne(ctx)
+	picked, err := pool.pickForAccount(ctx, platform, existingSysProxyID, keyChanged)
 	if err != nil {
 		return nil, nil, err
 	}
 	if picked == nil {
-		return nil, nil, newSupplierNoAvailableSystemProxyError()
+		return nil, nil, ErrSupplySystemProxyFull
 	}
-	id := picked.ID
-	return &id, picked, nil
+	return &picked.ID, picked, nil
 }
 
 func (s *SupplierService) resolveOrCreateSupplierProxy(ctx context.Context, supplierID int64, p *Proxy) (*int64, *Proxy, error) {

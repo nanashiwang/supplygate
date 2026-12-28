@@ -132,7 +132,7 @@ func TestIsSupplierScopedProxyName(t *testing.T) {
 	require.False(t, IsSupplierScopedProxyName("供号#42"))
 }
 
-func TestSystemProxyPool_FiltersAndBalances(t *testing.T) {
+func TestSystemProxyPool_FiltersAndPrefersReuse(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
@@ -158,21 +158,19 @@ func TestSystemProxyPool_FiltersAndBalances(t *testing.T) {
 	now := time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC)
 	pool.nowFn = func() time.Time { return now }
 
-	// Rapid consecutive PickOne calls spread across eligible proxies without colliding,
-	// respecting health (5 before 6 before unprobed 7, then 4 which already has 2 uses).
+	// Reuse the busiest IP first. For equal usage, prefer quality and latency.
 	gotIDs := make([]int64, 0, 4)
 	for i := 0; i < 4; i++ {
-		p, err := pool.PickOne(ctx)
+		p, err := pool.PickOne(ctx, PlatformOpenAI)
 		require.NoError(t, err)
 		require.NotNil(t, p)
 		gotIDs = append(gotIDs, p.ID)
 	}
-	require.Equal(t, []int64{5, 6, 7, 4}, gotIDs)
+	require.Equal(t, []int64{4, 5, 6, 7}, gotIDs)
 
-	// After reservations expire, PickMany balances across existing DB lifetime usage under cap 3.
-	// Remaining lifetime slots: proxy 4 (1), 5 (2), 6 (2), 7 (2) => 7 slots total.
+	// A second vendor can share a proxy used in the same batch.
 	now = now.Add(10 * time.Second)
-	picked, err := pool.PickMany(ctx, 5)
+	picked, err := pool.PickMany(ctx, []string{PlatformOpenAI, PlatformOpenAI, PlatformOpenAI, PlatformOpenAI, PlatformAnthropic})
 	require.NoError(t, err)
 	require.Len(t, picked, 5)
 	counts := map[int64]int{}
@@ -204,23 +202,23 @@ func TestSystemProxyPool_GlobalLifetimeCapOfThree(t *testing.T) {
 
 	// Failed PickMany asking for 3 when only 2 lifetime slots remain returns nil AND
 	// must NOT pollute reservations, so subsequent PickMany(2) still succeeds.
-	tooMany, err := pool.PickMany(ctx, 3)
+	tooMany, err := pool.PickMany(ctx, []string{PlatformOpenAI, PlatformGemini, PlatformAnthropic})
 	require.NoError(t, err)
 	require.Nil(t, tooMany)
 
 	// Two consecutive PickOne calls succeed on proxy 11 (used: 1 -> 2 -> 3), never picking contaminated proxy 10.
-	p1, err := pool.PickOne(ctx)
+	p1, err := pool.PickOne(ctx, PlatformOpenAI)
 	require.NoError(t, err)
 	require.NotNil(t, p1)
 	require.Equal(t, int64(11), p1.ID)
 
-	p2, err := pool.PickOne(ctx)
+	p2, err := pool.PickOne(ctx, PlatformGemini)
 	require.NoError(t, err)
 	require.NotNil(t, p2)
 	require.Equal(t, int64(11), p2.ID)
 
 	// 3rd call hits the global lifetime cap (3/3) and returns nil.
-	p3, err := pool.PickOne(ctx)
+	p3, err := pool.PickOne(ctx, PlatformAnthropic)
 	require.NoError(t, err)
 	require.Nil(t, p3)
 }
@@ -239,7 +237,7 @@ func TestSystemProxyPool_ReturnsNilWhenNoEligibleProxies(t *testing.T) {
 		},
 	}
 	pool := NewSystemProxyPool(repo, cache)
-	p, err := pool.PickOne(ctx)
+	p, err := pool.PickOne(ctx, PlatformOpenAI)
 	require.NoError(t, err)
 	require.Nil(t, p)
 }
@@ -259,6 +257,8 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 		proxyRepo:   proxyRepo,
 	}
 
+	// These sequential account edits simulate separate operations, not parallel reservations.
+	svc.getSystemProxyPool().reservationTTL = 0
 	// 1. CreateAccount with nil ProxyID auto-assigns a system proxy.
 	a1, err := svc.CreateAccount(ctx, &CreateAccountInput{
 		Name:                 "acc-1",
@@ -271,7 +271,8 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 	require.NotNil(t, a1.ProxyID)
 	require.Equal(t, int64(10), *a1.ProxyID)
 
-	// 2. CreateAccount with ProxyIDAuto (-1) auto-assigns the next balanced system proxy.
+	// 2. The first IP is occupied by this vendor.
+	proxyRepo.proxies[0].PlatformAccountCounts = map[string]int64{PlatformOpenAI: 1}
 	a2, err := svc.CreateAccount(ctx, &CreateAccountInput{
 		Name:                 "acc-2",
 		Platform:             PlatformOpenAI,
@@ -307,6 +308,7 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 	require.NotNil(t, updated.ProxyID)
 	require.Equal(t, int64(11), *updated.ProxyID)
 
+	proxyRepo.proxies[0].PlatformAccountCounts = nil
 	// 5. UpdateAccount disabling an account releases proxy_id even if the form also sends the old proxy_id.
 	accountRepo.getByIDAccounts[1] = &Account{
 		ID: 1, Name: "acc-1", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
@@ -349,7 +351,6 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 
 	// 8. Pool exhausted (UsedAccountCount == 3 even with AccountCount == 1):
 	//    - Auto-match MUST fail for BOTH OpenAI AND Anthropic (global cross-platform lifetime cap).
-	//    - Manual proxy override (>3) on CreateAccount and UpdateAccount MUST still succeed.
 	exhaustedPoolRepo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
 			{Proxy: Proxy{ID: 10, Name: "sys-1", Protocol: "socks5", Host: "10.10.10.1", Port: 1080, Status: StatusActive, UsedAccountCount: 3}, AccountCount: 1},
@@ -388,27 +389,11 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 	})
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 
-	// Manual override is allowed even beyond 3 lifetime uses.
-	manualAcc, err := exhaustedSvc.CreateAccount(ctx, &CreateAccountInput{
-		Name:                 "openai-manual-override",
-		Platform:             PlatformOpenAI,
-		Type:                 AccountTypeAPIKey,
-		Credentials:          map[string]any{"api_key": "sk-manual"},
-		ProxyID:              int64Ptr(10),
-		SkipDefaultGroupBind: true,
+	// Manual assignment is checked under the database lock too.
+	_, err = exhaustedSvc.CreateAccount(ctx, &CreateAccountInput{
+		Name: "manual", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, ProxyID: int64Ptr(10), SkipDefaultGroupBind: true,
 	})
-	require.NoError(t, err)
-	require.NotNil(t, manualAcc.ProxyID)
-	require.Equal(t, int64(10), *manualAcc.ProxyID)
-
-	accountRepo.getByIDAccounts[2] = &Account{
-		ID: 2, Name: "acc-2", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
-		Credentials: map[string]any{"api_key": "sk-2"}, ProxyID: nil, Status: StatusActive,
-	}
-	manualUpdated, err := exhaustedSvc.UpdateAccount(ctx, 2, &UpdateAccountInput{ProxyID: int64Ptr(10)})
-	require.NoError(t, err)
-	require.NotNil(t, manualUpdated.ProxyID)
-	require.Equal(t, int64(10), *manualUpdated.ProxyID)
+	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 
 	// 9. BulkUpdateAccounts with StatusDisabled forces ProxyIDClear (0) to release proxies.
 	accountRepo.bulkCalls = nil
@@ -421,7 +406,7 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 	require.NotNil(t, accountRepo.bulkCalls[0].proxyID)
 	require.Equal(t, ProxyIDClear, *accountRepo.bulkCalls[0].proxyID)
 
-	// 10. BulkUpdateAccounts with ProxyIDAuto balances assignable accounts across proxies
+	// 10. BulkUpdateAccounts with ProxyIDAuto shares an IP across different vendors
 	//     and refuses to bind proxies onto Gemini supplier OAuth projects.
 	supplierID := int64(5)
 	accountRepo.getByIDsAccounts = []*Account{
@@ -460,7 +445,7 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 	require.Equal(t, 2, bulkRes.Success)
 	require.Equal(t, 1, bulkRes.Failed)
 	require.Equal(t, []int64{103}, bulkRes.FailedIDs)
-	require.Len(t, accountRepo.bulkCalls, 2)
+	require.Len(t, accountRepo.bulkCalls, 1)
 	assignedByAcc := map[int64]int64{}
 	for _, call := range accountRepo.bulkCalls {
 		require.NotNil(t, call.proxyID)
@@ -468,7 +453,8 @@ func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *t
 			assignedByAcc[accID] = *call.proxyID
 		}
 	}
-	require.NotEqual(t, assignedByAcc[101], assignedByAcc[102])
+	require.NotZero(t, assignedByAcc[101])
+	require.Equal(t, assignedByAcc[101], assignedByAcc[102])
 	require.NotContains(t, assignedByAcc, int64(103))
 
 	// 11. BulkUpdateAccounts exceeding global lifetime cap of 3 across mixed platforms fails before writing.
@@ -525,9 +511,10 @@ func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing
 	}
 	svc := NewSupplierService(nil, nil, nil, proxyRepo, nil, nil)
 	svc.SetProxyLatencyCache(cache)
+	svc.getSystemProxyPool().reservationTTL = 0
 
 	// 1. Fresh system supply picks proxy 21 (0/3), ignoring supplier proxy (20) and exhausted proxy (22 at 3/3).
-	pid, proxyEntity, err := svc.resolveSupplierSystemProxy(ctx, nil, nil, false)
+	pid, proxyEntity, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, nil, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, pid)
 	require.Equal(t, int64(21), *pid)
@@ -543,14 +530,14 @@ func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing
 		Proxy:    &Proxy{ID: 22, Name: "sys-b", Protocol: "socks5", Host: "22.22.22.22", Port: 1080, Status: StatusActive, UsedAccountCount: 3},
 		Extra:    map[string]any{"supply_proxy_mode": SupplyProxyModeSystem},
 	}
-	keptID, keptProxy, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, false)
+	keptID, keptProxy, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, keptID)
 	require.Equal(t, int64(22), *keptID)
 	require.Equal(t, "sys-b", keptProxy.Name)
 
 	// 3. Renewal with CHANGED key releases exhausted proxy 22 and rotates to clean proxy 21.
-	rotatedID, rotatedProxy, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, true)
+	rotatedID, rotatedProxy, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, true)
 	require.NoError(t, err)
 	require.NotNil(t, rotatedID)
 	require.Equal(t, int64(21), *rotatedID)
@@ -558,7 +545,7 @@ func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing
 
 	// 4. If the existing system proxy becomes unhealthy, same-key renewal selects a healthy clean replacement.
 	cache.data[22] = &ProxyLatencyInfo{Success: false, Message: "timeout"}
-	reassignedID, _, err := svc.resolveSupplierSystemProxy(ctx, existing, nil, false)
+	reassignedID, _, err := svc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, existing, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, reassignedID)
 	require.Equal(t, int64(21), *reassignedID)
@@ -571,7 +558,7 @@ func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing
 		},
 	}
 	exhaustedSvc := NewSupplierService(nil, nil, nil, exhaustedRepo, nil, nil)
-	_, _, err = exhaustedSvc.resolveSupplierSystemProxy(ctx, nil, nil, false)
+	_, _, err = exhaustedSvc.resolveSupplierSystemProxy(ctx, PlatformOpenAI, nil, nil, false)
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 
 	// 6. Sealed SupplyVault key change detection works even when the existing account is expired.
@@ -625,7 +612,7 @@ func TestSupplierService_ResolveSystemProxy_LifetimeCapAndKeyRotation(t *testing
 	require.Equal(t, int64(21), *parsedAssignedProxyID)
 }
 
-func TestResolveOAuthProxy_LifetimeCapAndManualOverride(t *testing.T) {
+func TestResolveOAuthProxy_LifetimeCapAndExplicitLookup(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubSystemProxyRepo{
 		proxies: []ProxyWithAccountCount{
@@ -633,22 +620,86 @@ func TestResolveOAuthProxy_LifetimeCapAndManualOverride(t *testing.T) {
 		},
 	}
 
-	p, err := resolveOAuthProxy(ctx, repo, nil)
+	pool := NewSystemProxyPool(repo, nil)
+	p, err := pool.resolveOAuthProxy(ctx, PlatformOpenAI, nil)
 	require.NoError(t, err)
 	require.Nil(t, p)
 
-	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(ProxyIDClear))
+	p, err = pool.resolveOAuthProxy(ctx, PlatformOpenAI, int64Ptr(ProxyIDClear))
 	require.NoError(t, err)
 	require.Nil(t, p)
 
 	// Auto-match blocked when the only proxy is at 3/3 lifetime uses.
-	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(ProxyIDAuto))
+	p, err = pool.resolveOAuthProxy(ctx, PlatformOpenAI, int64Ptr(ProxyIDAuto))
 	require.ErrorContains(t, err, "NO_AVAILABLE_SYSTEM_PROXY")
 	require.Nil(t, p)
 
-	// Explicit manual selection allowed even when proxy is at 3/3 lifetime uses.
-	p, err = resolveOAuthProxy(ctx, repo, int64Ptr(30))
+	// An existing account may still use its explicit proxy for OAuth.
+	p, err = pool.resolveOAuthProxy(ctx, PlatformOpenAI, int64Ptr(30))
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Equal(t, int64(30), p.ID)
+}
+
+func TestSystemProxyPool_VendorSlotsAndReservations(t *testing.T) {
+	ctx := t.Context()
+	repo := &stubSystemProxyRepo{proxies: []ProxyWithAccountCount{
+		{Proxy: Proxy{ID: 1, Status: StatusActive}},
+		{Proxy: Proxy{ID: 2, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1, PlatformAccountCounts: map[string]int64{PlatformOpenAI: 1}},
+	}}
+	pool := NewSystemProxyPool(repo, nil)
+	google, err := pool.PickOne(ctx, PlatformAntigravity)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), google.ID, "prefer an IP in use by a different provider")
+	gemini, err := pool.PickOne(ctx, PlatformGemini)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), gemini.ID)
+	// The first Google reservation was persisted while its TTL was still live.
+	repo.proxies[1].PlatformAccountCounts[PlatformAntigravity] = 1
+	repo.proxies[1].AccountCount = 2
+	repo.proxies[1].UsedAccountCount = 2
+	claude, err := pool.PickOne(ctx, PlatformAnthropic)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), claude.ID, "a persisted reservation must not count twice")
+	gpt, err := pool.PickOne(ctx, PlatformOpenAI)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), gpt.ID)
+	_, ok, err := pool.checkBinding(ctx, 2, PlatformGemini, nil, false)
+	require.NoError(t, err)
+	require.False(t, ok, "a different Google account has already bound this IP")
+}
+
+func TestSystemProxyPool_ConstrainedBatch(t *testing.T) {
+	repo := &stubSystemProxyRepo{proxies: []ProxyWithAccountCount{
+		{Proxy: Proxy{ID: 1, Status: StatusActive, UsedAccountCount: 2}, AccountCount: 1, PlatformAccountCounts: map[string]int64{PlatformOpenAI: 1}},
+		{Proxy: Proxy{ID: 2, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1, PlatformAccountCounts: map[string]int64{PlatformGemini: 1}},
+	}}
+	pool := NewSystemProxyPool(repo, nil)
+	tooMany, err := pool.PickMany(t.Context(), []string{PlatformGemini, PlatformAntigravity})
+	require.NoError(t, err)
+	require.Nil(t, tooMany)
+	// Claude fits either IP but must leave the only available Google slot free.
+	batch, err := pool.PickMany(t.Context(), []string{PlatformAnthropic, PlatformAntigravity})
+	require.NoError(t, err)
+	require.Len(t, batch, 2)
+	require.Equal(t, int64(2), batch[0].ID)
+	require.Equal(t, int64(1), batch[1].ID)
+}
+
+func TestSystemProxyPool_SupplierPreflightCannotSwitchOrStealSlot(t *testing.T) {
+	repo := &stubSystemProxyRepo{proxies: []ProxyWithAccountCount{
+		{Proxy: Proxy{ID: 1, Status: StatusActive, UsedAccountCount: 1}, AccountCount: 1, PlatformAccountCounts: map[string]int64{PlatformGemini: 1}},
+		{Proxy: Proxy{ID: 2, Status: StatusActive}},
+	}}
+	svc := NewSupplierService(nil, nil, nil, repo, nil, nil)
+	_, _, err := svc.resolveSupplierSystemProxy(t.Context(), PlatformAntigravity, nil, int64Ptr(1), false)
+	require.ErrorIs(t, err, ErrSupplySystemProxyFull)
+	repo.proxies = repo.proxies[:1]
+	current := &Account{ID: 42, Platform: PlatformGemini, ProxyID: int64Ptr(1), Proxy: &repo.proxies[0].Proxy}
+	id, _, err := svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, nil, true)
+	require.NoError(t, err, "same account may replace a key while capacity remains")
+	require.Equal(t, int64(1), *id)
+	repo.proxies[0].UsedAccountCount = MaxSystemProxyLifetimeUses
+	_, _, err = svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, id, true)
+	require.ErrorIs(t, err, ErrSupplySystemProxyFull)
 }

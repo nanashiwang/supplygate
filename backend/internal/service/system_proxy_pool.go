@@ -17,7 +17,7 @@ const (
 	ProxyIDClear int64 = 0
 
 	// MaxSystemProxyLifetimeUses caps how many valid accounts/keys may ever use
-	// a single system proxy IP before it stops accepting new automatic assignments
+	// a single system proxy IP before it stops accepting new bindings
 	// and auto-disables once all active bound accounts are released.
 	MaxSystemProxyLifetimeUses int64 = 3
 
@@ -27,14 +27,14 @@ const (
 func newNoAvailableSystemProxyError() error {
 	return infraerrors.BadRequest(
 		"NO_AVAILABLE_SYSTEM_PROXY",
-		fmt.Sprintf("暂无可用的系统代理名额（单 IP 累计最多使用 %d 个有效账号，满额后将停用），请补充新代理或手动指定代理", MaxSystemProxyLifetimeUses),
+		fmt.Sprintf("该厂商暂无可用的系统 IP。每个 IP 同一厂商限绑 1 个账号，Gemini 和 Antigravity 共用名额，累计最多绑定 %d 次。请补充或选择其他代理", MaxSystemProxyLifetimeUses),
 	)
 }
 
 func newSupplierNoAvailableSystemProxyError() error {
 	return infraerrors.BadRequest(
 		"NO_AVAILABLE_SYSTEM_PROXY",
-		fmt.Sprintf("当前系统代理名额已满（单 IP 累计最多使用 %d 个有效账号），请稍后重试或改用自带 IP", MaxSystemProxyLifetimeUses),
+		fmt.Sprintf("该厂商暂无可用的系统 IP。每个 IP 同一厂商限绑 1 个账号，Gemini 和 Antigravity 共用名额，累计最多绑定 %d 次。请稍后重试或改用自带 IP", MaxSystemProxyLifetimeUses),
 	)
 }
 
@@ -59,8 +59,33 @@ func IsSupplierScopedProxyName(name string) bool {
 	return true
 }
 
-// SystemProxyPool selects active, healthy platform proxies with the fewest
-// cumulative valid account/key uses while enforcing the global lifetime cap (3).
+// ProxyVendor groups accounts by their upstream provider, independent of the
+// models an account can serve. Antigravity and Gemini share Google's slot.
+func ProxyVendor(platform string) string {
+	switch name := strings.ToLower(strings.TrimSpace(platform)); name {
+	case PlatformAntigravity, PlatformGemini, "google":
+		return PlatformGemini
+	case "claude":
+		return PlatformAnthropic
+	case "gpt":
+		return PlatformOpenAI
+	default:
+		return name
+	}
+}
+
+func (p ProxyWithAccountCount) vendorCount(vendor string) int64 {
+	var total int64
+	for platform, count := range p.PlatformAccountCounts {
+		if count > 0 && ProxyVendor(platform) == vendor {
+			total += count
+		}
+	}
+	return total
+}
+
+// SystemProxyPool packs different vendors onto healthy system proxies.
+// Reservations are short lived. The database rechecks each binding on save.
 type SystemProxyPool struct {
 	proxyRepo       ProxyRepository
 	latencyCache    ProxyLatencyCache
@@ -69,7 +94,7 @@ type SystemProxyPool struct {
 	nowFn           func() time.Time
 
 	mu             sync.Mutex
-	reservations   map[int64][]time.Time
+	reservations   map[int64]map[string]time.Time
 	lastAssignedAt map[int64]time.Time
 }
 
@@ -80,7 +105,7 @@ func NewSystemProxyPool(proxyRepo ProxyRepository, latencyCache ProxyLatencyCach
 		reservationTTL:  defaultSystemProxyReservationTTL,
 		maxLifetimeUses: MaxSystemProxyLifetimeUses,
 		nowFn:           time.Now,
-		reservations:    make(map[int64][]time.Time),
+		reservations:    make(map[int64]map[string]time.Time),
 		lastAssignedAt:  make(map[int64]time.Time),
 	}
 }
@@ -94,6 +119,8 @@ func (p *SystemProxyPool) maxUses() int64 {
 
 type systemProxyCandidate struct {
 	proxy        Proxy
+	occupied     map[string]bool
+	planned      map[string]int
 	usedCount    int64
 	activeCount  int64
 	healthTier   int // 0 = probed & healthy, 1 = not probed yet
@@ -104,25 +131,12 @@ type systemProxyCandidate struct {
 	lastAssigned time.Time
 }
 
-// PickOne selects a single least-used active system proxy below the lifetime cap.
-// Returns (nil, nil) when no eligible system proxy has remaining lifetime quota.
-func (p *SystemProxyPool) PickOne(ctx context.Context, excludeIDs ...int64) (*Proxy, error) {
-	picked, err := p.pick(ctx, 1, excludeIDs...)
+func (p *SystemProxyPool) PickOne(ctx context.Context, platform string, excludeIDs ...int64) (*Proxy, error) {
+	picked, err := p.PickMany(ctx, []string{platform}, excludeIDs...)
 	if err != nil || len(picked) == 0 {
 		return nil, err
 	}
-	cp := picked[0]
-	return &cp, nil
-}
-
-// PickMany selects count proxies in balanced least-used order for bulk assignment
-// under the global lifetime cap. Returns (nil, nil) without recording reservations
-// if total remaining lifetime capacity across eligible proxies is smaller than count.
-func (p *SystemProxyPool) PickMany(ctx context.Context, count int, excludeIDs ...int64) ([]Proxy, error) {
-	if count <= 0 {
-		return []Proxy{}, nil
-	}
-	return p.pick(ctx, count, excludeIDs...)
+	return &picked[0], nil
 }
 
 // IsHealthySystemProxy checks whether proxyID refers to an active platform system
@@ -154,10 +168,16 @@ func (p *SystemProxyPool) IsHealthySystemProxy(ctx context.Context, proxyID int6
 	return &cp, true, nil
 }
 
-// IsHealthySystemProxyWithCapacity verifies that proxyID is an active healthy
-// platform system proxy and still has lifetime capacity (< MaxSystemProxyLifetimeUses)
-// in persisted storage before accepting a new account/key binding.
-func (p *SystemProxyPool) IsHealthySystemProxyWithCapacity(ctx context.Context, proxyID int64) (*Proxy, bool, error) {
+// A replacement can reuse its own vendor slot only when no other IP is
+// available. It still consumes a lifetime use. A renewal consumes neither.
+func (p *SystemProxyPool) checkBinding(ctx context.Context, proxyID int64, platform string, current *int64, replacing bool) (*Proxy, bool, error) {
+	var own int64
+	if current != nil && *current == proxyID {
+		if !replacing {
+			return p.IsHealthySystemProxy(ctx, proxyID)
+		}
+		own = 1
+	}
 	if p == nil || p.proxyRepo == nil || proxyID <= 0 {
 		return nil, false, nil
 	}
@@ -182,14 +202,28 @@ func (p *SystemProxyPool) IsHealthySystemProxyWithCapacity(ctx context.Context, 
 			}
 		}
 	}
-	if matched.EffectiveUsedAccountCount() >= p.maxUses() {
+	if matched.EffectiveUsedAccountCount() >= p.maxUses() || matched.vendorCount(ProxyVendor(platform)) > own {
 		return nil, false, nil
 	}
 	cp := matched.Proxy
 	return &cp, true, nil
 }
 
-func (p *SystemProxyPool) pick(ctx context.Context, count int, excludeIDs ...int64) ([]Proxy, error) {
+func (p *SystemProxyPool) pickForAccount(ctx context.Context, platform string, current *int64, replacing bool) (*Proxy, error) {
+	if current == nil || *current <= 0 {
+		return p.PickOne(ctx, platform)
+	}
+	picked, err := p.PickOne(ctx, platform, *current)
+	if err != nil || picked != nil {
+		return picked, err
+	}
+	previous, _, err := p.checkBinding(ctx, *current, platform, current, replacing)
+	return previous, err
+}
+
+// PickMany returns proxies in input order. A failed batch leaves no reservations.
+func (p *SystemProxyPool) PickMany(ctx context.Context, platforms []string, excludeIDs ...int64) ([]Proxy, error) {
+	count := len(platforms)
 	if p == nil || p.proxyRepo == nil || count <= 0 {
 		return nil, nil
 	}
@@ -247,13 +281,33 @@ func (p *SystemProxyPool) pick(ctx context.Context, count int, excludeIDs ...int
 		if info != nil && !info.Success {
 			continue
 		}
-		reserved := int64(len(p.reservations[item.ID]))
+		occupied := make(map[string]bool)
+		var activeCount int64
+		for platform, n := range item.PlatformAccountCounts {
+			if n > 0 {
+				activeCount += n
+				occupied[ProxyVendor(platform)] = true
+			}
+		}
+		var reserved int64
+		for vendor := range p.reservations[item.ID] {
+			// A freshly persisted binding already consumes the slot and one use.
+			if !occupied[vendor] {
+				occupied[vendor] = true
+				reserved++
+			}
+		}
+		if activeCount > item.AccountCount {
+			item.AccountCount = activeCount
+		}
 		usedCount := item.EffectiveUsedAccountCount() + reserved
 		if usedCount >= maxUses {
 			continue
 		}
 		cand := systemProxyCandidate{
 			proxy:        item.Proxy,
+			occupied:     occupied,
+			planned:      make(map[string]int),
 			usedCount:    usedCount,
 			activeCount:  item.AccountCount + reserved,
 			healthTier:   1,
@@ -276,54 +330,74 @@ func (p *SystemProxyPool) pick(ctx context.Context, count int, excludeIDs ...int
 		return nil, nil
 	}
 
-	type plannedAssignment struct {
-		proxyID    int64
-		assignedAt time.Time
-	}
-	selected := make([]Proxy, 0, count)
-	planned := make([]plannedAssignment, 0, count)
-	for i := 0; i < count; i++ {
-		bestIdx := -1
-		for j := range candidates {
-			if candidates[j].usedCount >= maxUses {
-				continue
-			}
-			if bestIdx == -1 || systemProxyCandidateBetter(candidates[j], candidates[bestIdx]) {
-				bestIdx = j
-			}
-		}
-		if bestIdx == -1 {
-			// Insufficient remaining lifetime capacity: abort cleanly without
-			// recording partial reservations.
+	for i, platform := range platforms {
+		vendor := ProxyVendor(platform)
+		if vendor == "" || !planProxyBinding(candidates, i, vendor, maxUses, make(map[string]bool)) {
 			return nil, nil
 		}
-		chosen := &candidates[bestIdx]
-		selected = append(selected, chosen.proxy)
-
-		chosen.usedCount++
-		chosen.activeCount++
-		assignedAt := now.Add(time.Duration(i+1) * time.Nanosecond)
-		chosen.lastAssigned = assignedAt
-		planned = append(planned, plannedAssignment{proxyID: chosen.proxy.ID, assignedAt: assignedAt})
 	}
 
-	expiresAt := now.Add(p.reservationTTL)
-	for _, entry := range planned {
-		p.lastAssignedAt[entry.proxyID] = entry.assignedAt
-		if p.reservationTTL > 0 {
-			p.reservations[entry.proxyID] = append(p.reservations[entry.proxyID], expiresAt)
+	selected := make([]Proxy, count)
+	for _, c := range candidates {
+		for vendor, idx := range c.planned {
+			id := c.proxy.ID
+			selected[idx] = c.proxy
+			p.lastAssignedAt[id] = now
+			if p.reservationTTL > 0 {
+				if p.reservations[id] == nil {
+					p.reservations[id] = make(map[string]time.Time)
+				}
+				p.reservations[id][vendor] = now.Add(p.reservationTTL)
+			}
 		}
 	}
-
 	return selected, nil
 }
 
-func systemProxyCandidateBetter(a, b systemProxyCandidate) bool {
-	if a.usedCount != b.usedCount {
-		return a.usedCount < b.usedCount
+// Prefer reuse. If only occupied slots remain, try moving an earlier choice
+// from this batch to make space. Never move a persisted or reserved binding.
+func planProxyBinding(candidates []systemProxyCandidate, idx int, vendor string, limit int64, seen map[string]bool) bool {
+	if seen[vendor] {
+		return false
 	}
+	seen[vendor] = true
+	best := -1
+	for i, c := range candidates {
+		if _, planned := c.planned[vendor]; planned || c.occupied[vendor] || c.usedCount >= limit {
+			continue
+		}
+		if best == -1 || systemProxyCandidateBetter(c, candidates[best]) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		c := &candidates[best]
+		c.planned[vendor] = idx
+		c.usedCount++
+		c.activeCount++
+		return true
+	}
+	for _, c := range candidates {
+		if _, planned := c.planned[vendor]; planned || c.occupied[vendor] {
+			continue
+		}
+		for other, prev := range c.planned {
+			if planProxyBinding(candidates, prev, other, limit, seen) {
+				delete(c.planned, other)
+				c.planned[vendor] = idx
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func systemProxyCandidateBetter(a, b systemProxyCandidate) bool {
 	if a.activeCount != b.activeCount {
-		return a.activeCount < b.activeCount
+		return a.activeCount > b.activeCount
+	}
+	if a.usedCount != b.usedCount {
+		return a.usedCount > b.usedCount
 	}
 	if a.healthTier != b.healthTier {
 		return a.healthTier < b.healthTier
@@ -348,35 +422,28 @@ func (p *SystemProxyPool) now() time.Time {
 }
 
 func (p *SystemProxyPool) pruneReservationsLocked(now time.Time) {
-	for id, list := range p.reservations {
-		kept := list[:0]
-		for _, exp := range list {
-			if exp.After(now) {
-				kept = append(kept, exp)
+	for id, vendors := range p.reservations {
+		for vendor, exp := range vendors {
+			if !exp.After(now) {
+				delete(vendors, vendor)
 			}
 		}
-		if len(kept) == 0 {
+		if len(vendors) == 0 {
 			delete(p.reservations, id)
-		} else {
-			p.reservations[id] = kept
 		}
 	}
 }
 
 // resolveOAuthProxy resolves a proxy ID for OAuth flows:
 //   - nil or ProxyIDClear (0): direct connection (nil proxy)
-//   - ProxyIDAuto (-1): automatically pick a least-used active system proxy under the lifetime cap
-//   - >0: load the specific proxy by ID (manual assignment allowed beyond auto-match cap)
-func resolveOAuthProxy(ctx context.Context, proxyRepo ProxyRepository, proxyID *int64) (*Proxy, error) {
-	return NewSystemProxyPool(proxyRepo, nil).resolveOAuthProxy(ctx, proxyID)
-}
-
-func (p *SystemProxyPool) resolveOAuthProxy(ctx context.Context, proxyID *int64) (*Proxy, error) {
+//   - ProxyIDAuto (-1): automatically pick a healthy proxy with a free vendor slot
+//   - >0: load the specified proxy. Validate new bindings on save.
+func (p *SystemProxyPool) resolveOAuthProxy(ctx context.Context, platform string, proxyID *int64) (*Proxy, error) {
 	if proxyID == nil || *proxyID == ProxyIDClear {
 		return nil, nil
 	}
 	if *proxyID == ProxyIDAuto {
-		picked, err := p.PickOne(ctx)
+		picked, err := p.PickOne(ctx, platform)
 		if err != nil {
 			return nil, err
 		}

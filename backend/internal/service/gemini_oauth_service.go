@@ -119,7 +119,7 @@ func (s *GeminiOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformGemini, proxyID)
 		if err != nil {
 			return nil, err
 		}
@@ -473,7 +473,7 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 func (s *GeminiOAuthService) exchangeSession(ctx context.Context, input *GeminiExchangeCodeInput, session *geminicli.OAuthSession) (*GeminiTokenInfo, error) {
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, input.ProxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformGemini, input.ProxyID)
 		if err != nil {
 			return nil, err
 		}

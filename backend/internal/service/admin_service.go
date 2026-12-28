@@ -535,7 +535,6 @@ type adminServiceImpl struct {
 	defaultSubAssigner   DefaultSubscriptionAssigner
 	userSubRepo          UserSubscriptionRepository
 	privacyClientFactory PrivacyClientFactory
-	oauthBindingMu       sync.Mutex
 	systemProxyPoolMu    sync.Mutex
 	systemProxyPool      *SystemProxyPool
 }
@@ -547,20 +546,6 @@ func (s *adminServiceImpl) getSystemProxyPool() *SystemProxyPool {
 		s.systemProxyPool = NewSystemProxyPool(s.proxyRepo, s.proxyLatencyCache)
 	}
 	return s.systemProxyPool
-}
-
-func (s *adminServiceImpl) pickSystemProxyForAccount(ctx context.Context, currentProxyID *int64) (*Proxy, error) {
-	pool := s.getSystemProxyPool()
-	if currentProxyID != nil && *currentProxyID > 0 {
-		picked, err := pool.PickOne(ctx, *currentProxyID)
-		if err != nil {
-			return nil, err
-		}
-		if picked != nil {
-			return picked, nil
-		}
-	}
-	return pool.PickOne(ctx)
 }
 
 type userGroupRateBatchReader interface {
@@ -579,7 +564,7 @@ func NewAdminService(
 	userRPMCache UserRPMCache,
 	billingCacheService *BillingCacheService,
 	proxyProber ProxyExitInfoProber,
-	proxyLatencyCache ProxyLatencyCache,
+	proxyPool *SystemProxyPool,
 	authCacheInvalidator APIKeyAuthCacheInvalidator,
 	entClient *dbent.Client,
 	settingService *SettingService,
@@ -587,6 +572,9 @@ func NewAdminService(
 	userSubRepo UserSubscriptionRepository,
 	privacyClientFactory PrivacyClientFactory,
 ) AdminService {
+	if proxyPool == nil {
+		proxyPool = NewSystemProxyPool(proxyRepo, nil)
+	}
 	return &adminServiceImpl{
 		userRepo:             userRepo,
 		groupRepo:            groupRepo,
@@ -598,7 +586,8 @@ func NewAdminService(
 		userRPMCache:         userRPMCache,
 		billingCacheService:  billingCacheService,
 		proxyProber:          proxyProber,
-		proxyLatencyCache:    proxyLatencyCache,
+		proxyLatencyCache:    proxyPool.latencyCache,
+		systemProxyPool:      proxyPool,
 		authCacheInvalidator: authCacheInvalidator,
 		entClient:            entClient,
 		settingService:       settingService,
@@ -2256,7 +2245,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	resolvedProxyID := input.ProxyID
 	if input.ProxyID == nil || *input.ProxyID == ProxyIDAuto {
 		if input.ProxyID != nil || s.proxyRepo != nil {
-			picked, pickErr := s.getSystemProxyPool().PickOne(ctx)
+			picked, pickErr := s.getSystemProxyPool().PickOne(ctx, input.Platform)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
 			}
@@ -2311,7 +2300,8 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		}
 		account.LoadFactor = input.LoadFactor
 	}
-	if err := s.createAccountWithProxy(ctx, account, input.ProxyAutoSelected); err != nil {
+	verifyProxy := input.ProxyAutoSelected || (input.ProxyID != nil && *input.ProxyID > 0 && s.proxyRepo != nil)
+	if err := s.createAccountWithProxy(ctx, account, verifyProxy); err != nil {
 		return nil, err
 	}
 
@@ -2337,15 +2327,13 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	return account, nil
 }
 
-// Keep the verified exit IP. A manual override may exceed the cap, an automatic selection may not.
-func (s *adminServiceImpl) createAccountWithProxy(ctx context.Context, account *Account, autoSelected bool) error {
-	if autoSelected {
-		s.oauthBindingMu.Lock()
-		defer s.oauthBindingMu.Unlock()
+// Recheck the verified OAuth exit before saving. The repository serializes all final bindings.
+func (s *adminServiceImpl) createAccountWithProxy(ctx context.Context, account *Account, verifyProxy bool) error {
+	if verifyProxy {
 		if account.ProxyID == nil {
 			return newNoAvailableSystemProxyError()
 		}
-		_, ok, err := s.getSystemProxyPool().IsHealthySystemProxyWithCapacity(ctx, *account.ProxyID)
+		_, ok, err := s.getSystemProxyPool().checkBinding(ctx, *account.ProxyID, account.Platform, nil, false)
 		if err != nil {
 			return err
 		}
@@ -2458,7 +2446,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			account.ProxyID = input.ProxyID
 			account.Proxy = nil
 		case (oldProxyID != nil || (input.ProxyID != nil && *input.ProxyID == ProxyIDAuto)) && !account.IsSupplyOAuth():
-			picked, pickErr := s.pickSystemProxyForAccount(ctx, oldProxyID)
+			picked, pickErr := s.getSystemProxyPool().pickForAccount(ctx, account.Platform, oldProxyID, true)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
 			}
@@ -2478,7 +2466,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			if account.IsSupplyOAuth() {
 				return nil, infraerrors.BadRequest("SUPPLIER_PROXY_NOT_ALLOWED", "Gemini 项目 OAuth 供号仅支持系统直连，不支持绑定代理")
 			}
-			picked, pickErr := s.pickSystemProxyForAccount(ctx, account.ProxyID)
+			picked, pickErr := s.getSystemProxyPool().pickForAccount(ctx, account.Platform, account.ProxyID, false)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
 			}
@@ -2495,7 +2483,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
 	} else if wasDisabled && targetStatus == StatusActive && account.ProxyID == nil && !account.IsSupplyOAuth() && s.proxyRepo != nil {
-		picked, pickErr := s.getSystemProxyPool().PickOne(ctx)
+		picked, pickErr := s.getSystemProxyPool().PickOne(ctx, account.Platform)
 		if pickErr != nil {
 			return nil, fmt.Errorf("auto select system proxy: %w", pickErr)
 		}
@@ -2679,7 +2667,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			assignableIDs = append(assignableIDs, accountID)
 		}
 		if len(assignableIDs) > 0 {
-			picked, pickErr := s.getSystemProxyPool().PickMany(ctx, len(assignableIDs))
+			platforms := make([]string, len(assignableIDs))
+			for i, id := range assignableIDs {
+				platforms[i] = platformByID[id]
+			}
+			picked, pickErr := s.getSystemProxyPool().PickMany(ctx, platforms)
 			if pickErr != nil {
 				return nil, fmt.Errorf("auto select system proxies: %w", pickErr)
 			}

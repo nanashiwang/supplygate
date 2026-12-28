@@ -241,6 +241,12 @@
                   · {{ row.status === 'active' ? t('admin.proxies.lifetimeExhausted') : t('admin.proxies.lifetimeRetired') }}
                 </template>
               </span>
+              <span
+                v-if="row.platform_account_counts && !isSupplierScopedProxyName(row.name)"
+                class="basis-full text-xs text-gray-600 dark:text-gray-300"
+              >
+                {{ t('admin.proxies.boundVendors', { vendors: boundProxyVendors(row.platform_account_counts) }) }}
+              </span>
             </div>
           </template>
 
@@ -922,7 +928,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { useSwipeSelect } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
-import { isSupplierScopedProxyName } from '@/utils/supplyProxy'
+import { boundProxyVendors, isSupplierScopedProxyName } from '@/utils/supplyProxy'
 
 const { t } = useI18n()
 const appStore = useAppStore()

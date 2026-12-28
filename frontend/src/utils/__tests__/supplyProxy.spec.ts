@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  boundProxyVendors,
   buildSupplierProxyPayload,
   createDefaultProxyConfig,
   formatProxyConfigSummary,
@@ -13,6 +14,12 @@ import {
 } from '../supplyProxy'
 
 describe('supplyProxy utils', () => {
+  it('groups active proxy slots by vendor', () => {
+    expect(boundProxyVendors({ gemini: 1, antigravity: 1, anthropic: 0, openai: 1 })).toBe('Google · OpenAI')
+    expect(boundProxyVendors({ anthropic: 1, antigravity: 1 })).toBe('Anthropic · Google')
+    expect(boundProxyVendors()).toBe('')
+  })
+
   it('parses CRS-style proxy URLs, IPv6, aliases, and shorthand formats', () => {
     expect(parseSupplyProxyUrl('socks5://user:p%40ss@1.2.3.4:1080#us-node')).toEqual({
       ok: true,

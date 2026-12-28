@@ -12,7 +12,6 @@ import (
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
 	dbaccountgroup "github.com/Wei-Shaw/sub2api/ent/accountgroup"
 	dbgroup "github.com/Wei-Shaw/sub2api/ent/group"
-	dbproxy "github.com/Wei-Shaw/sub2api/ent/proxy"
 	dbsupplier "github.com/Wei-Shaw/sub2api/ent/supplierprofile"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -58,8 +57,11 @@ func (r *accountRepository) saveSupply(ctx context.Context, a *service.Account, 
 		}
 	}
 	accounts := newAccountRepositoryWithSQL(client, client, nil)
-	if a.IsSupplyAntigravity() && a.ProxyID != nil {
-		if err := accounts.lockAntigravitySupplyProxy(ctx, a); err != nil {
+	if a.ProxyID != nil && !accountShouldClearProxy(a.Status, a.ApprovalStatus) {
+		if a.IsSupplyAntigravity() && a.Proxy == nil {
+			return service.ErrSupplyReviewChanged
+		}
+		if err := accounts.lockProxyBindings(ctx, *a.ProxyID, []*service.Account{a}, a.Proxy); err != nil {
 			return err
 		}
 	}
@@ -70,42 +72,6 @@ func (r *accountRepository) saveSupply(ctx context.Context, a *service.Account, 
 		return err
 	}
 	r.syncSchedulerAccountSnapshot(ctx, a.ID)
-	return nil
-}
-
-// Serialize competing supplier submissions on the selected proxy row until
-// the account and its lifetime usage counter have both been written.
-func (r *accountRepository) lockAntigravitySupplyProxy(ctx context.Context, a *service.Account) error {
-	row, err := r.client.Proxy.Query().Where(dbproxy.IDEQ(*a.ProxyID), dbproxy.StatusEQ(service.StatusActive), dbproxy.DeletedAtIsNil()).ForUpdate().Only(ctx)
-	if dbent.IsNotFound(err) {
-		return service.ErrSupplyReviewChanged
-	}
-	if err != nil {
-		return err
-	}
-	p := proxyEntityToService(row)
-	if a.Proxy == nil || p.URL() != a.Proxy.URL() || p.Name != a.Proxy.Name {
-		return service.ErrSupplyReviewChanged
-	}
-	if service.IsSupplierScopedProxyName(p.Name) {
-		return nil
-	}
-	if a.ID != 0 && !a.ProxyKeyReplaced {
-		oldID, err := queryAccountProxyID(ctx, r.sql, a.ID)
-		if err != nil {
-			return err
-		}
-		if oldID != nil && *oldID == p.ID {
-			return nil
-		}
-	}
-	count, err := r.client.Account.Query().Where(dbaccount.ProxyIDEQ(p.ID), dbaccount.DeletedAtIsNil()).Count(ctx)
-	if err != nil {
-		return err
-	}
-	if max(p.UsedAccountCount, int64(count)) >= service.MaxSystemProxyLifetimeUses {
-		return service.ErrSupplySystemProxyFull
-	}
 	return nil
 }
 
@@ -121,11 +87,11 @@ func (r *accountRepository) SubmitSupply(ctx context.Context, a *service.Account
 			return service.ErrSupplierAccountDenied
 		}
 		if a.ID == 0 {
-			if err := accounts.Create(ctx, a); err != nil {
+			if err := accounts.create(ctx, a); err != nil {
 				return err
 			}
 		} else {
-			if err := accounts.Update(ctx, a); err != nil {
+			if err := accounts.update(ctx, a); err != nil {
 				return err
 			}
 			if _, err := accounts.client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(a.ID)).Exec(ctx); err != nil {

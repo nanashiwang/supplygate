@@ -29,6 +29,7 @@ type ClaudeOAuthClient interface {
 type OAuthService struct {
 	sessionStore *oauth.SessionStore
 	proxyRepo    ProxyRepository
+	proxyPool    *SystemProxyPool
 	oauthClient  ClaudeOAuthClient
 }
 
@@ -37,6 +38,7 @@ func NewOAuthService(proxyRepo ProxyRepository, oauthClient ClaudeOAuthClient) *
 	return &OAuthService{
 		sessionStore: oauth.NewSessionStore(),
 		proxyRepo:    proxyRepo,
+		proxyPool:    NewSystemProxyPool(proxyRepo, nil),
 		oauthClient:  oauthClient,
 	}
 }
@@ -83,7 +85,7 @@ func (s *OAuthService) generateAuthURLWithScope(ctx context.Context, scope strin
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformAnthropic, proxyID)
 		if err != nil {
 			if *proxyID == ProxyIDAuto {
 				return nil, err
@@ -148,7 +150,7 @@ func (s *OAuthService) ExchangeCode(ctx context.Context, input *ExchangeCodeInpu
 	// Get proxy URL
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformAnthropic, input.ProxyID)
 		if err == nil {
 			if proxy != nil {
 				proxyURL = proxy.URL()
@@ -185,7 +187,7 @@ func (s *OAuthService) CookieAuth(ctx context.Context, input *CookieAuthInput) (
 	// Get proxy URL if specified
 	var proxyURL string
 	if input.ProxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, PlatformAnthropic, input.ProxyID)
 		if err != nil {
 			if *input.ProxyID == ProxyIDAuto {
 				return nil, err

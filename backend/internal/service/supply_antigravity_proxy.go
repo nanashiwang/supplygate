@@ -54,7 +54,7 @@ func (s *SupplierService) startAntigravityProxy(ctx context.Context, userID int6
 	proxy := in.resolvedProxy
 	if in.ProxyMode == SupplyProxyModeSystem {
 		binding.Replacing = in.existingAccount != nil && !s.vault.sameAntigravityRefreshToken(in.existingAccount, rt)
-		_, selected, err := s.resolveSupplierSystemProxy(ctx, in.existingAccount, nil, binding.Replacing)
+		_, selected, err := s.resolveSupplierSystemProxy(ctx, PlatformAntigravity, in.existingAccount, nil, binding.Replacing)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -89,11 +89,11 @@ func (s *SupplierService) prepareAntigravityProxy(ctx context.Context, in *Suppl
 	}
 	if in.ProxyMode == SupplyProxyModeSystem {
 		pool := s.getSystemProxyPool()
-		check := pool.IsHealthySystemProxyWithCapacity
-		if old := in.existingAccount; old != nil && !binding.Replacing && old.ProxyID != nil && *old.ProxyID == binding.ProxyID && !isSupplierOwnedProxy(old) {
-			check = pool.IsHealthySystemProxy
+		var current *int64
+		if old := in.existingAccount; old != nil && !isSupplierOwnedProxy(old) {
+			current = old.ProxyID
 		}
-		p, ok, err := check(ctx, binding.ProxyID)
+		p, ok, err := pool.checkBinding(ctx, binding.ProxyID, PlatformAntigravity, current, binding.Replacing)
 		if err != nil {
 			return err
 		}
