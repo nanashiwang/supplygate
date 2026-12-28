@@ -155,8 +155,10 @@ func (s *BackupService) Start() {
 	s.cronSched = cron.New()
 	s.cronSched.Start()
 
-	// 清理重启后孤立的 running 记录
-	s.recoverStaleRecords()
+	// A warming slot must not mark the serving slot's backups as interrupted.
+	if runsScheduledJobs() {
+		s.recoverStaleRecords()
+	}
 
 	// 加载已有的定时配置
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -385,6 +387,9 @@ func (s *BackupService) removeCronSchedule() {
 }
 
 func (s *BackupService) runScheduledBackup() {
+	if !runsScheduledJobs() {
+		return
+	}
 	s.wg.Add(1)
 	defer s.wg.Done()
 

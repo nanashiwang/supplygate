@@ -153,6 +153,9 @@ func (s *TokenRefreshService) refreshLoop() {
 
 // processRefresh 执行一次刷新检查
 func (s *TokenRefreshService) processRefresh() {
+	if !runsScheduledJobs() {
+		return
+	}
 	ctx := context.Background()
 
 	// 计算刷新窗口

@@ -2,6 +2,8 @@
 
 This directory contains files for deploying SupplyGate on Linux servers.
 
+For routine releases on starpool.vip, follow the [StarPool blue/green rollout guide](STARPOOL-ROLLOUT.md). Recreating the serving container interrupts active streams.
+
 ## Deployment Methods
 
 | Method | Best For | Setup Wizard |
