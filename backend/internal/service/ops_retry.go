@@ -472,6 +472,9 @@ func (s *OpsService) executeClientRetry(ctx context.Context, reqType opsRetryReq
 
 		account := selection.Account
 		if !selection.Acquired || selection.ReleaseFunc == nil {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
 			excluded[account.ID] = struct{}{}
 			switches++
 			continue

@@ -124,3 +124,39 @@ func TestConcurrencyHelper_TryAcquireAccountSlot_NotAcquired(t *testing.T) {
 	require.Nil(t, release)
 	require.Equal(t, int32(0), atomic.LoadInt32(&cache.releaseAccountCalled))
 }
+
+type admissionCounter struct {
+	concurrencyCacheMock
+	entered, left int
+}
+
+func (c *admissionCounter) IncrementAccountWaitCount(context.Context, int64, int) (bool, error) {
+	c.entered++
+	return true, nil
+}
+func (c *admissionCounter) DecrementAccountWaitCount(context.Context, int64) error {
+	c.left++
+	return nil
+}
+
+func TestBeginAccountWaitReusesReservation(t *testing.T) {
+	cache := &admissionCounter{}
+	h := &ConcurrencyHelper{concurrencyService: service.NewConcurrencyService(cache)}
+	released := 0
+	pick := &service.AccountSelectionResult{Account: &service.Account{ID: 1}, WaitPlan: &service.AccountWaitPlan{AccountID: 1, MaxWaiting: 1}, ReleaseFunc: func() { released++ }}
+	release, ok, err := h.beginAccountWait(t.Context(), pick)
+	require.NoError(t, err)
+	require.True(t, ok)
+	release()
+	require.Equal(t, 1, released)
+	require.Zero(t, cache.entered)
+	require.Zero(t, cache.left)
+	pick.ReleaseFunc = nil
+	release, ok, err = h.beginAccountWait(t.Context(), pick)
+	require.NoError(t, err)
+	require.True(t, ok)
+	release()
+	release()
+	require.Equal(t, 1, cache.entered)
+	require.Equal(t, 1, cache.left)
+}

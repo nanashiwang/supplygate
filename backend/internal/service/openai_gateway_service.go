@@ -1663,6 +1663,35 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		candidates = append(candidates, acc)
 	}
 
+	validate := func(a *Account) *Account {
+		fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, a, requestedModel, false)
+		if fresh == nil {
+			return nil
+		}
+		fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, requestedModel, requireCompact)
+		if fresh == nil || (needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact)) {
+			return nil
+		}
+		return fresh
+	}
+	policy := reservationPolicy{cfg: cfg, sticky: busySticky, compact: requireCompact}
+	if pick, handled, err := s.concurrencyService.reserveBalanced(ctx, s.usageLogRepo, candidates, policy, validate); handled {
+		if err != nil {
+			return nil, err
+		}
+		if pick == nil {
+			if requireCompact && baseCandidateCount > 0 {
+				return nil, ErrNoAvailableCompactAccounts
+			}
+			return nil, ErrNoAvailableAccounts
+		}
+		result, err := s.newSelectionResult(ctx, pick.Account, pick.Acquired, pick.ReleaseFunc, pick.WaitPlan)
+		if err == nil && pick.Acquired && sessionHash != "" {
+			_ = s.setStickySessionAccountID(ctx, groupID, sessionHash, pick.Account.ID, openaiStickySessionTTL)
+		}
+		return result, err
+	}
+
 	if len(candidates) == 0 {
 		if busySticky != nil {
 			return s.newSelectionResult(ctx, busySticky, false, nil, stickyWaitPlan(busySticky, cfg))
@@ -1686,15 +1715,8 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			ordered = prioritizeOpenAICompactAccounts(ordered)
 		}
 		for _, acc := range ordered {
-			fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, acc, requestedModel, false)
+			fresh := validate(acc)
 			if fresh == nil {
-				continue
-			}
-			fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, requestedModel, requireCompact)
-			if fresh == nil {
-				continue
-			}
-			if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact) {
 				continue
 			}
 			result, err := s.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
@@ -1743,15 +1765,8 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			}
 
 			for account, limit := range schedulingAttempts(selectionOrder, requireCompact) {
-				fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, account, requestedModel, false)
+				fresh := validate(account)
 				if fresh == nil {
-					continue
-				}
-				fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, requestedModel, requireCompact)
-				if fresh == nil {
-					continue
-				}
-				if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact) {
 					continue
 				}
 				if fresh.Concurrency != account.Concurrency {
@@ -1778,15 +1793,8 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		candidates = prioritizeOpenAICompactAccounts(candidates)
 	}
 	for _, acc := range candidates {
-		fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, acc, requestedModel, false)
+		fresh := validate(acc)
 		if fresh == nil {
-			continue
-		}
-		fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, requestedModel, requireCompact)
-		if fresh == nil {
-			continue
-		}
-		if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact) {
 			continue
 		}
 		return s.newSelectionResult(ctx, fresh, false, nil, &AccountWaitPlan{
@@ -1907,7 +1915,7 @@ func (s *OpenAIGatewayService) hydrateSelectedAccount(ctx context.Context, accou
 func (s *OpenAIGatewayService) newSelectionResult(ctx context.Context, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
 	hydrated, err := s.hydrateSelectedAccount(ctx, account)
 	if err != nil {
-		if acquired && release != nil {
+		if release != nil {
 			release()
 		}
 		return nil, err

@@ -862,21 +862,44 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	}
 
 	compactBlocked := false
+	cfg := s.service.schedulingConfig()
+	validate := func(account *Account) *Account {
+		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, account, req.RequestedModel, false)
+		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+			return nil
+		}
+		fresh = s.service.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.RequestedModel, false)
+		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+			return nil
+		}
+		if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
+			compactBlocked = true
+			return nil
+		}
+
+		return fresh
+	}
+	ordered := make([]*Account, len(selectionOrder))
+	for i, c := range selectionOrder {
+		ordered[i] = c.account
+	}
+	policy := reservationPolicy{cfg: cfg, compact: req.RequireCompact, preordered: true, slotsOnly: spillover}
+	if pick, handled, err := s.service.concurrencyService.reserveBalanced(ctx, nil, ordered, policy, validate); handled {
+		if err == nil && pick == nil {
+			err = noAvailableOpenAISelectionError(req.RequestedModel, compactBlocked)
+		}
+		if pick != nil && pick.Acquired && req.SessionHash != "" {
+			_ = s.service.BindStickySession(ctx, req.GroupID, req.SessionHash, pick.Account.ID)
+		}
+		return pick, candidateCount, topK, loadSkew, err
+	}
 	attempts := make([]accountWithLoad, 0, len(selectionOrder))
 	for _, candidate := range selectionOrder {
 		attempts = append(attempts, accountWithLoad{account: candidate.account, loadInfo: candidate.loadInfo})
 	}
 	for account, limit := range schedulingAttempts(attempts, req.RequireCompact) {
-		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, account, req.RequestedModel, false)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
-			continue
-		}
-		fresh = s.service.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.RequestedModel, false)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
-			continue
-		}
-		if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
-			compactBlocked = true
+		fresh := validate(account)
+		if fresh == nil {
 			continue
 		}
 		if fresh.Concurrency != account.Concurrency {
@@ -898,19 +921,10 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 		}
 	}
 
-	cfg := s.service.schedulingConfig()
 	// WaitPlan.MaxConcurrency 使用 Concurrency（非 EffectiveLoadFactor），因为 WaitPlan 控制的是 Redis 实际并发槽位等待。
 	for _, candidate := range selectionOrder {
-		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, candidate.account, req.RequestedModel, false)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
-			continue
-		}
-		fresh = s.service.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.RequestedModel, false)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
-			continue
-		}
-		if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
-			compactBlocked = true
+		fresh := validate(candidate.account)
+		if fresh == nil {
 			continue
 		}
 		return &AccountSelectionResult{

@@ -205,6 +205,20 @@ func (h *ConcurrencyHelper) DecrementWaitCount(ctx context.Context, userID int64
 	h.concurrencyService.DecrementWaitCount(ctx, userID)
 }
 
+// beginAccountWait reuses a position already reserved by the scheduler.
+// Sticky waits and snapshot-only caches still need admission here.
+func (h *ConcurrencyHelper) beginAccountWait(ctx context.Context, selection *service.AccountSelectionResult) (release func(), allowed bool, err error) {
+	if selection.ReleaseFunc != nil {
+		return selection.ReleaseFunc, true, nil
+	}
+	id := selection.Account.ID
+	ok, err := h.IncrementAccountWaitCount(ctx, id, selection.WaitPlan.MaxWaiting)
+	if err != nil || !ok {
+		return func() {}, ok, err
+	}
+	return sync.OnceFunc(func() { h.DecrementAccountWaitCount(ctx, id) }), true, nil
+}
+
 // IncrementAccountWaitCount increments the wait count for an account
 func (h *ConcurrencyHelper) IncrementAccountWaitCount(ctx context.Context, accountID int64, maxWait int) (bool, error) {
 	return h.concurrencyService.IncrementAccountWaitCount(ctx, accountID, maxWait)

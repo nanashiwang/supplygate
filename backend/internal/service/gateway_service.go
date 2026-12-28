@@ -468,6 +468,8 @@ type AccountWaitPlan struct {
 	MaxWaiting     int
 }
 
+// ReleaseFunc releases the acquired slot or a pre-reserved queue position.
+// A wait plan without a release function still requires queue admission.
 type AccountSelectionResult struct {
 	Account     *Account
 	Acquired    bool
@@ -1594,6 +1596,23 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 		return s.newSelectionResult(ctx, busySticky, false, nil, stickyWaitPlan(busySticky, cfg))
 	}
 
+	reserve := func(pool []*Account, policy reservationPolicy) (*AccountSelectionResult, bool, error) {
+		pick, handled, err := s.concurrencyService.reserveBalanced(ctx, s.usageLogRepo, pool, policy, func(a *Account) *Account {
+			if !s.checkAndRegisterSession(ctx, a, sessionHash) {
+				return nil
+			}
+			return a
+		})
+		if err != nil || pick == nil {
+			return nil, handled, err
+		}
+		result, err := s.newSelectionResult(ctx, pick.Account, pick.Acquired, pick.ReleaseFunc, pick.WaitPlan)
+		if err == nil && pick.Acquired && sessionHash != "" && s.cache != nil {
+			_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, pick.Account.ID, stickySessionTTL)
+		}
+		return result, true, err
+	}
+
 	// ============ Layer 1: 模型路由优先选择（优先级高于粘性会话） ============
 	if len(routingAccountIDs) > 0 && s.concurrencyService != nil {
 		// 1. 过滤出路由列表中可调度的账号
@@ -1731,77 +1750,85 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 				}
 			}
 
-			// 2. 批量获取负载信息
-			routingLoads := make([]AccountWithConcurrency, 0, len(routingCandidates))
-			for _, acc := range routingCandidates {
-				if acc == busySticky {
-					continue
+			// Only reserve a slot here. When the routed pool is full the
+			// ordinary pool may still have capacity.
+			if pick, handled, err := reserve(routingCandidates, reservationPolicy{cfg: cfg, slotsOnly: true}); handled {
+				if err != nil || pick != nil {
+					return pick, err
 				}
-				routingLoads = append(routingLoads, AccountWithConcurrency{
-					ID:             acc.ID,
-					MaxConcurrency: acc.EffectiveLoadFactor(),
-				})
-			}
-			routingLoadMap, _ := s.concurrencyService.schedulingLoads(ctx, s.usageLogRepo, routingLoads, cfg.LoadBatchEnabled)
+			} else {
+				// 2. 批量获取负载信息
+				routingLoads := make([]AccountWithConcurrency, 0, len(routingCandidates))
+				for _, acc := range routingCandidates {
+					if acc == busySticky {
+						continue
+					}
+					routingLoads = append(routingLoads, AccountWithConcurrency{
+						ID:             acc.ID,
+						MaxConcurrency: acc.EffectiveLoadFactor(),
+					})
+				}
+				routingLoadMap, _ := s.concurrencyService.schedulingLoads(ctx, s.usageLogRepo, routingLoads, cfg.LoadBatchEnabled)
 
-			// 3. 按负载感知排序
-			var routingAvailable []accountWithLoad
-			for _, acc := range routingCandidates {
-				if acc == busySticky {
-					continue
-				}
-				loadInfo := routingLoadMap[acc.ID]
-				if loadInfo == nil {
-					loadInfo = &AccountLoadInfo{AccountID: acc.ID}
-				}
-				if loadInfo.LoadRate < 100 {
-					routingAvailable = append(routingAvailable, accountWithLoad{account: acc, loadInfo: loadInfo})
-				}
-			}
-
-			if len(routingAvailable) > 0 {
-				// 排序：优先级 > 负载率 > 近期用量 > 最后使用时间
-				sortBySchedulingLoad(routingAvailable, false)
-
-				// 4. 尝试获取槽位
-				for account, limit := range schedulingAttempts(routingAvailable, false) {
-					result, err := s.tryAcquireAccountSlot(ctx, account.ID, limit)
-					if err == nil && result.Acquired {
-						// 会话数量限制检查
-						if !s.checkAndRegisterSession(ctx, account, sessionHash) {
-							result.ReleaseFunc() // 释放槽位，继续尝试下一个账号
-							continue
-						}
-						if sessionHash != "" && s.cache != nil {
-							_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, account.ID, stickySessionTTL)
-						}
-						if s.debugModelRoutingEnabled() {
-							logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] routed select: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), account.ID)
-						}
-						return s.newSelectionResult(ctx, account, true, result.ReleaseFunc, nil)
+				// 3. 按负载感知排序
+				var routingAvailable []accountWithLoad
+				for _, acc := range routingCandidates {
+					if acc == busySticky {
+						continue
+					}
+					loadInfo := routingLoadMap[acc.ID]
+					if loadInfo == nil {
+						loadInfo = &AccountLoadInfo{AccountID: acc.ID}
+					}
+					if loadInfo.LoadRate < 100 {
+						routingAvailable = append(routingAvailable, accountWithLoad{account: acc, loadInfo: loadInfo})
 					}
 				}
 
-				// When affinity overflows, check the ordinary fallback pool before queuing.
-				if busySticky == nil {
-					// 5. 所有路由账号槽位满，尝试返回等待计划（选择负载最低的）
-					// 遍历找到第一个满足会话限制的账号
-					for _, item := range routingAvailable {
-						if !s.checkAndRegisterSession(ctx, item.account, sessionHash) {
-							continue // 会话限制已满，尝试下一个
+				if len(routingAvailable) > 0 {
+					// 排序：优先级 > 负载率 > 近期用量 > 最后使用时间
+					sortBySchedulingLoad(routingAvailable, false)
+
+					// 4. 尝试获取槽位
+					for account, limit := range schedulingAttempts(routingAvailable, false) {
+						result, err := s.tryAcquireAccountSlot(ctx, account.ID, limit)
+						if err == nil && result.Acquired {
+							// 会话数量限制检查
+							if !s.checkAndRegisterSession(ctx, account, sessionHash) {
+								result.ReleaseFunc() // 释放槽位，继续尝试下一个账号
+								continue
+							}
+							if sessionHash != "" && s.cache != nil {
+								_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, account.ID, stickySessionTTL)
+							}
+							if s.debugModelRoutingEnabled() {
+								logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] routed select: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), account.ID)
+							}
+							return s.newSelectionResult(ctx, account, true, result.ReleaseFunc, nil)
 						}
-						if s.debugModelRoutingEnabled() {
-							logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] routed wait: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), item.account.ID)
-						}
-						return s.newSelectionResult(ctx, item.account, false, nil, &AccountWaitPlan{
-							AccountID:      item.account.ID,
-							MaxConcurrency: item.account.Concurrency,
-							Timeout:        cfg.StickySessionWaitTimeout,
-							MaxWaiting:     cfg.StickySessionMaxWaiting,
-						})
 					}
+
+					// When affinity overflows, check the ordinary fallback pool before queuing.
+					if busySticky == nil {
+						// 5. 所有路由账号槽位满，尝试返回等待计划（选择负载最低的）
+						// 遍历找到第一个满足会话限制的账号
+						for _, item := range routingAvailable {
+							if !s.checkAndRegisterSession(ctx, item.account, sessionHash) {
+								continue // 会话限制已满，尝试下一个
+							}
+							if s.debugModelRoutingEnabled() {
+								logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] routed wait: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), item.account.ID)
+							}
+							return s.newSelectionResult(ctx, item.account, false, nil, &AccountWaitPlan{
+								AccountID:      item.account.ID,
+								MaxConcurrency: item.account.Concurrency,
+								Timeout:        cfg.StickySessionWaitTimeout,
+								MaxWaiting:     cfg.StickySessionMaxWaiting,
+							})
+						}
+					}
+					// 所有路由账号会话限制都已满，继续到 Layer 2 回退
 				}
-				// 所有路由账号会话限制都已满，继续到 Layer 2 回退
 			}
 			// 路由列表中的账号都不可用（负载率 >= 100），继续到 Layer 2 回退
 			logger.LegacyPrintf("service.gateway", "[ModelRouting] All routed accounts unavailable for model=%s, falling back to normal selection", requestedModel)
@@ -1954,57 +1981,68 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 		candidates = append(candidates, acc)
 	}
 
+	randomWait := cfg.FallbackSelectionMode == "random" && busySticky == nil
+	pick, handled, err := reserve(candidates, reservationPolicy{cfg: cfg, sticky: busySticky, preferOAuth: preferOAuth, slotsOnly: randomWait})
+	if err != nil || pick != nil {
+		return pick, err
+	}
+	if handled && !randomWait {
+		return nil, ErrNoAvailableAccounts
+	}
 	if len(candidates) == 0 {
 		return stickyWait()
 	}
+	var loadMap map[int64]*AccountLoadInfo
+	if !handled {
 
-	accountLoads := make([]AccountWithConcurrency, 0, len(candidates))
-	for _, acc := range candidates {
-		accountLoads = append(accountLoads, AccountWithConcurrency{
-			ID:             acc.ID,
-			MaxConcurrency: acc.EffectiveLoadFactor(),
-		})
-	}
-
-	loadMap, err := s.concurrencyService.schedulingLoads(ctx, s.usageLogRepo, accountLoads, cfg.LoadBatchEnabled)
-	if err != nil {
-		if result, ok, legacyErr := s.tryAcquireByLegacyOrder(ctx, candidates, groupID, sessionHash, preferOAuth); legacyErr != nil {
-			return nil, legacyErr
-		} else if ok {
-			return result, nil
-		}
-	} else {
-		var available []accountWithLoad
+		accountLoads := make([]AccountWithConcurrency, 0, len(candidates))
 		for _, acc := range candidates {
-			loadInfo := loadMap[acc.ID]
-			if loadInfo == nil {
-				loadInfo = &AccountLoadInfo{AccountID: acc.ID}
+			accountLoads = append(accountLoads, AccountWithConcurrency{
+				ID:             acc.ID,
+				MaxConcurrency: acc.EffectiveLoadFactor(),
+			})
+		}
+
+		loadMap, err = s.concurrencyService.schedulingLoads(ctx, s.usageLogRepo, accountLoads, cfg.LoadBatchEnabled)
+		if err != nil {
+			if result, ok, legacyErr := s.tryAcquireByLegacyOrder(ctx, candidates, groupID, sessionHash, preferOAuth); legacyErr != nil {
+				return nil, legacyErr
+			} else if ok {
+				return result, nil
 			}
-			if loadInfo.LoadRate < 100 {
-				available = append(available, accountWithLoad{
-					account:  acc,
-					loadInfo: loadInfo,
-				})
+		} else {
+			var available []accountWithLoad
+			for _, acc := range candidates {
+				loadInfo := loadMap[acc.ID]
+				if loadInfo == nil {
+					loadInfo = &AccountLoadInfo{AccountID: acc.ID}
+				}
+				if loadInfo.LoadRate < 100 {
+					available = append(available, accountWithLoad{
+						account:  acc,
+						loadInfo: loadInfo,
+					})
+				}
+			}
+
+			sortBySchedulingLoad(available, preferOAuth)
+			for account, limit := range schedulingAttempts(available, false) {
+				result, err := s.tryAcquireAccountSlot(ctx, account.ID, limit)
+				if err != nil || !result.Acquired {
+					continue
+				}
+				if !s.checkAndRegisterSession(ctx, account, sessionHash) {
+					result.ReleaseFunc()
+					continue
+				}
+				if sessionHash != "" && s.cache != nil {
+					_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, account.ID, stickySessionTTL)
+				}
+				return s.newSelectionResult(ctx, account, true, result.ReleaseFunc, nil)
 			}
 		}
 
-		sortBySchedulingLoad(available, preferOAuth)
-		for account, limit := range schedulingAttempts(available, false) {
-			result, err := s.tryAcquireAccountSlot(ctx, account.ID, limit)
-			if err != nil || !result.Acquired {
-				continue
-			}
-			if !s.checkAndRegisterSession(ctx, account, sessionHash) {
-				result.ReleaseFunc()
-				continue
-			}
-			if sessionHash != "" && s.cache != nil {
-				_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, account.ID, stickySessionTTL)
-			}
-			return s.newSelectionResult(ctx, account, true, result.ReleaseFunc, nil)
-		}
 	}
-
 	// ============ Layer 3: 兜底排队 ============
 	if busySticky != nil {
 		if result, err := stickyWait(); result != nil || !errors.Is(err, ErrNoAvailableAccounts) {
@@ -2711,7 +2749,7 @@ func (s *GatewayService) hydrateSelectedAccount(ctx context.Context, account *Ac
 func (s *GatewayService) newSelectionResult(ctx context.Context, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
 	hydrated, err := s.hydrateSelectedAccount(ctx, account)
 	if err != nil {
-		if acquired && release != nil {
+		if release != nil {
 			release()
 		}
 		return nil, err

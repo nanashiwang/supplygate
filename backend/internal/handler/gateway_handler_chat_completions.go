@@ -197,6 +197,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				h.chatCompletionsErrorResponse(c, http.StatusServiceUnavailable, "api_error", "No available accounts")
 				return
 			}
+			releaseWait, canWait, waitErr := h.concurrencyHelper.beginAccountWait(c.Request.Context(), selection)
+			if waitErr != nil {
+				reqLog.Warn("gateway.account_wait_counter_increment_failed", zap.Error(waitErr))
+			} else if !canWait {
+				h.chatCompletionsErrorResponse(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later")
+				return
+			}
 			accountReleaseFunc, err = h.concurrencyHelper.AcquireAccountSlotWithWaitTimeout(
 				c,
 				account.ID,
@@ -205,6 +212,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				reqStream,
 				&streamStarted,
 			)
+			releaseWait()
 			if err != nil {
 				reqLog.Warn("gateway.cc.account_slot_acquire_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 				h.handleConcurrencyError(c, err, "account", streamStarted)

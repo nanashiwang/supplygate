@@ -117,26 +117,17 @@ var (
 			return 1
 		`)
 
-	// incrementAccountWaitScript - account-level wait queue count (refresh TTL on each increment)
-	incrementAccountWaitScript = redis.NewScript(`
-			local current = redis.call('GET', KEYS[1])
-			if current == false then
-				current = 0
-			else
-				current = tonumber(current)
-			end
-
-			if current >= tonumber(ARGV[1]) then
-				return 0
-			end
-
-			local newVal = redis.call('INCR', KEYS[1])
-
-			-- Refresh TTL so long-running traffic doesn't expire active queue counters.
-			redis.call('EXPIRE', KEYS[1], ARGV[2])
-
-			return 1
-		`)
+	// Sticky and legacy callers share the queue limit with atomic reservations.
+	accountWaitingScript = redis.NewScript(`
+		local now = redis.call('TIME')[1]
+		local current = tonumber(redis.call('GET', KEYS[1]) or 0)
+			+ redis.call('ZCOUNT', KEYS[2], '(' .. now, '+inf')
+		if #ARGV == 0 then return current end
+		if current >= tonumber(ARGV[1]) then return 0 end
+		redis.call('INCR', KEYS[1])
+		redis.call('EXPIRE', KEYS[1], ARGV[2])
+		return 1
+	`)
 
 	// decrementWaitScript - same as before
 	decrementWaitScript = redis.NewScript(`
@@ -342,7 +333,7 @@ func (c *concurrencyCache) DecrementWaitCount(ctx context.Context, userID int64)
 
 func (c *concurrencyCache) IncrementAccountWaitCount(ctx context.Context, accountID int64, maxWait int) (bool, error) {
 	key := accountWaitKey(accountID)
-	result, err := incrementAccountWaitScript.Run(ctx, c.rdb, []string{key}, maxWait, c.waitQueueTTLSeconds).Int()
+	result, err := accountWaitingScript.Run(ctx, c.rdb, []string{key, accountReservationKey(accountID)}, maxWait, c.waitQueueTTLSeconds).Int()
 	if err != nil {
 		return false, err
 	}
@@ -356,15 +347,7 @@ func (c *concurrencyCache) DecrementAccountWaitCount(ctx context.Context, accoun
 }
 
 func (c *concurrencyCache) GetAccountWaitingCount(ctx context.Context, accountID int64) (int, error) {
-	key := accountWaitKey(accountID)
-	val, err := c.rdb.Get(ctx, key).Int()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return 0, err
-	}
-	if errors.Is(err, redis.Nil) {
-		return 0, nil
-	}
-	return val, nil
+	return accountWaitingScript.Run(ctx, c.rdb, []string{accountWaitKey(accountID), accountReservationKey(accountID)}).Int()
 }
 
 func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []service.AccountWithConcurrency) (map[int64]*service.AccountLoadInfo, error) {
@@ -373,7 +356,7 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 	}
 
 	// 使用 Pipeline 替代 Lua 脚本，兼容 Redis Cluster（Lua 内动态拼 key 会 CROSSSLOT）。
-	// 每个账号执行 3 个命令：ZREMRANGEBYSCORE（清理过期）、ZCARD（并发数）、GET（等待数）。
+	// 等待数包含传统计数器和仍在有效期内的排队预留。
 	now, err := c.rdb.Time(ctx).Result()
 	if err != nil {
 		return nil, fmt.Errorf("redis TIME: %w", err)
@@ -383,6 +366,7 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 	pipe := c.rdb.Pipeline()
 
 	type accountCmds struct {
+		reserved       *redis.IntCmd
 		id             int64
 		maxConcurrency int
 		zcardCmd       *redis.IntCmd
@@ -394,6 +378,7 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 		waitKey := accountWaitKeyPrefix + strconv.FormatInt(acc.ID, 10)
 		pipe.ZRemRangeByScore(ctx, slotKey, "-inf", strconv.FormatInt(cutoffTime, 10))
 		ac := accountCmds{
+			reserved:       pipe.ZCount(ctx, accountReservationKey(acc.ID), "("+strconv.FormatInt(now.Unix(), 10), "+inf"),
 			id:             acc.ID,
 			maxConcurrency: acc.MaxConcurrency,
 			zcardCmd:       pipe.ZCard(ctx, slotKey),
@@ -413,6 +398,7 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 		if v, err := ac.getCmd.Int(); err == nil {
 			waitingCount = v
 		}
+		waitingCount += int(ac.reserved.Val())
 		loadRate := 0
 		if ac.maxConcurrency > 0 {
 			loadRate = (currentConcurrency + waitingCount) * 100 / ac.maxConcurrency
