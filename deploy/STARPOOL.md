@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.82 更新说明
+
+- Antigravity 主请求补上官方客户端的 `labels` 字段，会话、轨迹 UUID 与 `requestId` 保持一致，含 `model_enum`、`trajectory_source` 等 10 个键。
+- 调整内层请求字段顺序为 `contents, systemInstruction, tools, labels, generationConfig, sessionId`，与官方抓包一致。
+
 ## v0.0.81 更新说明
 
 - 密钥管理员登录后与普通用户看到相同的工作台、账号身份和个人资料。账号菜单和侧栏额外提供「调用密钥」入口，可创建和使用本人的令牌。

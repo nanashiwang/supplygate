@@ -523,3 +523,46 @@ func TestTransformClaudeToGemini_RequestIDAndNoToolConfig(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &req))
 	require.Nil(t, req.Request.ToolConfig, "官方客户端不发送 toolConfig")
 }
+
+func TestTransformClaudeToGemini_LabelsAndFieldOrder(t *testing.T) {
+	claudeReq := &ClaudeRequest{
+		Model: "claude-3-5-sonnet-latest",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hello"}]`)},
+		},
+		Tools: []ClaudeTool{{Name: "get_weather", InputSchema: map[string]any{"type": "object"}}},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+
+	var req V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &req))
+
+	// labels 与 requestId 共用同一组 UUID。
+	parts := strings.Split(req.RequestID, "/")
+	require.Len(t, parts, 5)
+	require.Equal(t, "agent", parts[0])
+	convID, trajID := parts[1], parts[3]
+
+	labels := req.Request.Labels
+	require.Equal(t, convID, labels["cascade_id"])
+	require.Equal(t, convID, labels["root_cascade_id"])
+	require.Equal(t, trajID, labels["trajectory_id"])
+	require.Equal(t, trajID+"-0", labels["request_id"])
+	require.Equal(t, "0", labels["last_step_index"])
+	require.Equal(t, "MODEL_PLACEHOLDER_M530", labels["model_enum"])
+	require.Equal(t, "CORTEX_TRAJECTORY_SOURCE_AGENT_API", labels["trajectory_source"])
+	require.Equal(t, "false", labels["used_claude"])
+	require.Equal(t, "false", labels["used_claude_conservative"])
+	require.Equal(t, "false", labels["used_non_gemini_model"])
+
+	// 内层字段顺序与官方抓包一致：contents, systemInstruction, tools, labels, generationConfig, sessionId。
+	raw := string(body)
+	order := []string{`"contents"`, `"systemInstruction"`, `"tools"`, `"labels"`, `"generationConfig"`, `"sessionId"`}
+	last := -1
+	for _, key := range order {
+		idx := strings.Index(raw, key)
+		require.Greater(t, idx, last, "字段 %s 顺序不对: %s", key, raw)
+		last = idx
+	}
+}

@@ -1374,9 +1374,15 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 
 	// 官方客户端 requestId 格式：agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
 	conversationID := antigravity.ConversationIDForSeed(gjson.GetBytes(originalBody, "sessionId").String())
+	meta := antigravity.NewAgentRequestMeta(conversationID)
+	if requestMap, ok := request.(map[string]any); ok {
+		if _, exists := requestMap["labels"]; !exists {
+			requestMap["labels"] = meta.Labels()
+		}
+	}
 	wrapped := map[string]any{
 		"project":     projectID,
-		"requestId":   antigravity.NewAgentRequestID(conversationID),
+		"requestId":   meta.RequestID,
 		"userAgent":   "antigravity", // 固定值，与官方客户端一致
 		"requestType": "agent",
 		"model":       model,

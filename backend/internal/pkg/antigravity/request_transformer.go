@@ -43,13 +43,50 @@ func ConversationIDForSeed(seed string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("antigravity-conversation:"+seed)).String()
 }
 
-// NewAgentRequestID 生成官方客户端格式的 requestId：
-// agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
-func NewAgentRequestID(conversationID string) string {
+// AgentRequestMeta 官方客户端主请求的 requestId 与 labels 共用的会话/轨迹标识。
+type AgentRequestMeta struct {
+	ConversationID string
+	TrajectoryID   string
+	RequestID      string
+}
+
+// NewAgentRequestMeta 生成官方客户端格式的 requestId：
+// agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>，并返回 labels 要用的 UUID。
+func NewAgentRequestMeta(conversationID string) AgentRequestMeta {
 	if conversationID == "" {
 		conversationID = uuid.New().String()
 	}
-	return fmt.Sprintf("agent/%s/%d/%s/1", conversationID, time.Now().UnixMilli(), uuid.New().String())
+	trajectoryID := uuid.New().String()
+	return AgentRequestMeta{
+		ConversationID: conversationID,
+		TrajectoryID:   trajectoryID,
+		RequestID:      fmt.Sprintf("agent/%s/%d/%s/1", conversationID, time.Now().UnixMilli(), trajectoryID),
+	}
+}
+
+// defaultModelEnum 与官方客户端抓包一致的模型枚举占位值。
+const defaultModelEnum = "MODEL_PLACEHOLDER_M530"
+
+// Labels 返回官方客户端主请求携带的 labels 字段。
+func (m AgentRequestMeta) Labels() map[string]string {
+	return map[string]string{
+		"cascade_id":               m.ConversationID,
+		"last_step_index":          "0",
+		"model_enum":               defaultModelEnum,
+		"request_id":               m.TrajectoryID + "-0",
+		"root_cascade_id":          m.ConversationID,
+		"trajectory_id":            m.TrajectoryID,
+		"trajectory_source":        "CORTEX_TRAJECTORY_SOURCE_AGENT_API",
+		"used_claude":              "false",
+		"used_claude_conservative": "false",
+		"used_non_gemini_model":    "false",
+	}
+}
+
+// NewAgentRequestID 生成官方客户端格式的 requestId：
+// agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
+func NewAgentRequestID(conversationID string) string {
+	return NewAgentRequestMeta(conversationID).RequestID
 }
 
 // firstUserMessageText 返回首条用户消息的文本，用作会话种子。
@@ -165,9 +202,12 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
 	}
 
+	requestMeta := NewAgentRequestMeta(ConversationIDForSeed(sessionSeed))
+
 	// 5. 构建内部请求（官方客户端不发送 toolConfig）
 	innerRequest := GeminiRequest{
 		Contents:  contents,
+		Labels:    requestMeta.Labels(),
 		SessionID: generateStableSessionID(sessionSeed),
 	}
 
@@ -184,7 +224,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 6. 包装为 v1internal 请求
 	v1Req := V1InternalRequest{
 		Project:     projectID,
-		RequestID:   NewAgentRequestID(ConversationIDForSeed(sessionSeed)),
+		RequestID:   requestMeta.RequestID,
 		Request:     innerRequest,
 		Model:       targetModel,
 		UserAgent:   "antigravity", // 固定值，与官方客户端一致
