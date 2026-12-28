@@ -227,18 +227,10 @@ func (r *groupRepository) List(ctx context.Context, params pagination.Pagination
 	return r.ListWithFilters(ctx, params, "", "", "", nil)
 }
 
-// Earlier installations seeded this empty pool. Keep existing bindings and
-// direct lookups intact, but don't offer the unused default in group pickers.
+// Antigravity supply is available again via refresh-token onboarding, so the
+// platform's default unified pool must be visible to dispatchers again.
 func (r *groupRepository) listedGroups() *dbent.GroupQuery {
-	return r.client.Group.Query().Where(group.Not(group.And(
-		group.PlatformEQ(service.PlatformAntigravity),
-		group.NameEQ("Antigravity 系列-余额"),
-		group.SubscriptionTypeEQ(service.SubscriptionTypeStandard),
-		group.IsExclusiveEQ(false),
-		group.SupplierProfileIDIsNil(),
-		group.Not(group.HasAccountGroups()),
-		group.Not(group.HasAPIKeys()),
-	)))
+	return r.client.Group.Query()
 }
 
 func (r *groupRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, status, search string, isExclusive *bool) ([]service.Group, *pagination.PaginationResult, error) {

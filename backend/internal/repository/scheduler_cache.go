@@ -432,7 +432,7 @@ func (c *schedulerCache) mgetChunked(ctx context.Context, keys []string) ([]any,
 
 func buildSchedulerMetadataAccount(account service.Account) service.Account {
 	credentials := filterSchedulerCredentials(account.Credentials)
-	if account.IsSupplyProject() {
+	if account.IsSupplyProject() || account.IsSupplyAntigravity() {
 		// A hint for scheduling only. The full sealed grant is required again
 		// after hydration, before an offer is pinned or the project is used.
 		credentials["supply_project_metadata"] = "true"
@@ -530,7 +530,7 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 	if len(credentials) == 0 {
 		return nil
 	}
-	keys := []string{"model_mapping", "api_key", "project_id", "oauth_type", "supply_quota_project"}
+	keys := []string{"model_mapping", "api_key", "project_id", "oauth_type", "supply_quota_project", "email", "plan_type"}
 	filtered := make(map[string]any)
 	for _, key := range keys {
 		if value, ok := credentials[key]; ok && value != nil {

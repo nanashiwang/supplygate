@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -25,6 +27,8 @@ type AntigravityTokenCache = GeminiTokenCache
 
 // AntigravityTokenProvider manages access_token for antigravity accounts.
 type AntigravityTokenProvider struct {
+	supplyRefresh           singleflight.Group
+	supplyRefreshToken      func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error)
 	accountRepo             AccountRepository
 	tokenCache              AntigravityTokenCache
 	antigravityOAuthService *AntigravityOAuthService
@@ -83,6 +87,12 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	}
 	if account.Type != AccountTypeOAuth {
 		return "", errors.New("not an antigravity oauth account")
+	}
+	if account.supplyPreflight != nil || account.GetCredential(sealedSupplyKey) != "" {
+		if account.OwnerType != AccountOwnerTypeSupplier {
+			return "", errSupplyOAuthInactive
+		}
+		return p.supplyAccessToken(ctx, account)
 	}
 
 	cacheKey := AntigravityTokenCacheKey(account)

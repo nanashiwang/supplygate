@@ -57,9 +57,20 @@ func (v *SupplyVault) protect(a *Account) error {
 func (v *SupplyVault) protectOAuth(a *Account, tokens *supplyOAuthTokens) error {
 	scope := a.supplyScope()
 	if v == nil || v.Encryptor == nil || tokens == nil || tokens.Access == "" || tokens.Refresh == "" ||
-		tokens.ClientID == "" || !supplyProjectID.MatchString(tokens.Project) || a.OwnerType != AccountOwnerTypeSupplier ||
-		scope.SupplierID < 1 || a.Type != AccountTypeOAuth || a.Platform != PlatformGemini ||
-		scope.BaseURL != geminicli.AIStudioBaseURL || len(scope.Models) == 0 {
+		a.OwnerType != AccountOwnerTypeSupplier || scope.SupplierID < 1 || a.Type != AccountTypeOAuth || len(scope.Models) == 0 {
+		return ErrSupplierAccountInvalid
+	}
+	switch tokens.OAuthType {
+	case "", "ai_studio":
+		if tokens.ClientID == "" || !supplyProjectID.MatchString(tokens.Project) || a.Platform != PlatformGemini ||
+			scope.BaseURL != geminicli.AIStudioBaseURL {
+			return ErrSupplierAccountInvalid
+		}
+	case "antigravity":
+		if a.Platform != PlatformAntigravity || scope.BaseURL != supplyAntigravityBaseURL {
+			return ErrSupplierAccountInvalid
+		}
+	default:
 		return ErrSupplierAccountInvalid
 	}
 	scope.OAuth = tokens
@@ -77,8 +88,22 @@ func (v *SupplyVault) seal(a *Account, scope supplyAuthorization) error {
 	}
 	a.Credentials = map[string]any{"base_url": scope.BaseURL, sealedSupplyKey: sealed}
 	if scope.OAuth != nil {
-		a.Credentials["oauth_type"] = "ai_studio"
-		a.Credentials["supply_quota_project"] = scope.OAuth.Project
+		if scope.OAuth.OAuthType == "antigravity" {
+			// Antigravity OAuth credentials expose only non-secret routing metadata;
+			// access and refresh tokens remain sealed.
+			if scope.OAuth.Project != "" {
+				a.Credentials["project_id"] = scope.OAuth.Project
+			}
+			if scope.OAuth.Email != "" {
+				a.Credentials["email"] = scope.OAuth.Email
+			}
+			if scope.OAuth.PlanType != "" {
+				a.Credentials["plan_type"] = scope.OAuth.PlanType
+			}
+		} else {
+			a.Credentials["oauth_type"] = "ai_studio"
+			a.Credentials["supply_quota_project"] = scope.OAuth.Project
+		}
 	}
 	a.AttachSupplyVault(v)
 	return nil
@@ -105,14 +130,36 @@ func (a *Account) openSupplyKey(sealed string) string {
 
 func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
 	sealed, _ := a.Credentials[sealedSupplyKey].(string)
-	if sealed == "" || a.Type != AccountTypeOAuth || a.Platform != PlatformGemini ||
-		a.GetCredential("oauth_type") != "ai_studio" || a.GetCredential("project_id") != "" ||
-		a.GetCredential("base_url") != geminicli.AIStudioBaseURL || a.ProxyID != nil || a.Proxy != nil {
+	if sealed == "" || a.Type != AccountTypeOAuth || a.ProxyID != nil || a.Proxy != nil {
+		return nil
+	}
+	switch a.Platform {
+	case PlatformGemini:
+		if a.GetCredential("oauth_type") != "ai_studio" || a.GetCredential("project_id") != "" ||
+			a.GetCredential("base_url") != geminicli.AIStudioBaseURL {
+			return nil
+		}
+	case PlatformAntigravity:
+		if a.GetCredential("base_url") != supplyAntigravityBaseURL {
+			return nil
+		}
+	default:
 		return nil
 	}
 	bound := a.openSupply(sealed)
-	if bound == nil || bound.OAuth == nil || bound.OAuth.Project != a.GetCredential("supply_quota_project") {
+	if bound == nil || bound.OAuth == nil {
 		return nil
+	}
+	if a.Platform == PlatformGemini {
+		if bound.OAuth.Project != a.GetCredential("supply_quota_project") ||
+			(bound.OAuth.OAuthType != "" && bound.OAuth.OAuthType != "ai_studio") {
+			return nil
+		}
+	} else {
+		if bound.OAuth.OAuthType != "antigravity" ||
+			(bound.OAuth.Project != "" && bound.OAuth.Project != a.GetCredential("project_id")) {
+			return nil
+		}
 	}
 	return bound.OAuth
 }

@@ -498,7 +498,7 @@ func (s *GroupRepoSuite) TestListWithFilters_AccountCount() {
 
 // --- ListActive / ListActiveByPlatform ---
 
-func (s *GroupRepoSuite) TestUnusedAntigravityDefaultIsHiddenWithoutDeletingBindings() {
+func (s *GroupRepoSuite) TestAntigravityDefaultIsListedForSupplyDispatch() {
 	legacy := &service.Group{
 		Name: "Antigravity 系列-余额", Platform: service.PlatformAntigravity,
 		Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, RateMultiplier: 1,
@@ -506,13 +506,18 @@ func (s *GroupRepoSuite) TestUnusedAntigravityDefaultIsHiddenWithoutDeletingBind
 	s.Require().NoError(s.repo.Create(s.ctx, legacy))
 	rows, page, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", legacy.Name, nil)
 	s.Require().NoError(err)
-	s.Empty(rows)
-	s.Zero(page.Total)
+	s.Require().Len(rows, 1)
+	s.Equal(legacy.ID, rows[0].ID)
+	s.Equal(int64(1), page.Total)
 	active, err := s.repo.ListActive(s.ctx)
 	s.Require().NoError(err)
+	found := false
 	for _, row := range active {
-		s.NotEqual(legacy.ID, row.ID)
+		if row.ID == legacy.ID {
+			found = true
+		}
 	}
+	s.True(found)
 	stored, err := s.repo.GetByID(s.ctx, legacy.ID)
 	s.Require().NoError(err)
 	s.Equal(legacy.Name, stored.Name)

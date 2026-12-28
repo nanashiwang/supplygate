@@ -89,21 +89,21 @@ type SupplierAccountInput struct {
 	requireReview      bool
 	OAuthGrantID       string `json:"oauth_grant_id,omitempty"`
 	oauthGrant         *supplyOAuthTokens
-	Authorized         bool                  `json:"authorized"`
-	ConnectionKind     string                `json:"connection_kind"`
-	Name               string                `json:"name"`
-	Notes              *string               `json:"notes"`
-	Platform           string                `json:"platform"`
-	Type               string                `json:"type"`
-	Credentials        map[string]any        `json:"credentials"`
-	Extra              map[string]any        `json:"extra"`
-	ProxyID            *int64                `json:"proxy_id"`
-	ProxyMode          string                `json:"proxy_mode,omitempty"`
-	CustomProxy        *SupplierProxyInput   `json:"custom_proxy,omitempty"`
-	resolvedProxy   *Proxy
-	existingProxyID *int64
-	existingProxy   *Proxy
-	existingAccount *Account
+	Authorized         bool                `json:"authorized"`
+	ConnectionKind     string              `json:"connection_kind"`
+	Name               string              `json:"name"`
+	Notes              *string             `json:"notes"`
+	Platform           string              `json:"platform"`
+	Type               string              `json:"type"`
+	Credentials        map[string]any      `json:"credentials"`
+	Extra              map[string]any      `json:"extra"`
+	ProxyID            *int64              `json:"proxy_id"`
+	ProxyMode          string              `json:"proxy_mode,omitempty"`
+	CustomProxy        *SupplierProxyInput `json:"custom_proxy,omitempty"`
+	resolvedProxy      *Proxy
+	existingProxyID    *int64
+	existingProxy      *Proxy
+	existingAccount    *Account
 	LoadFactor         *int                  `json:"load_factor"`
 	Priority           int                   `json:"priority"`
 	GroupIDs           []int64               `json:"group_ids"`
@@ -390,6 +390,7 @@ type SupplierService struct {
 	testTokenSecret    []byte
 	vault              *SupplyVault
 	oauth              *supplyOAuth
+	antigravity        *supplyAntigravity
 	personal           *personalOAuth
 	identities         *identityRegistry
 }
@@ -696,8 +697,8 @@ func canRenewSupplyAPI(account *Account, input SupplierAccountInput) bool {
 		account.SupplyChannel() != input.SupplyChannel {
 		return false
 	}
-	return account.Type == AccountTypeAPIKey || (account.IsSupplyProject() && input.SupplyMode == SupplyModeSubscription &&
-		input.ConnectionKind == "oauth" && input.OAuthGrantID != "")
+	return account.Type == AccountTypeAPIKey || ((account.IsSupplyProject() || account.IsSupplyAntigravity()) &&
+		input.SupplyMode == SupplyModeSubscription && input.ConnectionKind == "oauth" && input.OAuthGrantID != "")
 }
 
 func (s *SupplierService) TestSupplierAccountUpdate(c *gin.Context, userID int64, accountID int64, input SupplierAccountPretestInput) (*SupplierAccountPretestResult, error) {

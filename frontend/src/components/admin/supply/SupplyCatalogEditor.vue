@@ -395,7 +395,7 @@ function editRate(models: SupplyQuote[]) {
   }
   const firstRate = !duplicate && draft.every(q => !q.enabled) && unpricedSeries.value.some(group => group.name === models[0].channel)
   const eligible = firstRate ? draft.filter(q => q.model && (q.manual || q.base) && q.base_url &&
-    (q.auth === 'project' ? book.project_ready : book.endpoints.some(ep => ep.platform === q.platform && ep.base_url === q.base_url))) : []
+    (q.auth === 'project' ? book.project_ready : q.auth === 'refresh_token' ? !!book.antigravity_ready : book.endpoints.some(ep => ep.platform === q.platform && ep.base_url === q.base_url))) : []
   rateEdit.value = { models: draft.length ? draft : models, restoring: !draft.length, eligible }
 }
 

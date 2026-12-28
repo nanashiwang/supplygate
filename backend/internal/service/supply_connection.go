@@ -133,25 +133,62 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 		}
 		return nil
 	}
-	if !input.Authorized || input.Platform != PlatformGemini || input.Type != AccountTypeOAuth ||
+	if !input.Authorized || input.Type != AccountTypeOAuth ||
 		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil ||
 		(strings.TrimSpace(input.ProxyMode) != "" && strings.ToLower(strings.TrimSpace(input.ProxyMode)) != SupplyProxyModeSystem) ||
 		input.CustomProxy != nil {
 		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
 	}
-	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
-	if err != nil {
-		return err
+	switch input.Platform {
+	case PlatformGemini:
+		t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, false)
+		if err != nil {
+			return err
+		}
+		if t.Channel != input.SupplyChannel {
+			return errSupplyOAuthExpired
+		}
+		input.oauthGrant = &t.Tokens
+		input.Credentials = map[string]any{
+			"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
+			"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
+		}
+		return prepareSupplyParameters(input, input.OAuthGrantID)
+	case PlatformAntigravity:
+		a := s.antigravity
+		if a == nil {
+			return errSupplyAntigravityNotReady
+		}
+		t, err := a.read(ctx, userID, "grant", input.OAuthGrantID, false)
+		if err != nil {
+			return err
+		}
+		if t.Channel != input.SupplyChannel || t.Tokens.OAuthType != "antigravity" {
+			return errSupplyOAuthExpired
+		}
+		input.oauthGrant = &t.Tokens
+		creds := map[string]any{"base_url": supplyAntigravityBaseURL}
+		if t.Tokens.Project != "" {
+			creds["project_id"] = t.Tokens.Project
+		}
+		if t.Tokens.Email != "" {
+			creds["email"] = t.Tokens.Email
+		}
+		if t.Tokens.PlanType != "" {
+			creds["plan_type"] = t.Tokens.PlanType
+		}
+		input.Credentials = creds
+		if err := prepareSupplyParameters(input, input.OAuthGrantID); err != nil {
+			return err
+		}
+		input.Extra["mixed_scheduling"] = true
+		if t.Tokens.PrivacyMode != "" {
+			input.Extra["privacy_mode"] = t.Tokens.PrivacyMode
+		}
+		return nil
+	default:
+		return supplierAccountInvalid("请通过星池的官方授权入口连接 Gemini 项目")
 	}
-	if t.Channel != input.SupplyChannel {
-		return errSupplyOAuthExpired
-	}
-	input.oauthGrant = &t.Tokens
-	input.Credentials = map[string]any{
-		"base_url": geminicli.AIStudioBaseURL, "oauth_type": "ai_studio",
-		"supply_quota_project": t.Tokens.Project, "oauth_grant_id": input.OAuthGrantID,
-	}
-	return prepareSupplyParameters(input, input.OAuthGrantID)
 }
 
 // Only consume after ownership, test receipt, pricing and expiry checks pass.
@@ -160,7 +197,21 @@ func (s *SupplierService) protectSubmission(ctx context.Context, userID int64, i
 	if input.oauthGrant == nil {
 		return s.vault.protect(account)
 	}
-	t, err := s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
+	var (
+		t   *supplyOAuthTicket
+		err error
+	)
+	if input.Platform == PlatformAntigravity {
+		if s.antigravity == nil {
+			return errSupplyOAuthExpired
+		}
+		t, err = s.antigravity.read(ctx, userID, "grant", input.OAuthGrantID, true)
+	} else {
+		if s.oauth == nil {
+			return errSupplyOAuthExpired
+		}
+		t, err = s.oauth.read(ctx, userID, "grant", input.OAuthGrantID, true)
+	}
 	if err != nil {
 		return err
 	}

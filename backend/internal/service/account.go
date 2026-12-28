@@ -21,17 +21,17 @@ type Account struct {
 	supplyVault     *SupplyVault
 	supplyPreflight *supplyOAuthTokens
 
-	ID          int64
-	Name        string
-	Notes       *string
-	Platform    string
-	Type        string
+	ID               int64
+	Name             string
+	Notes            *string
+	Platform         string
+	Type             string
 	Credentials      map[string]any
 	Extra            map[string]any
 	ProxyID          *int64
 	ProxyKeyReplaced bool // 运行态标记：本次更新替换了 API Key，即使沿用同一代理也计为一次新的有效账号使用
 	Concurrency      int
-	Priority    int
+	Priority         int
 	// RateMultiplier 账号计费倍率（>=0，允许 0 表示该账号计费为 0）。
 	// 使用指针用于兼容旧版本调度缓存（Redis）中缺字段的情况：nil 表示按 1.0 处理。
 	RateMultiplier                *float64
@@ -128,7 +128,9 @@ func (a *Account) EffectiveLoadFactor() int {
 func (a *Account) IsSchedulable() bool {
 	if a.OwnerType == AccountOwnerTypeSupplier {
 		// A scoped, sealed Cloud project grant is distinct from a personal login.
-		project := a.IsSupplyProject() || (a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential("supply_project_metadata") == "true" && a.GetCredential("supply_quota_project") != "")
+		project := a.IsSupplyProject() || a.IsSupplyAntigravity() ||
+			(a.Type == AccountTypeOAuth && a.Platform == PlatformGemini && a.GetCredential("supply_project_metadata") == "true" && a.GetCredential("supply_quota_project") != "") ||
+			(a.Type == AccountTypeOAuth && a.Platform == PlatformAntigravity && a.GetCredential("supply_project_metadata") == "true")
 		if a.ApprovalStatus != AccountApprovalStatusApproved || (a.Type != AccountTypeAPIKey && !project) {
 			return false
 		}

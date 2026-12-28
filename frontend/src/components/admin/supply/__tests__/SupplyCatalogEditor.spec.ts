@@ -25,7 +25,7 @@ const openAI = { platform: 'openai' as const, base_url: gpt.base_url, official: 
 const incomplete = { ...api, channel: 'B', model: '', enabled: false, issue: '待指定模型' }
 const book: SupplyCatalog = {
   revision: 5, published_revision: 5, live: [subscription, api], draft: [incomplete, api, draft],
-  endpoints: [{ platform: 'gemini', base_url: api.base_url, official: true }], project_ready: false
+  endpoints: [{ platform: 'gemini', base_url: api.base_url, official: true }], project_ready: false, antigravity_ready: false
 }
 
 async function open(catalog = book) {

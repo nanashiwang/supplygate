@@ -23,6 +23,20 @@
           <label class="block">{{ t('market.name') }}
             <input v-model.trim="name" class="input mt-1" :disabled="renewing" maxlength="80" required>
           </label>
+          <label v-if="isAntigravityQuote" class="block">{{ t('market.antigravityRefreshToken') }}
+            <textarea
+              v-model.trim="antigravityRefreshToken"
+              rows="3"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              class="input mt-1 font-mono text-xs leading-6"
+              maxlength="4096"
+              required
+              :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
+            />
+            <span class="workspace-caption mt-1 block leading-5">{{ t('market.antigravityRefreshTokenHint') }}</span>
+          </label>
           <label v-if="isAzureQuote && quote.auth === 'key'" class="block">{{ t('market.supplyForm.azureEndpointLabel') }}
             <input
               v-model.trim="azureEndpoint"
@@ -85,7 +99,7 @@
             <input v-model="expiry" class="input mt-1" type="datetime-local" :required="renewing && !!account?.expires_at">
           </label>
           <label class="flex items-start gap-2 text-xs leading-5">
-            <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t('market.accept') }}
+            <input v-model="accepted" class="mt-1 rounded" type="checkbox" required>{{ t(isAntigravityQuote ? 'market.antigravityConsent' : 'market.accept') }}
           </label>
         </template>
       </fieldset>
@@ -132,7 +146,9 @@ const isAzureQuote = computed(() => isAzureEndpointTemplate(props.quote.base_url
 const azurePlatform = computed<AzurePlatform>(() => props.quote.platform === 'anthropic' ? 'anthropic' : 'openai')
 const azureEndpoint = ref(props.account?.supply_base_url || '')
 const azureEndpointResult = computed(() => normalizeAzureEndpointInput(azureEndpoint.value, azurePlatform.value))
+const isAntigravityQuote = computed(() => props.quote.auth === 'refresh_token')
 const secret = ref('')
+const antigravityRefreshToken = ref('')
 const project = ref('')
 const consent = ref(false)
 const accepted = ref(false)
@@ -152,8 +168,8 @@ const needsReview = computed(() => props.quote.mode === 'subscription' || choice
 const ready = computed(() => !busy.value && secure && (needsGrant
   ? consent.value && !!project.value
   : accepted.value && !!selected.value.length && !!name.value && (!!props.grant || (
-    secret.value.length >= 8 &&
-    isProxyConfigReady(proxyConfig.value) &&
+    (isAntigravityQuote.value ? antigravityRefreshToken.value.length >= 8 : secret.value.length >= 8) &&
+    (isAntigravityQuote.value || isProxyConfigReady(proxyConfig.value)) &&
     (!isAzureQuote.value || azureEndpointResult.value.ok)
   ))))
 
@@ -174,6 +190,7 @@ function close() {
 onBeforeUnmount(() => {
   disposed = true
   secret.value = ''
+  antigravityRefreshToken.value = ''
   proxyConfig.value.password = ''
   if (!submitted && props.grant && !busy.value) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})
 })
@@ -207,12 +224,18 @@ async function submit() {
       error.value = azureEndpointErrorText(azureEndpointResult.value.ok ? undefined : azureEndpointResult.value.reason)
       return
     }
+    let oauthGrantID = props.grant?.grant_id
+    if (isAntigravityQuote.value) {
+      const grant = await supplyCatalogAPI.startAntigravity(q.channel, antigravityRefreshToken.value, true)
+      if (disposed) return
+      oauthGrantID = grant.grant_id
+    }
     const payload: SupplierAccountInput = {
       supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
       name: name.value, authorized: true, platform: q.platform,
       expires_at: until, supported_models: [...selected.value],
-      ...(props.grant
-        ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: props.grant.grant_id }
+      ...(oauthGrantID
+        ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: oauthGrantID }
         : { connection_kind: 'api', type: 'apikey', credentials: { base_url: resolvedBaseUrl, api_key: secret.value }, ...(proxyPayload || {}) })
     }
     const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
@@ -224,6 +247,7 @@ async function submit() {
     submitted = true
     if (disposed) return
     secret.value = ''
+    antigravityRefreshToken.value = ''
     proxyConfig.value.password = ''
     app.showSuccess(t(renewing ? 'supply.renewed' : 'market.submitted'))
     emit('submitted', q.platform)

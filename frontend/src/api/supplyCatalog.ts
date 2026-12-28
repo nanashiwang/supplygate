@@ -3,7 +3,7 @@ import { apiClient } from './client'
 import type { SupplyEndpoint } from './supplier'
 
 export type SupplyMode = 'api' | 'subscription'
-export type SupplyProtocol = 'openai' | 'anthropic' | 'gemini'
+export type SupplyProtocol = 'openai' | 'anthropic' | 'gemini' | 'antigravity'
 export type SupplyBase = {
   input: number
   output: number
@@ -25,7 +25,7 @@ export interface SupplyQuote {
   channel: string
   model: string
   platform: SupplyProtocol | ''
-  auth: 'key' | 'project'
+  auth: 'key' | 'project' | 'refresh_token'
   base_url: string
   discount: number | null
   enabled: boolean
@@ -46,6 +46,7 @@ export interface SupplyCatalog {
   live: SupplyQuote[]
   endpoints: SupplyEndpoint[]
   project_ready: boolean
+  antigravity_ready?: boolean
 }
 
 export interface SupplyOffer extends SupplyQuote {
@@ -71,6 +72,14 @@ export interface ProjectGrant {
   expires_at: string
 }
 
+export interface AntigravityGrant {
+  grant_id: string
+  project_id?: string
+  email?: string
+  plan_type?: string
+  expires_at: string
+}
+
 export interface SupplyPayout {
   method: 'paypal' | 'wise' | 'contact'
   recipient: string
@@ -86,6 +95,11 @@ export const supplyCatalogAPI = {
   },
   async completeProject(state: string, code: string) {
     return (await apiClient.post<ProjectGrant>('/supplier/project/complete', { state, code }, { timeout: 90000 })).data
+  },
+  async startAntigravity(channel: string, refreshToken: string, consent = true) {
+    return (await apiClient.post<AntigravityGrant>('/supplier/antigravity/oauth/refresh-token', {
+      channel, refresh_token: refreshToken, consent
+    }, { timeout: 90000 })).data
   },
   async cancelProject(grant: string) {
     await apiClient.post('/supplier/oauth/cancel', { grant_id: grant })

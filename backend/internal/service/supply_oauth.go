@@ -106,11 +106,16 @@ type SupplyOAuthResult struct {
 }
 
 type supplyOAuthTokens struct {
-	ClientID  string
-	Project   string
-	Access    string
-	Refresh   string
-	ExpiresAt int64
+	ClientID    string
+	Project     string
+	Access      string
+	Refresh     string
+	ExpiresAt   int64
+	OAuthType   string
+	Email       string
+	PlanType    string
+	TokenType   string
+	PrivacyMode string
 }
 
 type supplyOAuthTicket struct {
@@ -268,9 +273,14 @@ func (s *SupplierService) CompleteSupplyOAuth(ctx context.Context, userID int64,
 }
 
 func (s *SupplierService) CancelSupplyOAuth(ctx context.Context, userID int64, id string) error {
-	_, err := s.oauth.read(ctx, userID, "grant", id, true)
-	if errors.Is(err, errSupplyOAuthExpired) {
-		return nil
+	if s.oauth != nil {
+		_, err := s.oauth.read(ctx, userID, "grant", id, true)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errSupplyOAuthExpired) {
+			return err
+		}
 	}
-	return err
+	return s.cancelAntigravityGrant(ctx, userID, id)
 }

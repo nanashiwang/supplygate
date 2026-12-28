@@ -288,6 +288,7 @@ const modeSummary = computed(() => {
 function platformName(value: SupplyProtocol) {
   if (value === 'openai') return 'OpenAI'
   if (value === 'anthropic') return 'Anthropic'
+  if (value === 'antigravity') return 'Antigravity'
   return 'Google'
 }
 

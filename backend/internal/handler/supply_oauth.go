@@ -166,6 +166,23 @@ func (h *SupplierHandler) SupplyMarket(c *gin.Context) {
 	}
 }
 
+func (h *SupplierHandler) StartAntigravityOAuth(c *gin.Context) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+		Channel      string `json:"channel"`
+		Consent      bool   `json:"consent"`
+	}
+	uid, ok := bindSupplyOAuth(c, &req)
+	if !ok {
+		return
+	}
+	result, err := h.supplierService.StartAntigravityGrant(c.Request.Context(), uid, req.Channel, req.RefreshToken, req.Consent)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, result)
+}
+
 func (h *SupplierHandler) StartProjectOAuth(c *gin.Context) {
 	var req struct {
 		Project string `json:"project_id"`

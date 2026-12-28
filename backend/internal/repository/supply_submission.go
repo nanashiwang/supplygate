@@ -121,7 +121,7 @@ func (r *accountRepository) SubmitSupply(ctx context.Context, a *service.Account
 func (r *accountRepository) LoadSupplyOAuth(ctx context.Context, id int64) (*service.Account, error) {
 	row, err := r.client.Account.Query().Where(
 		dbaccount.IDEQ(id), dbaccount.DeletedAtIsNil(), dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
-		dbaccount.PlatformEQ(service.PlatformGemini), dbaccount.TypeEQ(service.AccountTypeOAuth),
+		dbaccount.PlatformIn(service.PlatformGemini, service.PlatformAntigravity), dbaccount.TypeEQ(service.AccountTypeOAuth),
 		dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
 	).Only(ctx)
 	if err != nil {
@@ -140,7 +140,7 @@ func (r *accountRepository) RenewSupplyOAuth(ctx context.Context, id, supplierID
 	}
 	n, err := r.client.Account.Update().Where(
 		dbaccount.IDEQ(id), dbaccount.SupplierIDEQ(supplierID), dbaccount.DeletedAtIsNil(),
-		dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.PlatformEQ(service.PlatformGemini),
+		dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.PlatformIn(service.PlatformGemini, service.PlatformAntigravity),
 		dbaccount.TypeEQ(service.AccountTypeOAuth), dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
 		dbaccount.StatusEQ(service.StatusActive), dbaccount.SchedulableEQ(true),
 		dbaccount.Or(dbaccount.ExpiresAtIsNil(), dbaccount.ExpiresAtGT(time.Now())),

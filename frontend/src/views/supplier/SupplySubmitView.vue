@@ -123,6 +123,7 @@
 
                 <template v-else-if="activeOffer">
                   <SupplyProxyConfig
+                    v-if="activeOffer.auth === 'key'"
                     v-model="proxyConfig"
                     :disabled="busy || paused || !secure"
                     id-prefix="supply-submit"
@@ -199,6 +200,24 @@
                     </p>
                   </div>
 
+                  <!-- Antigravity OAuth via pasted refresh token -->
+                  <div v-if="activeOffer.auth === 'refresh_token'">
+                    <label for="supply-refresh-token" class="supply-label">{{ t('market.antigravityRefreshToken') }}</label>
+                    <textarea
+                      id="supply-refresh-token"
+                      v-model.trim="refreshToken"
+                      rows="3"
+                      required
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      class="input mt-2 font-mono text-xs leading-6"
+                      maxlength="4096"
+                      :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
+                    />
+                    <p class="workspace-caption mt-1.5">{{ t('market.antigravityRefreshTokenHint') }}</p>
+                  </div>
+
                   <!-- Azure Resource Endpoint (when channel uses Azure dynamic template) -->
                   <div v-if="isAzureOffer" class="space-y-2">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -228,7 +247,7 @@
                   </div>
 
                   <!-- Multi-line batch API Keys -->
-                  <div>
+                  <div v-if="activeOffer.auth === 'key'">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <label for="supply-keys" class="supply-label">{{ t(isAzureOffer ? 'market.supplyForm.azureKeysLabel' : 'market.supplyForm.keysLabel') }}</label>
                       <button
@@ -309,7 +328,7 @@
                   <!-- Consent -->
                   <label class="supply-consent">
                     <input v-model="accepted" type="checkbox" required class="mt-0.5 rounded" />
-                    <span>{{ t('market.accept') }}</span>
+                    <span>{{ t(activeOffer.auth === 'refresh_token' ? 'market.antigravityConsent' : 'market.accept') }}</span>
                   </label>
                 </template>
               </template>
@@ -420,7 +439,9 @@
               <dd class="font-medium tabular-nums">
                 {{ activeOffer?.auth === 'project'
                   ? t('market.supplyForm.summaryQuantityProject')
-                  : t('market.supplyForm.summaryQuantityKeys', { count: submissionItems.length }) }}
+                  : activeOffer?.auth === 'refresh_token'
+                    ? '1'
+                    : t('market.supplyForm.summaryQuantityKeys', { count: submissionItems.length }) }}
               </dd>
             </div>
             <div class="summary-row">
@@ -517,6 +538,7 @@ const modelFilter = ref('')
 const accountName = ref('')
 const azureEndpoint = ref('')
 const keysInput = ref('')
+const refreshToken = ref('')
 const showKeys = ref(false)
 const expiry = ref('')
 const notes = ref('')
@@ -685,6 +707,14 @@ const canSubmit = computed(() => {
   if (activeOffer.value.auth === 'project') {
     return projectConsent.value && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId.value)
   }
+  if (activeOffer.value.auth === 'refresh_token') {
+    return (
+      accepted.value &&
+      !!accountName.value &&
+      selectedModels.value.length > 0 &&
+      refreshToken.value.trim().length >= 8
+    )
+  }
   return (
     accepted.value &&
     !!accountName.value &&
@@ -704,6 +734,7 @@ const submitLabel = computed(() => {
     return t('market.testing')
   }
   if (activeOffer.value?.auth === 'project') return t('market.authorize')
+  if (activeOffer.value?.auth === 'refresh_token') return t('market.join')
   if (submissionItems.value.length > 1) {
     return t('market.supplyForm.submitBatch', { count: submissionItems.value.length })
   }
@@ -745,6 +776,7 @@ function selectMode(next: SupplyMode) {
   mode.value = next
   selectedChannel.value = ''
   azureEndpoint.value = ''
+  refreshToken.value = ''
   error.value = ''
   syncChannelDefaults()
 }
@@ -752,6 +784,7 @@ function selectMode(next: SupplyMode) {
 function onChannelChanged() {
   error.value = ''
   azureEndpoint.value = ''
+  refreshToken.value = ''
   syncChannelDefaults()
 }
 
@@ -802,6 +835,56 @@ async function handleSubmit() {
       if (!disposed) beginProjectOAuth(start, offer.channel, offer.model, market.value.revision)
     } catch {
       if (!disposed) error.value = t('market.failed')
+    } finally {
+      if (!disposed) busy.value = false
+    }
+    return
+  }
+
+  if (offer.auth === 'refresh_token') {
+    const until = expiry.value ? Math.floor(Date.parse(expiry.value) / 1000) : null
+    if (until !== null && (!Number.isFinite(until) || until <= Date.now() / 1000)) {
+      error.value = t('supply.invalidExpiry')
+      return
+    }
+    busy.value = true
+    try {
+      const grant = await supplyCatalogAPI.startAntigravity(offer.channel, refreshToken.value.trim(), true)
+      const payload: SupplierAccountInput = {
+        supply_mode: offer.mode,
+        supply_channel: offer.channel,
+        catalog_revision: market.value.revision,
+        name: accountName.value.trim(),
+        notes: notes.value.trim() || null,
+        authorized: true,
+        connection_kind: 'oauth',
+        platform: offer.platform,
+        type: 'oauth',
+        oauth_grant_id: grant.grant_id,
+        expires_at: until,
+        supported_models: [...selectedModels.value]
+      }
+      const receipt = await supplierAPI.testAccount(payload)
+      if (!receipt?.test_token) throw new Error()
+      payload.test_token = receipt.test_token
+      const created = await supplierAPI.createAccount(payload)
+      if (disposed) return
+      refreshToken.value = ''
+      accepted.value = false
+      app.showSuccess(t('market.submitted'))
+      results.value = [{
+        key: grant.grant_id,
+        retryLine: '',
+        masked: grant.email || grant.project_id || 'Antigravity',
+        name: accountName.value.trim(),
+        status: 'ok',
+        accountId: created?.id
+      }]
+      if (auth.user) void workload.refresh(auth.user.id)
+    } catch (cause) {
+      const errObj = cause as { reason?: string; message?: string }
+      const expired = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(errObj?.reason || '')
+      if (!disposed) error.value = expired ? t('market.expired') : (errObj?.message || t('market.failed'))
     } finally {
       if (!disposed) busy.value = false
     }

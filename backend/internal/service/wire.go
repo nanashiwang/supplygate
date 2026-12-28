@@ -449,7 +449,7 @@ func ProvideSupplierRepositories(repo SupplierRepository) []SupplierRepository {
 }
 
 // All replicas must recognize the same short-lived preflight receipts.
-func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, proxyLatencyCache ProxyLatencyCache, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
+func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRepository, groups GroupRepository, proxies ProxyRepository, proxyProber ProxyExitInfoProber, proxyLatencyCache ProxyLatencyCache, users *UserService, tests *AccountTestService, billing *BillingService, vault *SupplyVault, cfg *config.Config, gemini *GeminiOAuthService, antigravity *AntigravityOAuthService, store SupplyOAuthStore, settings *SettingService, links PersonalOAuthRepository) (*SupplierService, error) {
 	svc := NewSupplierService(repo, accounts, groups, proxies, users, tests, billing)
 	svc.SetProxyProber(proxyProber)
 	svc.SetProxyLatencyCache(proxyLatencyCache)
@@ -464,6 +464,7 @@ func ProvideSupplierService(repo SupplierRepository, accounts SupplierAccountRep
 	defer cancel()
 	site := settings.GetFrontendURL(ctx)
 	svc.oauth = newSupplyOAuth(gemini, store, vault, site)
+	svc.antigravity = newSupplyAntigravity(antigravity, store, vault)
 	svc.personal = newPersonalOAuth(store, vault, links, site)
 	svc.identities = newIdentityRegistry(settings, svc.personal, svc.oauth)
 	return svc, nil

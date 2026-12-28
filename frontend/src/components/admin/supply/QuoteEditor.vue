@@ -42,6 +42,9 @@
           <option v-if="row.mode === 'subscription'" value="project" :disabled="!catalog.project_ready">
             Google Cloud 项目授权{{ catalog.project_ready ? '' : '（未配置）' }}
           </option>
+          <option v-if="row.mode === 'subscription'" value="refresh_token" :disabled="!catalog.antigravity_ready">
+            Antigravity · 粘贴 Refresh Token{{ catalog.antigravity_ready ? '' : '（未配置）' }}
+          </option>
           <option v-for="(ep, i) in catalog.endpoints" :key="i" :value="String(i)">
             {{ row.mode === 'api' ? 'API Key' : '订阅专用凭证' }} · {{ ep.platform }} · {{ formatSupplyEndpointLabel(ep) }}
           </option>
@@ -122,6 +125,7 @@ const fields = [
 
 function selectedEndpoint() {
   if (row.value.auth === 'project') return 'project'
+  if (row.value.auth === 'refresh_token') return 'refresh_token'
   const i = props.catalog.endpoints.findIndex(ep => ep.platform === row.value.platform && ep.base_url === row.value.base_url)
   return i < 0 ? '' : String(i)
 }
@@ -137,10 +141,11 @@ function resetEndpoint() {
 }
 function selectEndpoint() {
   const project = endpoint.value === 'project'
-  const ep = endpoint.value === '' ? undefined : props.catalog.endpoints[Number(endpoint.value)]
-  row.value.auth = project ? 'project' : 'key'
-  row.value.platform = project ? 'gemini' : (ep?.platform as SupplyProtocol) || ''
-  row.value.base_url = project ? 'https://generativelanguage.googleapis.com' : ep?.base_url || ''
+  const antigravity = endpoint.value === 'refresh_token'
+  const ep = endpoint.value === '' || project || antigravity ? undefined : props.catalog.endpoints[Number(endpoint.value)]
+  row.value.auth = project ? 'project' : antigravity ? 'refresh_token' : 'key'
+  row.value.platform = project ? 'gemini' : antigravity ? 'antigravity' : (ep?.platform as SupplyProtocol) || ''
+  row.value.base_url = project ? 'https://generativelanguage.googleapis.com' : antigravity ? 'https://cloudcode-pa.googleapis.com' : ep?.base_url || ''
   applyEndpoint.value = false
 }
 function remove() {

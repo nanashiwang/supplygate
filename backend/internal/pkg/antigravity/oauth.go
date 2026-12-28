@@ -78,7 +78,19 @@ func getClientSecret() (string, error) {
 	if v := strings.TrimSpace(defaultClientSecret); v != "" {
 		return v, nil
 	}
+	if v := strings.TrimSpace(os.Getenv(AntigravityOAuthClientSecretEnv)); v != "" {
+		return v, nil
+	}
 	return "", infraerrors.Newf(http.StatusBadRequest, "ANTIGRAVITY_OAUTH_CLIENT_SECRET_MISSING", "missing antigravity oauth client_secret; set %s", AntigravityOAuthClientSecretEnv)
+}
+
+// Configured reports whether the Antigravity OAuth client has both client_id and client_secret configured.
+func Configured() bool {
+	if strings.TrimSpace(ClientID) == "" {
+		return false
+	}
+	_, err := getClientSecret()
+	return err == nil
 }
 
 // BaseURLs 定义 Antigravity API 端点（与 Antigravity-Manager 保持一致）

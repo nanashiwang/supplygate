@@ -124,7 +124,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	billingService := service.NewBillingService(configConfig, pricingService)
 	supplyOAuthStore := repository.NewSupplyOAuthStore(redisClient)
 	personalOAuthRepository := repository.NewPersonalOAuthRepository(db)
-	supplierService, err := service.ProvideSupplierService(supplierRepository, accountRepository, groupRepository, proxyRepository, proxyExitInfoProber, proxyLatencyCache, userService, accountTestService, billingService, supplyVault, configConfig, geminiOAuthService, supplyOAuthStore, settingService, personalOAuthRepository)
+	supplierService, err := service.ProvideSupplierService(supplierRepository, accountRepository, groupRepository, proxyRepository, proxyExitInfoProber, proxyLatencyCache, userService, accountTestService, billingService, supplyVault, configConfig, geminiOAuthService, antigravityOAuthService, supplyOAuthStore, settingService, personalOAuthRepository)
 	if err != nil {
 		return nil, err
 	}
