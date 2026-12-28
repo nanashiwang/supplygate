@@ -23,7 +23,7 @@ func TestClientIdentityForSeedIsStableAndDistributed(t *testing.T) {
 	if !strings.HasPrefix(ua, wantPrefix) {
 		t.Fatalf("unexpected identity User-Agent: %q", ua)
 	}
-	if !strings.Contains(ua, "; cl="+defaultUserAgentBuildCL+")") {
+	if !strings.Contains(ua, "; cl="+defaultUserAgentBuildCL+"; datacollection_opt_in=false)") {
 		t.Fatalf("default version User-Agent must keep the known build: %q", ua)
 	}
 
@@ -40,7 +40,7 @@ func TestClientIdentityForSeedIsStableAndDistributed(t *testing.T) {
 	}
 
 	zero := (ClientIdentity{}).UserAgent()
-	wantDefault := "antigravity/hub/" + clientVersion() + " (aidev_client; os_type=" + runtime.GOOS + "; arch=" + runtime.GOARCH + "; cl=" + defaultUserAgentBuildCL + ")"
+	wantDefault := "antigravity/hub/" + clientVersion() + " (aidev_client; os_type=" + runtime.GOOS + "; arch=" + runtime.GOARCH + "; cl=" + defaultUserAgentBuildCL + "; datacollection_opt_in=false)"
 	if zero != wantDefault {
 		t.Fatalf("zero identity must keep the process default: got %q want %q", zero, wantDefault)
 	}

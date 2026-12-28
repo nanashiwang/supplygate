@@ -1316,11 +1316,12 @@ func TestClient_LoadCodeAssist_Success_RealCall(t *testing.T) {
 		if reqBody.Metadata.IDEType != "ANTIGRAVITY" {
 			t.Errorf("IDEType 不匹配: got %s, want ANTIGRAVITY", reqBody.Metadata.IDEType)
 		}
-		if reqBody.Metadata.IDEVersion != "2.43.2" || !strings.HasPrefix(r.UserAgent(), "antigravity/hub/2.43.2 (") || strings.Contains(r.UserAgent(), "cl=") {
-			t.Errorf("客户端版本未同步: metadata=%q, UA=%q", reqBody.Metadata.IDEVersion, r.UserAgent())
+		// 官方客户端 loadCodeAssist 只发送 ideType，不发送 ideVersion/ideName。
+		if reqBody.Metadata.IDEVersion != "" || reqBody.Metadata.IDEName != "" {
+			t.Errorf("metadata 应只包含 ideType: ideVersion=%q ideName=%q", reqBody.Metadata.IDEVersion, reqBody.Metadata.IDEName)
 		}
-		if reqBody.Metadata.IDEName != "antigravity" {
-			t.Errorf("IDEName 不匹配: got %s, want antigravity", reqBody.Metadata.IDEName)
+		if !strings.HasPrefix(r.UserAgent(), "antigravity/hub/2.43.2 (") || strings.Contains(r.UserAgent(), "cl=") {
+			t.Errorf("客户端版本未同步: UA=%q", r.UserAgent())
 		}
 
 		w.Header().Set("Content-Type", "application/json")

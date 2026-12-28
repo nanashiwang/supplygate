@@ -134,6 +134,7 @@ func buildUserAgent(osName, arch string) string {
 	if version == defaultUserAgentVersion {
 		metadata += "; cl=" + defaultUserAgentBuildCL
 	}
+	metadata += "; datacollection_opt_in=false"
 	return fmt.Sprintf("antigravity/hub/%s (%s)", version, metadata)
 }
 

@@ -1,5 +1,11 @@
 # 星池运营与对账手册
 
+## v0.0.76 更新说明
+
+- Antigravity 请求的客户端标识与官方 2.39.0 客户端抓包对齐：User-Agent 末尾补上 `datacollection_opt_in=false`。
+- 账号初始化请求 `loadCodeAssist` 只发送 `ideType`，`onboardUser` 不再附带 `platform` 和 `pluginType`。
+- 移除官方 v1internal 请求中不发送的 `X-Goog-Api-Client` 请求头。
+
 ## v0.0.75 更新说明
 
 - 上游账号与 API 调用用户的默认并发上限统一为 100。每个上游账号独立计数，同一用户的多把密钥共用该用户的并发额度。
