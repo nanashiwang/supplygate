@@ -2829,7 +2829,11 @@ export default {
         user: 'User',
         supplier: 'Supplier'
       },
-      keyAdminHint: 'Key admins keep regular user access and can manage their own keys and call the gateway. They cannot access the admin console.',
+      grantKeyAdmin: 'Make key admin',
+      revokeKeyAdmin: 'Revoke key admin',
+      confirmGrantKeyAdmin: 'Make “{account}” (ID {id}) a key admin?',
+      confirmRevokeKeyAdmin: 'Change “{account}” (ID {id}) back to a regular user?',
+      keyAdminHint: 'Key admins keep regular user access and can create and manage their own keys. Gateway calls do not use their personal balance. They cannot access the admin console.',
       revokeKeyAccessHint: 'Saving disables key management and gateway calls for this user. Existing keys are kept and can be used again if you restore access.',
       defaultCallerConcurrency: 'Use site default',
       // Settings Dropdowns

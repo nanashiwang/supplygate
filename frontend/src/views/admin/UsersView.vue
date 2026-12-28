@@ -240,7 +240,7 @@
           :columns="columns"
           :data="users"
           :loading="loading"
-          :actions-count="7"
+          :actions-count="4"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
@@ -449,7 +449,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center gap-1 md:flex-nowrap">
               <!-- Edit Button -->
               <button
                 @click="handleEdit(row)"
@@ -457,6 +457,16 @@
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit') }}</span>
+              </button>
+
+              <button
+                v-if="row.role !== 'admin'"
+                type="button"
+                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20"
+                @click="keyRoleUser = row"
+              >
+                <Icon name="key" size="sm" />
+                <span class="whitespace-nowrap text-xs font-medium">{{ keyRoleAction(row) }}</span>
               </button>
 
               <!-- Toggle Status Button (not for admin) -->
@@ -557,6 +567,22 @@
     </Teleport>
 
     <ConfirmDialog :show="showDeleteDialog" :title="t('admin.users.deleteUser')" :message="t('admin.users.deleteConfirm', { email: accountLabel(deletingUser) })" :danger="true" @confirm="confirmDelete" @cancel="showDeleteDialog = false" />
+    <ConfirmDialog
+      v-if="keyRoleUser"
+      :show="true"
+      :title="keyRoleAction(keyRoleUser)"
+      :message="t(revokingKeyRole ? 'admin.users.confirmRevokeKeyAdmin' : 'admin.users.confirmGrantKeyAdmin', {
+        account: accountLabel(keyRoleUser), id: keyRoleUser.id
+      })"
+      :confirm-text="savingKeyRole ? t('admin.users.saving') : keyRoleAction(keyRoleUser)"
+      :danger="revokingKeyRole"
+      @confirm="confirmKeyRole"
+      @cancel="!savingKeyRole && (keyRoleUser = null)"
+    >
+      <p class="text-sm text-gray-600 dark:text-gray-400">
+        {{ t(revokingKeyRole ? 'admin.users.revokeKeyAccessHint' : 'admin.users.keyAdminHint') }}
+      </p>
+    </ConfirmDialog>
     <UserCreateModal :show="showCreateModal" @close="showCreateModal = false" @success="loadUsers" />
     <UserEditModal :show="showEditModal" :user="editingUser" @close="closeEditModal" @success="loadUsers" />
     <UserApiKeysModal :show="showApiKeysModal" :user="viewingUser" @close="closeApiKeysModal" />
@@ -568,6 +594,7 @@
 
 <script setup lang="ts">
 import { accountLabel } from '@/utils/loginName'
+import { extractI18nErrorMessage } from '@/utils/apiError'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -1231,6 +1258,28 @@ const handleEdit = (user: AdminUser) => {
 const closeEditModal = () => {
   showEditModal.value = false
   editingUser.value = null
+}
+
+const keyRoleUser = ref<AdminUser | null>(null)
+const savingKeyRole = ref(false)
+const revokingKeyRole = computed(() => keyRoleUser.value?.role === 'key_admin')
+const keyRoleAction = (user: AdminUser) =>
+  t(user.role === 'key_admin' ? 'admin.users.revokeKeyAdmin' : 'admin.users.grantKeyAdmin')
+
+const confirmKeyRole = async () => {
+  const user = keyRoleUser.value
+  if (!user || user.role === 'admin' || savingKeyRole.value) return
+  savingKeyRole.value = true
+  try {
+    await adminAPI.users.update(user.id, { role: revokingKeyRole.value ? 'user' : 'key_admin' })
+    keyRoleUser.value = null
+    appStore.showSuccess(t('admin.users.userUpdated'))
+    await loadUsers()
+  } catch (error) {
+    appStore.showError(extractI18nErrorMessage(error, t, 'auth.errors', t('admin.users.failedToUpdate')))
+  } finally {
+    savingKeyRole.value = false
+  }
 }
 
 const handleToggleStatus = async (user: AdminUser) => {

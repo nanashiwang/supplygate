@@ -79,9 +79,10 @@ describe('用户资料与调用设置', () => {
 
   it('仅允许创建普通用户或密钥管理员，重新打开时恢复默认值', async () => {
     const wrapper = mount(UserCreateModal, { props: { show: true }, global })
-    const select = wrapper.get('select')
-    expect(select.findAll('option').map(option => option.attributes('value'))).toEqual(['user', 'key_admin'])
-    await select.setValue('key_admin')
+    const choices = wrapper.findAll('input[type=radio]')
+    expect(choices.map(option => option.attributes('value'))).toEqual(['user', 'key_admin'])
+    expect(wrapper.get('input:checked').attributes('value')).toBe('user')
+    await wrapper.get('input[value=key_admin]').setValue()
     await wrapper.get('#create-account').setValue('caller')
     await wrapper.get('input[autocomplete=new-password]').setValue('secret-123')
     await wrapper.get('form').trigger('submit')
@@ -89,13 +90,13 @@ describe('用户资料与调用设置', () => {
     expect(create).toHaveBeenCalledWith({ username: 'caller', password: 'secret-123', role: 'key_admin' })
     await wrapper.setProps({ show: false })
     await wrapper.setProps({ show: true })
-    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('user')
+    expect(wrapper.get('input:checked').attributes('value')).toBe('user')
     wrapper.unmount()
   })
 
   it('开通密钥权限后可设置并发，撤销时不修改其他设置', async () => {
     const regular = edit('user', 0)
-    await regular.get('select').setValue('key_admin')
+    await regular.get('input[value=key_admin]').setValue()
     await regular.get('input[type=number]').setValue(8)
     await regular.get('form').trigger('submit')
     await flushPromises()
@@ -104,7 +105,8 @@ describe('用户资料与调用设置', () => {
 
     const caller = edit('key_admin', 8)
     expect(caller.findAll('input[type=number]')).toHaveLength(2)
-    await caller.get('select').setValue('user')
+    expect(caller.get('input:checked').attributes('value')).toBe('key_admin')
+    await caller.get('input[value=user]').setValue()
     expect(caller.text()).toContain('admin.users.revokeKeyAccessHint')
     expect(caller.find('input[type=number]').exists()).toBe(false)
     await caller.get('form').trigger('submit')
@@ -115,7 +117,7 @@ describe('用户资料与调用设置', () => {
 
   it('管理员仍可修改网关调用并发', async () => {
     const wrapper = edit('admin', 5)
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.find('input[type=radio]').exists()).toBe(false)
     const fields = wrapper.findAll('input[type=number]')
     expect(fields).toHaveLength(2)
     await fields[0].setValue(0)

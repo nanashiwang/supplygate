@@ -6,12 +6,14 @@ import UsersView from '../UsersView.vue'
 
 const {
   listUsers,
+  updateUser,
   getAllGroups,
   getBatchUsersUsage,
   listEnabledDefinitions,
   getBatchUserAttributes
 } = vi.hoisted(() => ({
   listUsers: vi.fn(),
+  updateUser: vi.fn(),
   getAllGroups: vi.fn(),
   getBatchUsersUsage: vi.fn(),
   listEnabledDefinitions: vi.fn(),
@@ -22,6 +24,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {
       list: listUsers,
+      update: updateUser,
       toggleStatus: vi.fn(),
       delete: vi.fn()
     },
@@ -50,7 +53,8 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      t: (key: string, params?: Record<string, unknown>) =>
+        params?.account ? [key, params.account, params.id].join(' ') : key
     })
   }
 })
@@ -83,17 +87,48 @@ const DataTableStub = {
       <div data-test="columns">{{ columns.map(col => col.key).join(',') }}</div>
       <button data-test="sort-last-used" @click="$emit('sort', 'last_used_at', 'desc')">sort</button>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-actions" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
       </div>
     </div>
   `
 }
 
+const mountUsers = () => mount(UsersView, {
+  global: {
+    stubs: {
+      AppLayout: { template: '<div><slot /></div>' },
+      RouterLink: true,
+      TablePageLayout: {
+        template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
+      },
+      DataTable: DataTableStub,
+      Pagination: true,
+      BaseDialog: {
+        props: ['show'],
+        template: '<div v-if="show" role="dialog"><slot /><slot name="footer" /></div>'
+      },
+      EmptyState: true,
+      GroupBadge: true,
+      Select: true,
+      UserAttributesConfigModal: true,
+      UserCreateModal: true,
+      UserEditModal: true,
+      UserApiKeysModal: true,
+      UserAllowedGroupsModal: true,
+      GroupReplaceModal: true,
+      Icon: true,
+      Teleport: true
+    }
+  }
+})
+
 describe('admin UsersView', () => {
   beforeEach(() => {
     localStorage.clear()
 
     listUsers.mockReset()
+    updateUser.mockReset()
     getAllGroups.mockReset()
     getBatchUsersUsage.mockReset()
     listEnabledDefinitions.mockReset()
@@ -112,32 +147,49 @@ describe('admin UsersView', () => {
     getBatchUserAttributes.mockResolvedValue({ values: {} })
   })
 
+  it.each([
+    ['user', 'grantKeyAdmin', 'key_admin'],
+    ['supplier', 'grantKeyAdmin', 'key_admin'],
+    ['key_admin', 'revokeKeyAdmin', 'user']
+  ] as const)('在操作栏确认后只修改 %s 用户的角色，隐藏角色列不影响入口', async (role, action, nextRole) => {
+    localStorage.setItem('user-hidden-columns', '["role"]')
+    const user = { ...createAdminUser(), login_name: 'target', role }
+    listUsers.mockResolvedValueOnce({ items: [user], total: 1, pages: 1 })
+    const wrapper = mountUsers()
+    await flushPromises()
+    expect(wrapper.get('[data-test="columns"]').text().split(',')).not.toContain('role')
+    const button = wrapper.findAll('button').find(item => item.text() === 'admin.users.' + action)!
+    await button.trigger('click')
+    const dialog = wrapper.get('[role=dialog]')
+    expect(dialog.text()).toContain('target 42')
+    expect(dialog.text()).toContain(role === 'key_admin' ? 'revokeKeyAccessHint' : 'keyAdminHint')
+    await dialog.findAll('button')[0].trigger('click')
+    expect(updateUser).not.toHaveBeenCalled()
+    expect(wrapper.find('[role=dialog]').exists()).toBe(false)
+
+    await button.trigger('click')
+    const confirm = wrapper.get('[role=dialog]').findAll('button')[1]
+    await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+    await flushPromises()
+    expect(updateUser).toHaveBeenCalledOnce()
+    expect(updateUser).toHaveBeenCalledWith(42, { role: nextRole })
+    expect(listUsers).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role=dialog]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('管理员账号不显示授权或撤销入口', async () => {
+    listUsers.mockResolvedValueOnce({ items: [{ ...createAdminUser(), role: 'admin' }], total: 1, pages: 1 })
+    const wrapper = mountUsers()
+    await flushPromises()
+    expect(wrapper.text()).toContain('common.edit')
+    expect(wrapper.text()).not.toMatch(/(grant|revoke)KeyAdmin/)
+    wrapper.unmount()
+  })
+
   it('shows active, used, and created activity columns in order and requests last_used_at sort', async () => {
     localStorage.setItem('user-hidden-columns', '[]')
-    const wrapper = mount(UsersView, {
-      global: {
-        stubs: {
-          AppLayout: { template: '<div><slot /></div>' },
-          TablePageLayout: {
-            template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
-          },
-          DataTable: DataTableStub,
-          Pagination: true,
-          ConfirmDialog: true,
-          EmptyState: true,
-          GroupBadge: true,
-          Select: true,
-          UserAttributesConfigModal: true,
-          UserCreateModal: true,
-          UserEditModal: true,
-          UserApiKeysModal: true,
-          UserAllowedGroupsModal: true,
-          GroupReplaceModal: true,
-          Icon: true,
-          Teleport: true
-        }
-      }
-    })
+    const wrapper = mountUsers()
 
     await flushPromises()
 

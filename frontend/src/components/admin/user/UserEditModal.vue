@@ -10,6 +10,11 @@
         <label for="edit-account" class="input-label">{{ t('auth.accountLabel') }}</label>
         <input id="edit-account" v-model="form.login_name" type="text" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" :required="!!user.login_name" class="input" />
       </div>
+      <WorkspaceRoleSelect
+        v-if="user.role !== 'admin'"
+        v-model="form.role"
+        :revoking="user.role === 'key_admin'"
+      />
       <div>
         <label class="input-label">{{ t('admin.users.password') }}</label>
         <div class="flex gap-2">
@@ -29,11 +34,6 @@
         <label class="input-label">{{ t('admin.users.notes') }}</label>
         <textarea v-model="form.notes" rows="3" class="input"></textarea>
       </div>
-      <WorkspaceRoleSelect
-        v-if="user.role !== 'admin'"
-        v-model="form.role"
-        :revoking="user.role === 'key_admin'"
-      />
       <div v-if="caller">
         <label class="input-label">{{ t('admin.users.columns.concurrency') }}</label>
         <input v-model.number="form.concurrency" type="number" min="1" step="1" class="input"

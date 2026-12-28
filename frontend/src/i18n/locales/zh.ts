@@ -2782,7 +2782,11 @@ export default {
         user: '普通用户',
         supplier: '供号用户'
       },
-      keyAdminHint: '密钥管理员保留普通用户权限，可创建、管理自己的 Key 并调用号池，无法进入管理后台。',
+      grantKeyAdmin: '设为密钥管理员',
+      revokeKeyAdmin: '撤销密钥管理员',
+      confirmGrantKeyAdmin: '确认将「{account}」（ID {id}）设为密钥管理员？',
+      confirmRevokeKeyAdmin: '确认将「{account}」（ID {id}）改回普通用户？',
+      keyAdminHint: '密钥管理员保留普通用户权限，可创建和管理自己的 Key，调用平台号池不扣个人余额。该角色无法进入管理后台。',
       revokeKeyAccessHint: '保存后，该用户将无法管理密钥，已有 Key 也将停止调用。密钥会保留，重新授权后可继续使用。',
       defaultCallerConcurrency: '使用站点默认并发数',
       form: {
