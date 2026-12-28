@@ -18,6 +18,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 )
 
 // ForbiddenError 表示上游返回 403 Forbidden
@@ -260,6 +261,15 @@ func TierIDToPlanType(tierID string) string {
 // Client Antigravity API 客户端
 type Client struct {
 	httpClient *http.Client
+	userAgent  string
+}
+
+// ClientOptions 控制 Antigravity 客户端使用的账号级身份与 TLS 指纹。
+type ClientOptions struct {
+	// Identity 为空值时沿用进程平台默认身份。
+	Identity ClientIdentity
+	// TLSProfile 非空时使用 uTLS 按该 Profile 完成 TLS 握手。
+	TLSProfile *tlsfingerprint.Profile
 }
 
 const (
@@ -272,6 +282,23 @@ const (
 )
 
 func NewClient(proxyURL string) (*Client, error) {
+	return NewClientWithOptions(proxyURL, ClientOptions{})
+}
+
+// NewClientWithHTTPClient wraps a caller-supplied HTTP client with the given
+// account identity. It is primarily useful for tests that stub the network.
+func NewClientWithHTTPClient(httpClient *http.Client, identity ClientIdentity) *Client {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: clientTimeout}
+	}
+	return &Client{
+		httpClient: httpClient,
+		userAgent:  identity.UserAgent(),
+	}
+}
+
+// NewClientWithOptions 创建带账号级 User-Agent 与可选 TLS 指纹的客户端。
+func NewClientWithOptions(proxyURL string, opts ClientOptions) (*Client, error) {
 	client := &http.Client{
 		Timeout: clientTimeout,
 	}
@@ -280,7 +307,13 @@ func NewClient(proxyURL string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if parsed != nil {
+	if opts.TLSProfile != nil {
+		transport, err := buildTLSFingerprintTransport(parsed, opts.TLSProfile)
+		if err != nil {
+			return nil, err
+		}
+		client.Transport = transport
+	} else if parsed != nil {
 		transport := &http.Transport{
 			DialContext: (&net.Dialer{
 				Timeout: proxyDialTimeout,
@@ -295,7 +328,49 @@ func NewClient(proxyURL string) (*Client, error) {
 
 	return &Client{
 		httpClient: client,
+		userAgent:  opts.Identity.UserAgent(),
 	}, nil
+}
+
+func buildTLSFingerprintTransport(proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
+	transport := &http.Transport{
+		TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
+		// 自定义 DialTLSContext 已完成握手，关闭 Go 自带的 HTTP/2 协商。
+		ForceAttemptHTTP2: false,
+	}
+	if proxyURL == nil {
+		dialer := tlsfingerprint.NewDialer(profile, (&net.Dialer{
+			Timeout: proxyDialTimeout,
+		}).DialContext)
+		transport.DialTLSContext = dialer.DialTLSContext
+		return transport, nil
+	}
+	switch strings.ToLower(proxyURL.Scheme) {
+	case "socks5", "socks5h":
+		transport.DialTLSContext = tlsfingerprint.NewSOCKS5ProxyDialer(profile, proxyURL).DialTLSContext
+	case "http", "https":
+		transport.DialTLSContext = tlsfingerprint.NewHTTPProxyDialer(profile, proxyURL).DialTLSContext
+	default:
+		// 未知代理类型回退为普通代理传输，不启用 TLS 指纹。
+		fallback := &http.Transport{
+			DialContext: (&net.Dialer{
+				Timeout: proxyDialTimeout,
+			}).DialContext,
+			TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
+		}
+		if err := proxyutil.ConfigureTransportProxy(fallback, proxyURL); err != nil {
+			return nil, fmt.Errorf("configure proxy: %w", err)
+		}
+		return fallback, nil
+	}
+	return transport, nil
+}
+
+func (c *Client) userAgentValue() string {
+	if c != nil && strings.TrimSpace(c.userAgent) != "" {
+		return c.userAgent
+	}
+	return GetUserAgent()
 }
 
 // IsConnectionError 判断是否为连接错误（网络超时、DNS 失败、连接拒绝）
@@ -353,6 +428,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*
 		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", c.userAgentValue())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -395,6 +471,7 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", c.userAgentValue())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -430,6 +507,7 @@ func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo
 		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("User-Agent", c.userAgentValue())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -480,7 +558,7 @@ func (c *Client) LoadCodeAssist(ctx context.Context, accessToken string) (*LoadC
 		}
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", GetUserAgent())
+		req.Header.Set("User-Agent", c.userAgentValue())
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
@@ -559,7 +637,7 @@ func (c *Client) OnboardUser(ctx context.Context, accessToken, tierID string) (s
 			}
 			req.Header.Set("Authorization", "Bearer "+accessToken)
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("User-Agent", GetUserAgent())
+			req.Header.Set("User-Agent", c.userAgentValue())
 
 			resp, err := c.httpClient.Do(req)
 			if err != nil {
@@ -693,7 +771,7 @@ func (c *Client) FetchAvailableModels(ctx context.Context, accessToken, projectI
 		}
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", GetUserAgent())
+		req.Header.Set("User-Agent", c.userAgentValue())
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
@@ -811,7 +889,7 @@ func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetU
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("User-Agent", GetUserAgent())
+	req.Header.Set("User-Agent", c.userAgentValue())
 	req.Header.Set("X-Goog-Api-Client", "gl-node/22.21.1")
 	req.Host = "daily-cloudcode-pa.googleapis.com"
 
@@ -854,7 +932,7 @@ func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID strin
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("User-Agent", GetUserAgent())
+	req.Header.Set("User-Agent", c.userAgentValue())
 	req.Header.Set("X-Goog-Api-Client", "gl-node/22.21.1")
 	req.Host = "daily-cloudcode-pa.googleapis.com"
 

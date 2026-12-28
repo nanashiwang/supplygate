@@ -55,7 +55,7 @@ func (p *AntigravityTokenProvider) supplyAccessToken(ctx context.Context, a *Acc
 		refresh := p.supplyRefreshToken
 		if refresh == nil {
 			refresh = func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error) {
-				return p.antigravityOAuthService.RefreshToken(ctx, refreshToken, proxyURL)
+				return p.antigravityOAuthService.refreshTokenWithSeed(ctx, refreshToken, proxyURL, current.AntigravityFingerprintSeed())
 			}
 		}
 		resp, err := refresh(ctx, grant.Refresh, proxyURL)

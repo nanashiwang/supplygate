@@ -117,6 +117,9 @@ type supplyOAuthTokens struct {
 	PlanType    string
 	TokenType   string
 	PrivacyMode string
+	// FingerprintSeed pins the stable Antigravity client identity chosen when
+	// the grant was created so the saved account keeps the same fingerprint.
+	FingerprintSeed string
 }
 
 type supplyOAuthTicket struct {

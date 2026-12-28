@@ -106,6 +106,9 @@ type AntigravityTokenInfo struct {
 	PlanType         string `json:"-"`
 	PrivacyMode      string `json:"-"`
 	ProxyID          *int64 `json:"proxy_id,omitempty"`
+	// FingerprintSeed carries the stable account fingerprint seed across the
+	// authorization flow. It is internal and never returned to clients.
+	FingerprintSeed int64 `json:"-"`
 }
 
 // ExchangeCode 用 authorization code 交换 token
@@ -142,7 +145,8 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 
 // Both flows exchange a PKCE code only after checking their own session store.
 func (s *AntigravityOAuthService) exchangeCodeViaProxy(ctx context.Context, code, verifier, proxyURL string) (*AntigravityTokenInfo, error) {
-	client, err := antigravity.NewClient(proxyURL)
+	seed := antigravitySeedFromAuthCode(code)
+	client, err := newAntigravityClient(proxyURL, seed)
 	if err != nil {
 		return nil, fmt.Errorf("create antigravity client failed: %w", err)
 	}
@@ -152,15 +156,27 @@ func (s *AntigravityOAuthService) exchangeCodeViaProxy(ctx context.Context, code
 		return nil, fmt.Errorf("token 交换失败: %w", err)
 	}
 
+	// Once the refresh token is known, switch to its stable seed so later
+	// requests match the identity the saved account will use.
+	if rt := strings.TrimSpace(tokenResp.RefreshToken); rt != "" {
+		if rtSeed := antigravitySeedFromRefreshToken(rt); rtSeed != 0 {
+			seed = rtSeed
+			if nextClient, clientErr := newAntigravityClient(proxyURL, seed); clientErr == nil {
+				client = nextClient
+			}
+		}
+	}
+
 	// 计算过期时间（减去 5 分钟安全窗口）
 	expiresAt := time.Now().Unix() + tokenResp.ExpiresIn - 300
 
 	result := &AntigravityTokenInfo{
-		AccessToken:  tokenResp.AccessToken,
-		RefreshToken: tokenResp.RefreshToken,
-		ExpiresIn:    tokenResp.ExpiresIn,
-		ExpiresAt:    expiresAt,
-		TokenType:    tokenResp.TokenType,
+		AccessToken:     tokenResp.AccessToken,
+		RefreshToken:    tokenResp.RefreshToken,
+		ExpiresIn:       tokenResp.ExpiresIn,
+		ExpiresAt:       expiresAt,
+		TokenType:       tokenResp.TokenType,
+		FingerprintSeed: seed,
 	}
 
 	// 获取用户信息
@@ -172,7 +188,7 @@ func (s *AntigravityOAuthService) exchangeCodeViaProxy(ctx context.Context, code
 	}
 
 	// 获取 project_id + plan_type（部分账户类型可能没有），失败时重试
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenResp.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenResp.AccessToken, proxyURL, 3, seed)
 	if loadErr != nil {
 		fmt.Println("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）")
 		result.ProjectIDMissing = true
@@ -189,6 +205,10 @@ func (s *AntigravityOAuthService) exchangeCodeViaProxy(ctx context.Context, code
 
 // RefreshToken 刷新 token
 func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error) {
+	return s.refreshTokenWithSeed(ctx, refreshToken, proxyURL, antigravitySeedFromRefreshToken(refreshToken))
+}
+
+func (s *AntigravityOAuthService) refreshTokenWithSeed(ctx context.Context, refreshToken, proxyURL string, seed int64) (*AntigravityTokenInfo, error) {
 	var lastErr error
 
 	for attempt := 0; attempt <= 3; attempt++ {
@@ -200,7 +220,7 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 			time.Sleep(backoff)
 		}
 
-		client, err := antigravity.NewClient(proxyURL)
+		client, err := newAntigravityClient(proxyURL, seed)
 		if err != nil {
 			return nil, fmt.Errorf("create antigravity client failed: %w", err)
 		}
@@ -214,11 +234,12 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 			fmt.Printf("[AntigravityOAuth] Token refreshed: expires_in=%d, expires_at=%d (%s)\n",
 				tokenResp.ExpiresIn, expiresAt, time.Unix(expiresAt, 0).Format("2006-01-02 15:04:05"))
 			return &AntigravityTokenInfo{
-				AccessToken:  tokenResp.AccessToken,
-				RefreshToken: tokenResp.RefreshToken,
-				ExpiresIn:    tokenResp.ExpiresIn,
-				ExpiresAt:    expiresAt,
-				TokenType:    tokenResp.TokenType,
+				AccessToken:     tokenResp.AccessToken,
+				RefreshToken:    tokenResp.RefreshToken,
+				ExpiresIn:       tokenResp.ExpiresIn,
+				ExpiresAt:       expiresAt,
+				TokenType:       tokenResp.TokenType,
+				FingerprintSeed: seed,
 			}, nil
 		}
 
@@ -269,14 +290,16 @@ func (s *AntigravityOAuthService) validateRefreshToken(ctx context.Context, refr
 }
 
 func (s *AntigravityOAuthService) validateRefreshTokenViaProxy(ctx context.Context, refreshToken, proxyURL string, resolvedProxyID *int64, applyPrivacy bool) (*AntigravityTokenInfo, error) {
-	tokenInfo, err := s.RefreshToken(ctx, refreshToken, proxyURL)
+	seed := antigravitySeedFromRefreshToken(refreshToken)
+	tokenInfo, err := s.refreshTokenWithSeed(ctx, refreshToken, proxyURL, seed)
 	if err != nil {
 		return nil, antigravityValidationError(err)
 	}
 	tokenInfo.ProxyID = resolvedProxyID
+	tokenInfo.FingerprintSeed = seed
 
 	// 获取用户信息（email）
-	client, err := antigravity.NewClient(proxyURL)
+	client, err := newAntigravityClient(proxyURL, seed)
 	if err != nil {
 		return nil, fmt.Errorf("create antigravity client failed: %w", err)
 	}
@@ -288,7 +311,7 @@ func (s *AntigravityOAuthService) validateRefreshTokenViaProxy(ctx context.Conte
 	}
 
 	// 获取 project_id + plan_type（容错，失败不阻塞）
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3, seed)
 	if loadErr != nil {
 		fmt.Println("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）")
 		tokenInfo.ProjectIDMissing = true
@@ -301,7 +324,7 @@ func (s *AntigravityOAuthService) validateRefreshTokenViaProxy(ctx context.Conte
 	}
 
 	if applyPrivacy {
-		tokenInfo.PrivacyMode = setAntigravityPrivacy(ctx, tokenInfo.AccessToken, tokenInfo.ProjectID, proxyURL)
+		tokenInfo.PrivacyMode = setAntigravityPrivacy(ctx, tokenInfo.AccessToken, tokenInfo.ProjectID, proxyURL, seed)
 	}
 	return tokenInfo, nil
 }
@@ -356,10 +379,12 @@ func (s *AntigravityOAuthService) RefreshAccountToken(ctx context.Context, accou
 		}
 	}
 
-	tokenInfo, err := s.RefreshToken(ctx, refreshToken, proxyURL)
+	seed := account.AntigravityFingerprintSeed()
+	tokenInfo, err := s.refreshTokenWithSeed(ctx, refreshToken, proxyURL, seed)
 	if err != nil {
 		return nil, err
 	}
+	tokenInfo.FingerprintSeed = seed
 
 	// 保留原有的 email
 	existingEmail := strings.TrimSpace(account.GetCredential("email"))
@@ -369,7 +394,7 @@ func (s *AntigravityOAuthService) RefreshAccountToken(ctx context.Context, accou
 
 	// 每次刷新都调用 LoadCodeAssist 获取 project_id + plan_type，失败时重试
 	existingProjectID := strings.TrimSpace(account.GetCredential("project_id"))
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3, seed)
 
 	if loadErr != nil {
 		tokenInfo.ProjectID = existingProjectID
@@ -397,7 +422,7 @@ type loadCodeAssistResult struct {
 }
 
 // loadProjectIDWithRetry 带重试机制获取 project_id，同时从响应中提取 plan_type。
-func (s *AntigravityOAuthService) loadProjectIDWithRetry(ctx context.Context, accessToken, proxyURL string, maxRetries int) (*loadCodeAssistResult, error) {
+func (s *AntigravityOAuthService) loadProjectIDWithRetry(ctx context.Context, accessToken, proxyURL string, maxRetries int, seed int64) (*loadCodeAssistResult, error) {
 	var lastErr error
 	var lastSubscription *AntigravitySubscriptionResult
 
@@ -410,7 +435,7 @@ func (s *AntigravityOAuthService) loadProjectIDWithRetry(ctx context.Context, ac
 			time.Sleep(backoff)
 		}
 
-		client, err := antigravity.NewClient(proxyURL)
+		client, err := newAntigravityClient(proxyURL, seed)
 		if err != nil {
 			return nil, fmt.Errorf("create antigravity client failed: %w", err)
 		}
@@ -511,7 +536,7 @@ func (s *AntigravityOAuthService) FillProjectID(ctx context.Context, account *Ac
 			proxyURL = proxy.URL()
 		}
 	}
-	result, err := s.loadProjectIDWithRetry(ctx, accessToken, proxyURL, 3)
+	result, err := s.loadProjectIDWithRetry(ctx, accessToken, proxyURL, 3, account.AntigravityFingerprintSeed())
 	if result != nil {
 		return result.ProjectID, err
 	}

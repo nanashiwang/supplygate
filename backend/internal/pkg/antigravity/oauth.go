@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -82,14 +83,63 @@ func clientVersion() string {
 	return defaultUserAgentVersion
 }
 
-// GetUserAgent 返回当前配置的 User-Agent
-func GetUserAgent() string {
+// ClientIdentity 描述一个 Antigravity 账号稳定使用的客户端元数据。
+// 版本号与构建号必须保持官方已知组合；平台字段可以在已支持的桌面平台之间
+// 按账号种子稳定分散，避免所有账号呈现相同的客户端元数据。
+type ClientIdentity struct {
+	OS   string
+	Arch string
+	Seed int64
+}
+
+var clientIdentityVariants = []struct {
+	OS   string
+	Arch string
+}{
+	{OS: "darwin", Arch: "arm64"},
+	{OS: "darwin", Arch: "amd64"},
+	{OS: "windows", Arch: "amd64"},
+	{OS: "linux", Arch: "amd64"},
+	{OS: "linux", Arch: "arm64"},
+}
+
+// ClientIdentityForSeed 根据稳定的账号种子返回账号专属客户端元数据。
+// 相同 seed 永远得到相同结果；seed 为 0 时返回空身份，使用进程平台默认值。
+func ClientIdentityForSeed(seed int64) ClientIdentity {
+	if seed == 0 {
+		return ClientIdentity{}
+	}
+	digest := sha256.Sum256([]byte(fmt.Sprintf("antigravity-client-identity:v1:%d", seed)))
+	index := binary.BigEndian.Uint64(digest[:8]) % uint64(len(clientIdentityVariants))
+	variant := clientIdentityVariants[index]
+	return ClientIdentity{OS: variant.OS, Arch: variant.Arch, Seed: seed}
+}
+
+// UserAgent 返回该身份对应的 Hub User-Agent。
+// 未设置平台字段时回退到当前进程的 GOOS/GOARCH（历史默认值）。
+func (c ClientIdentity) UserAgent() string {
+	osName, arch := strings.TrimSpace(c.OS), strings.TrimSpace(c.Arch)
+	if osName == "" {
+		osName = runtime.GOOS
+	}
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return buildUserAgent(osName, arch)
+}
+
+func buildUserAgent(osName, arch string) string {
 	version := clientVersion()
-	metadata := fmt.Sprintf("aidev_client; os_type=%s; arch=%s", runtime.GOOS, runtime.GOARCH)
+	metadata := fmt.Sprintf("aidev_client; os_type=%s; arch=%s", osName, arch)
 	if version == defaultUserAgentVersion {
 		metadata += "; cl=" + defaultUserAgentBuildCL
 	}
 	return fmt.Sprintf("antigravity/hub/%s (%s)", version, metadata)
+}
+
+// GetUserAgent 返回当前配置的 User-Agent
+func GetUserAgent() string {
+	return ClientIdentity{}.UserAgent()
 }
 
 func getClientSecret() (string, error) {

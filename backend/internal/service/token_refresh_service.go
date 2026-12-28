@@ -502,7 +502,7 @@ func (s *TokenRefreshService) ensureAntigravityPrivacy(ctx context.Context, acco
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL, account.AntigravityFingerprintSeed())
 	if mode == "" {
 		return
 	}

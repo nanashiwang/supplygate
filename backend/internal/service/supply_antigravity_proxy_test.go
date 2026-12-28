@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -22,6 +23,10 @@ type antigravityProxyUpstream struct {
 	target, proxy, model string
 	status, calls        int
 	body                 string
+}
+
+func (s *antigravityProxyUpstream) DoWithTLS(r *http.Request, proxy string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return s.Do(r, proxy, accountID, concurrency)
 }
 
 func (s *antigravityProxyUpstream) Do(r *http.Request, proxy string, _ int64, _ int) (*http.Response, error) {

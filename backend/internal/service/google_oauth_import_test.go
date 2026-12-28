@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/stretchr/testify/require"
@@ -118,9 +119,14 @@ func (privacyTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestAntigravityCreateSinglePrivacyWrite(t *testing.T) {
-	old := http.DefaultTransport
-	http.DefaultTransport = privacyTestTransport{}
-	defer func() { http.DefaultTransport = old }()
+	oldFactory := antigravityClientFactory
+	antigravityClientFactory = func(_ string, seed int64) (*antigravity.Client, error) {
+		return antigravity.NewClientWithHTTPClient(
+			&http.Client{Transport: privacyTestTransport{}},
+			antigravity.ClientIdentityForSeed(seed),
+		), nil
+	}
+	defer func() { antigravityClientFactory = oldFactory }()
 	synctest.Test(t, func(t *testing.T) {
 		repo := &privacyTestRepo{}
 		svc := &adminServiceImpl{accountRepo: repo}

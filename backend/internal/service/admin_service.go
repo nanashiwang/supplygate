@@ -2272,6 +2272,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Status:      StatusActive,
 		Schedulable: true,
 	}
+	ensureAntigravityFingerprintSeed(account)
 	// 预计算固定时间重置的下次重置时间
 	if account.Extra != nil {
 		if err := ValidateQuotaResetConfig(account.Extra); err != nil {
@@ -3768,7 +3769,7 @@ func (s *adminServiceImpl) EnsureAntigravityPrivacy(ctx context.Context, account
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL, account.AntigravityFingerprintSeed())
 	if mode == "" {
 		return ""
 	}
@@ -3801,7 +3802,7 @@ func (s *adminServiceImpl) ForceAntigravityPrivacy(ctx context.Context, account 
 		}
 	}
 
-	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
+	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL, account.AntigravityFingerprintSeed())
 	if mode == "" {
 		return ""
 	}

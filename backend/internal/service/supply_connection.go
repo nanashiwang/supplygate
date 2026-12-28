@@ -192,6 +192,18 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 		if t.Tokens.PrivacyMode != "" {
 			input.Extra["privacy_mode"] = t.Tokens.PrivacyMode
 		}
+		seed := parseAntigravityFingerprintSeed(t.Tokens.FingerprintSeed)
+		if seed == 0 {
+			seed = antigravitySeedFromRefreshToken(t.Tokens.Refresh)
+		}
+		if input.existingAccount != nil {
+			// Renewals keep the identity the account has always used, event if
+			// the supplier pasted a rotated refresh token.
+			if existingSeed := input.existingAccount.AntigravityFingerprintSeed(); existingSeed != 0 {
+				seed = existingSeed
+			}
+		}
+		input.Extra = setAntigravityFingerprintSeed(input.Extra, seed)
 		return nil
 	default:
 		return supplierAccountInvalid("请通过对应的订阅授权入口提交账号")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -239,16 +240,21 @@ func (a *supplyAntigravity) issueGrant(ctx context.Context, userID int64, channe
 	if err != nil {
 		return nil, errSupplyOAuthStore
 	}
+	seed := tokenInfo.FingerprintSeed
+	if seed <= 0 {
+		seed = antigravitySeedFromRefreshToken(refresh)
+	}
 	tokens := supplyOAuthTokens{
-		OAuthType:   "antigravity",
-		Access:      tokenInfo.AccessToken,
-		Refresh:     refresh,
-		ExpiresAt:   tokenInfo.ExpiresAt,
-		Project:     strings.TrimSpace(tokenInfo.ProjectID),
-		Email:       strings.TrimSpace(tokenInfo.Email),
-		PlanType:    strings.TrimSpace(tokenInfo.PlanType),
-		TokenType:   strings.TrimSpace(tokenInfo.TokenType),
-		PrivacyMode: strings.TrimSpace(tokenInfo.PrivacyMode),
+		OAuthType:       "antigravity",
+		Access:          tokenInfo.AccessToken,
+		Refresh:         refresh,
+		ExpiresAt:       tokenInfo.ExpiresAt,
+		Project:         strings.TrimSpace(tokenInfo.ProjectID),
+		Email:           strings.TrimSpace(tokenInfo.Email),
+		PlanType:        strings.TrimSpace(tokenInfo.PlanType),
+		TokenType:       strings.TrimSpace(tokenInfo.TokenType),
+		PrivacyMode:     strings.TrimSpace(tokenInfo.PrivacyMode),
+		FingerprintSeed: strconv.FormatInt(seed, 10),
 	}
 	ttl := min(supplyOAuthGrantTTL, time.Until(time.Unix(tokens.ExpiresAt-60, 0)))
 	if ttl <= 0 {
