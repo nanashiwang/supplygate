@@ -24,6 +24,7 @@ export interface AntigravityExchangeCodeRequest {
 }
 
 export interface AntigravityTokenInfo {
+  proxy_id?: number
   access_token?: string
   refresh_token?: string
   token_type?: string

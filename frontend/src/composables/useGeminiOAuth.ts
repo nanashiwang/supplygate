@@ -75,7 +75,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
       state.value = response.state
       return true
     } catch (err: any) {
-      error.value = err.response?.data?.detail || t('admin.accounts.oauth.gemini.failedToGenerateUrl')
+      error.value = err.message || err.response?.data?.detail || t('admin.accounts.oauth.gemini.failedToGenerateUrl')
       appStore.showError(error.value)
       return false
     } finally {
@@ -118,7 +118,7 @@ export function useGeminiOAuth(options: GeminiOAuthOptions = {}) {
     } catch (err: any) {
       // Check for specific missing project_id error
       const errorMessage = err.message || err.response?.data?.message || ''
-      if (errorMessage.includes('missing project_id')) {
+      if (errorMessage.includes('missing project_id') || errorMessage.includes('require a project_id')) {
         error.value = t('admin.accounts.oauth.gemini.missingProjectId')
       } else {
         error.value = errorMessage || t('admin.accounts.oauth.gemini.failedToExchangeCode')

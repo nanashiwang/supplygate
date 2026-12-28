@@ -14,7 +14,7 @@
           <label class="mb-2 block text-sm font-medium text-blue-800 dark:text-blue-300">
             {{ methodLabel }}
           </label>
-          <div class="flex flex-wrap gap-4">
+          <fieldset class="flex flex-wrap gap-4" :disabled="loading">
             <label class="flex cursor-pointer items-center gap-2">
               <input
                 v-model="inputMethod"
@@ -92,7 +92,7 @@
                 t('admin.accounts.oauth.openai.codexSessionAuth')
               }}</span>
             </label>
-          </div>
+          </fieldset>
         </div>
 
         <!-- Refresh Token Input (OpenAI / Antigravity / Mobile RT) -->
@@ -120,6 +120,7 @@
               </label>
               <textarea
                 v-model="refreshTokenInput"
+                :disabled="loading"
                 rows="3"
                 class="input w-full resize-y font-mono text-sm"
                 :placeholder="t(getOAuthKey('refreshTokenPlaceholder'))"
@@ -744,10 +745,8 @@ const parsedKeyCount = computed(() => {
 
 // Computed: count of refresh tokens entered
 const parsedRefreshTokenCount = computed(() => {
-  return refreshTokenInput.value
-    .split('\n')
-    .map((rt) => rt.trim())
-    .filter((rt) => rt).length
+  const rows = refreshTokenInput.value.split('\n').map(rt => rt.trim()).filter(Boolean)
+  return props.platform === 'antigravity' ? new Set(rows).size : rows.length
 })
 
 const parsedCodexSessionCount = computed(() => {
@@ -771,6 +770,7 @@ watch(authCodeInput, (newVal) => {
   if (props.platform !== 'openai' && props.platform !== 'gemini' && props.platform !== 'antigravity') return
 
   const trimmed = newVal.trim()
+  if (!trimmed) oauthState.value = ''
   // Check if it looks like a URL with code parameter
   if (trimmed.includes('?') && trimmed.includes('code=')) {
     try {
@@ -778,9 +778,7 @@ watch(authCodeInput, (newVal) => {
       const url = new URL(trimmed)
       const code = url.searchParams.get('code')
       const stateParam = url.searchParams.get('state')
-      if ((props.platform === 'openai' || props.platform === 'gemini' || props.platform === 'antigravity') && stateParam) {
-        oauthState.value = stateParam
-      }
+      oauthState.value = stateParam || ''
       if (code && code !== trimmed) {
         // Replace the input with just the code
         authCodeInput.value = code
@@ -789,9 +787,7 @@ watch(authCodeInput, (newVal) => {
       // If URL parsing fails, try regex extraction
       const match = trimmed.match(/[?&]code=([^&]+)/)
       const stateMatch = trimmed.match(/[?&]state=([^&]+)/)
-      if ((props.platform === 'openai' || props.platform === 'gemini' || props.platform === 'antigravity') && stateMatch && stateMatch[1]) {
-        oauthState.value = stateMatch[1]
-      }
+      oauthState.value = stateMatch?.[1] || ''
       if (match && match[1] && match[1] !== trimmed) {
         authCodeInput.value = match[1]
       }
@@ -812,6 +808,7 @@ const handleCopyUrl = () => {
 
 const handleRegenerate = () => {
   authCodeInput.value = ''
+  oauthState.value = ''
   emit('generate-url')
 }
 
@@ -826,7 +823,7 @@ const handleValidateRefreshToken = () => {
     if (inputMethod.value === 'mobile_refresh_token') {
       emit('validate-mobile-refresh-token', refreshTokenInput.value.trim())
     } else {
-      emit('validate-refresh-token', refreshTokenInput.value.trim())
+      emit('validate-refresh-token', refreshTokenInput.value)
     }
   }
 }
@@ -844,6 +841,7 @@ defineExpose({
   projectId,
   sessionKey: sessionKeyInput,
   refreshToken: refreshTokenInput,
+  setRefreshTokens: (tokens: string[]) => { refreshTokenInput.value = tokens.join('\n') },
   sessionToken: sessionTokenInput,
   codexSession: codexSessionInput,
   inputMethod,

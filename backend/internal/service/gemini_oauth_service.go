@@ -52,6 +52,7 @@ const (
 type GeminiOAuthService struct {
 	sessionStore *geminicli.SessionStore
 	proxyRepo    ProxyRepository
+	proxyPool    *SystemProxyPool
 	oauthClient  GeminiOAuthClient
 	codeAssist   GeminiCliCodeAssistClient
 	driveClient  geminicli.DriveClient
@@ -73,6 +74,7 @@ func NewGeminiOAuthService(
 	return &GeminiOAuthService{
 		sessionStore: geminicli.NewSessionStore(),
 		proxyRepo:    proxyRepo,
+		proxyPool:    NewSystemProxyPool(proxyRepo, nil),
 		oauthClient:  oauthClient,
 		codeAssist:   codeAssist,
 		driveClient:  driveClient,
@@ -117,12 +119,11 @@ func (s *GeminiOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, proxyID)
 		if err != nil {
-			if *proxyID == ProxyIDAuto {
-				return nil, err
-			}
-		} else if proxy != nil {
+			return nil, err
+		}
+		if proxy != nil {
 			proxyURL = proxy.URL()
 			if *proxyID == ProxyIDAuto {
 				pid := proxy.ID
@@ -455,7 +456,6 @@ func (s *GeminiOAuthService) RefreshAccountGoogleOneTier(
 
 func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExchangeCodeInput) (*GeminiTokenInfo, error) {
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] ========== ExchangeCode START ==========")
-	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] SessionID: %s", input.SessionID)
 
 	session, ok := s.sessionStore.Get(input.SessionID)
 	if !ok {
@@ -469,16 +469,16 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
-		if err == nil {
-			if proxy != nil {
-				proxyURL = proxy.URL()
-			} else if *input.ProxyID == ProxyIDClear {
-				proxyURL = ""
-			}
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, input.ProxyID)
+		if err != nil {
+			return nil, err
+		}
+		if proxy != nil {
+			proxyURL = proxy.URL()
+		} else if *input.ProxyID == ProxyIDClear {
+			proxyURL = ""
 		}
 	}
-	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] ProxyURL: %s", proxyURL)
 
 	redirectURI := session.RedirectURI
 
@@ -513,7 +513,7 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 
 	tokenResp, err := s.oauthClient.ExchangeCode(ctx, oauthType, input.Code, session.CodeVerifier, redirectURI, proxyURL)
 	if err != nil {
-		logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] ERROR: Failed to exchange code: %v", err)
+		logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] ERROR: token exchange failed")
 		return nil, fmt.Errorf("failed to exchange code: %w", err)
 	}
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] Token exchange successful")
@@ -544,7 +544,7 @@ func (s *GeminiOAuthService) ExchangeCode(ctx context.Context, input *GeminiExch
 	logger.LegacyPrintf("service.gemini_oauth", "[GeminiOAuth] OAuth Type: %s", oauthType)
 
 	// 对于 code_assist 模式，project_id 是必需的，需要调用 Code Assist API
-	// 对于 google_one 模式，使用个人 Google 账号，不需要 project_id，配额由 Google 网关自动识别
+	// Google One 优先使用手工填写的项目，未填写时自动探测。
 	// 对于 ai_studio 模式，project_id 是可选的（不影响使用 AI Studio API）
 	switch oauthType {
 	case "code_assist":

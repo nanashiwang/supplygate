@@ -270,6 +270,7 @@ type CreateAccountInput struct {
 	Credentials        map[string]any
 	Extra              map[string]any
 	ProxyID            *int64
+	ProxyAutoSelected  bool // OAuth 已选定自动代理，保存前仍需复核健康及容量
 	Concurrency        int
 	Priority           int
 	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
@@ -534,6 +535,7 @@ type adminServiceImpl struct {
 	defaultSubAssigner   DefaultSubscriptionAssigner
 	userSubRepo          UserSubscriptionRepository
 	privacyClientFactory PrivacyClientFactory
+	oauthBindingMu       sync.Mutex
 	systemProxyPoolMu    sync.Mutex
 	systemProxyPool      *SystemProxyPool
 }
@@ -2309,7 +2311,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		}
 		account.LoadFactor = input.LoadFactor
 	}
-	if err := s.accountRepo.Create(ctx, account); err != nil {
+	if err := s.createAccountWithProxy(ctx, account, input.ProxyAutoSelected); err != nil {
 		return nil, err
 	}
 
@@ -2320,32 +2322,38 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		}
 	}
 
-	// OAuth 账号：创建后异步设置隐私。
-	// 使用 Ensure（幂等）而非 Force：新建账号 Extra 为空时效果相同，但更安全。
-	if account.Type == AccountTypeOAuth {
-		switch account.Platform {
-		case PlatformOpenAI:
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						slog.Error("create_account_openai_privacy_panic", "account_id", account.ID, "recover", r)
-					}
-				}()
-				s.EnsureOpenAIPrivacy(context.Background(), account)
+	// Antigravity 由建号处理器统一设置隐私，避免并发修改正在返回的账号。
+	if account.Type == AccountTypeOAuth && account.Platform == PlatformOpenAI {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("create_account_openai_privacy_panic", "account_id", account.ID, "recover", r)
+				}
 			}()
-		case PlatformAntigravity:
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						slog.Error("create_account_antigravity_privacy_panic", "account_id", account.ID, "recover", r)
-					}
-				}()
-				s.EnsureAntigravityPrivacy(context.Background(), account)
-			}()
-		}
+			s.EnsureOpenAIPrivacy(context.Background(), account)
+		}()
 	}
 
 	return account, nil
+}
+
+// Keep the verified exit IP. A manual override may exceed the cap, an automatic selection may not.
+func (s *adminServiceImpl) createAccountWithProxy(ctx context.Context, account *Account, autoSelected bool) error {
+	if autoSelected {
+		s.oauthBindingMu.Lock()
+		defer s.oauthBindingMu.Unlock()
+		if account.ProxyID == nil {
+			return newNoAvailableSystemProxyError()
+		}
+		_, ok, err := s.getSystemProxyPool().IsHealthySystemProxyWithCapacity(ctx, *account.ProxyID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return newNoAvailableSystemProxyError()
+		}
+	}
+	return s.accountRepo.Create(ctx, account)
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {

@@ -8,17 +8,20 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 type AntigravityOAuthService struct {
 	sessionStore *antigravity.SessionStore
 	proxyRepo    ProxyRepository
+	proxyPool    *SystemProxyPool
 }
 
 func NewAntigravityOAuthService(proxyRepo ProxyRepository) *AntigravityOAuthService {
 	return &AntigravityOAuthService{
 		sessionStore: antigravity.NewSessionStore(),
 		proxyRepo:    proxyRepo,
+		proxyPool:    NewSystemProxyPool(proxyRepo, nil),
 	}
 }
 
@@ -50,12 +53,11 @@ func (s *AntigravityOAuthService) GenerateAuthURL(ctx context.Context, proxyID *
 	var proxyURL string
 	var resolvedProxyID *int64
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, proxyID)
 		if err != nil {
-			if *proxyID == ProxyIDAuto {
-				return nil, err
-			}
-		} else if proxy != nil {
+			return nil, err
+		}
+		if proxy != nil {
 			proxyURL = proxy.URL()
 			if *proxyID == ProxyIDAuto {
 				pid := proxy.ID
@@ -103,6 +105,7 @@ type AntigravityTokenInfo struct {
 	ProjectIDMissing bool   `json:"-"`
 	PlanType         string `json:"-"`
 	PrivacyMode      string `json:"-"`
+	ProxyID          *int64 `json:"proxy_id,omitempty"`
 }
 
 // ExchangeCode 用 authorization code 交换 token
@@ -119,13 +122,14 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 	// 确定代理 URL
 	proxyURL := session.ProxyURL
 	if input.ProxyID != nil && *input.ProxyID != ProxyIDAuto {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, input.ProxyID)
-		if err == nil {
-			if proxy != nil {
-				proxyURL = proxy.URL()
-			} else if *input.ProxyID == ProxyIDClear {
-				proxyURL = ""
-			}
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, input.ProxyID)
+		if err != nil {
+			return nil, err
+		}
+		if proxy != nil {
+			proxyURL = proxy.URL()
+		} else if *input.ProxyID == ProxyIDClear {
+			proxyURL = ""
 		}
 	}
 
@@ -175,9 +179,6 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 		}
 	}
 
-	// 令牌刚获取，立即设置隐私（不依赖后续账号创建流程）
-	result.PrivacyMode = setAntigravityPrivacy(ctx, result.AccessToken, result.ProjectID, proxyURL)
-
 	return result, nil
 }
 
@@ -200,6 +201,9 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 		}
 		tokenResp, err := client.RefreshToken(ctx, refreshToken)
 		if err == nil {
+			if strings.TrimSpace(tokenResp.AccessToken) == "" {
+				return nil, fmt.Errorf("missing access token in refresh response")
+			}
 			now := time.Now()
 			expiresAt := now.Unix() + tokenResp.ExpiresIn - 300
 			fmt.Printf("[AntigravityOAuth] Token refreshed: expires_in=%d, expires_at=%d (%s)\n",
@@ -213,7 +217,7 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 			}, nil
 		}
 
-		if isNonRetryableAntigravityOAuthError(err) {
+		if isNonRetryableAntigravityOAuthError(err) || infraerrors.IsBadRequest(err) {
 			return nil, err
 		}
 		// 代理连接错误（TCP 超时、连接拒绝、DNS 失败）不重试，立即返回
@@ -228,23 +232,39 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 
 // ValidateRefreshToken 用 refresh token 验证并获取完整的 token 信息（含 email 和 project_id）
 func (s *AntigravityOAuthService) ValidateRefreshToken(ctx context.Context, refreshToken string, proxyID *int64) (*AntigravityTokenInfo, error) {
+	return s.validateRefreshToken(ctx, refreshToken, proxyID, true)
+}
+
+// ValidateRefreshTokenForImport defers setting privacy until the account is saved.
+func (s *AntigravityOAuthService) ValidateRefreshTokenForImport(ctx context.Context, refreshToken string, proxyID *int64) (*AntigravityTokenInfo, error) {
+	return s.validateRefreshToken(ctx, refreshToken, proxyID, false)
+}
+
+func (s *AntigravityOAuthService) validateRefreshToken(ctx context.Context, refreshToken string, proxyID *int64, applyPrivacy bool) (*AntigravityTokenInfo, error) {
+	refreshToken = strings.TrimSpace(refreshToken)
+	if refreshToken == "" {
+		return nil, infraerrors.BadRequest("ANTIGRAVITY_INVALID_RT", "请填写 Refresh Token")
+	}
+	var resolvedProxyID *int64
 	var proxyURL string
 	if proxyID != nil {
-		proxy, err := resolveOAuthProxy(ctx, s.proxyRepo, proxyID)
+		proxy, err := s.proxyPool.resolveOAuthProxy(ctx, proxyID)
 		if err != nil {
-			if *proxyID == ProxyIDAuto {
-				return nil, err
-			}
-		} else if proxy != nil {
+			return nil, err
+		}
+		if proxy != nil {
 			proxyURL = proxy.URL()
+			if *proxyID == ProxyIDAuto {
+				resolvedProxyID = &proxy.ID
+			}
 		}
 	}
 
-	// 刷新 token
 	tokenInfo, err := s.RefreshToken(ctx, refreshToken, proxyURL)
 	if err != nil {
-		return nil, err
+		return nil, antigravityValidationError(err)
 	}
+	tokenInfo.ProxyID = resolvedProxyID
 
 	// 获取用户信息（email）
 	client, err := antigravity.NewClient(proxyURL)
@@ -271,10 +291,25 @@ func (s *AntigravityOAuthService) ValidateRefreshToken(ctx context.Context, refr
 		}
 	}
 
-	// 令牌刚获取，立即设置隐私
-	tokenInfo.PrivacyMode = setAntigravityPrivacy(ctx, tokenInfo.AccessToken, tokenInfo.ProjectID, proxyURL)
-
+	if applyPrivacy {
+		tokenInfo.PrivacyMode = setAntigravityPrivacy(ctx, tokenInfo.AccessToken, tokenInfo.ProjectID, proxyURL)
+	}
 	return tokenInfo, nil
+}
+
+// Return only actionable, safe messages. Upstream bodies may contain private data.
+func antigravityValidationError(err error) error {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "access_denied"):
+		return infraerrors.BadRequest("ANTIGRAVITY_INVALID_RT", "Refresh Token 无效、已过期或已被撤销，请重新授权")
+	case strings.Contains(msg, "invalid_client"), strings.Contains(msg, "unauthorized_client"), infraerrors.Reason(err) == "ANTIGRAVITY_OAUTH_CLIENT_SECRET_MISSING":
+		return infraerrors.BadRequest("ANTIGRAVITY_OAUTH_CONFIG", "请检查 Antigravity OAuth 客户端配置")
+	case antigravity.IsConnectionError(err):
+		return infraerrors.ServiceUnavailable("ANTIGRAVITY_CONNECTION_FAILED", "无法连接授权服务，请检查代理或网络")
+	default:
+		return infraerrors.ServiceUnavailable("ANTIGRAVITY_UPSTREAM_ERROR", "上游授权服务暂时不可用，请稍后重试")
+	}
 }
 
 func isNonRetryableAntigravityOAuthError(err error) bool {

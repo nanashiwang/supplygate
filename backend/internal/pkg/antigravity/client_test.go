@@ -1059,6 +1059,9 @@ func TestClient_RefreshToken_Success_RealCall(t *testing.T) {
 	if tokenResp.AccessToken != "refreshed-access-token" {
 		t.Errorf("AccessToken 不匹配: got %s, want refreshed-access-token", tokenResp.AccessToken)
 	}
+	if tokenResp.RefreshToken != "my-refresh-token" {
+		t.Fatal("刷新响应未轮换令牌时应保留原令牌")
+	}
 	if tokenResp.ExpiresIn != 3600 {
 		t.Errorf("ExpiresIn 不匹配: got %d, want 3600", tokenResp.ExpiresIn)
 	}

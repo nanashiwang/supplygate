@@ -401,6 +401,10 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*TokenR
 		return nil, fmt.Errorf("token 解析失败: %w", err)
 	}
 
+	// Google can omit refresh_token when the current token remains valid.
+	if strings.TrimSpace(tokenResp.RefreshToken) == "" {
+		tokenResp.RefreshToken = refreshToken
+	}
 	return &tokenResp, nil
 }
 

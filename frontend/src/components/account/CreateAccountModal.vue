@@ -2815,7 +2815,7 @@
         :show-access-token-option="false"
         :show-codex-session-import-option="form.platform === 'openai'"
         :platform="form.platform"
-        :show-project-id="geminiOAuthType === 'code_assist'"
+        :show-project-id="geminiOAuthType !== 'ai_studio'"
         @generate-url="handleGenerateUrl"
         @cookie-auth="handleCookieAuth"
         @validate-refresh-token="handleValidateRefreshToken"
@@ -2870,7 +2870,7 @@
         </button>
       </div>
       <div v-else class="flex justify-between gap-3">
-        <button type="button" class="btn btn-secondary" @click="goBackToBasicInfo">
+        <button type="button" class="btn btn-secondary" :disabled="currentOAuthLoading" @click="goBackToBasicInfo">
           {{ t('common.back') }}
         </button>
         <button
@@ -3210,6 +3210,7 @@ interface OAuthFlowExposed {
   projectId: string
   sessionKey: string
   refreshToken: string
+  setRefreshTokens: (tokens: string[]) => void
   sessionToken: string
   codexSession: string
   inputMethod: AuthInputMethod
@@ -3299,10 +3300,12 @@ const currentSessionId = computed(() => {
   return oauth.sessionId.value
 })
 
+const importingAntigravity = ref(false)
 const currentOAuthLoading = computed(() => {
+  if (submitting.value) return true
   if (form.platform === 'openai') return openaiOAuth.loading.value
   if (form.platform === 'gemini') return geminiOAuth.loading.value
-  if (form.platform === 'antigravity') return antigravityOAuth.loading.value
+  if (form.platform === 'antigravity') return importingAntigravity.value || antigravityOAuth.loading.value
   return oauth.loading.value
 })
 
@@ -3619,6 +3622,7 @@ const expiresAtInput = computed({
 })
 
 const canExchangeCode = computed(() => {
+  if (currentOAuthLoading.value) return false
   const authCode = oauthFlowRef.value?.authCode || ''
   if (form.platform === 'openai') {
     return authCode.trim() && openaiOAuth.sessionId.value && !openaiOAuth.loading.value
@@ -3658,7 +3662,7 @@ watch(
       if (!isSupplierMode.value && form.platform === 'antigravity') {
         antigravityModelRestrictionMode.value = 'mapping'
         fetchAntigravityDefaultMappings().then(mappings => {
-          antigravityModelMappings.value = [...mappings]
+          antigravityModelMappings.value = mappings.map(mapping => ({ ...mapping }))
         })
         antigravityWhitelistModels.value = []
       } else {
@@ -3756,7 +3760,7 @@ watch(
       antigravityModelRestrictionMode.value = 'mapping'
       if (!isSupplierMode.value) {
         fetchAntigravityDefaultMappings().then(mappings => {
-          antigravityModelMappings.value = [...mappings]
+          antigravityModelMappings.value = mappings.map(mapping => ({ ...mapping }))
         })
       }
       antigravityWhitelistModels.value = []
@@ -4305,7 +4309,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
   }
 }
 
-const createAccountRequest = async (payload: CreateAccountRequest) => {
+const createAccountRequest = async (payload: CreateAccountRequest, idempotencyKey?: string) => {
   const requestPayload = stripSupplierRestrictedAccountFields(payload)
   if (isEditing.value && props.initialAccount?.id && props.updateAccount) {
     await props.updateAccount(props.initialAccount.id, requestPayload)
@@ -4315,7 +4319,7 @@ const createAccountRequest = async (payload: CreateAccountRequest) => {
     await props.createAccount(requestPayload)
     return
   }
-  await adminAPI.accounts.create(withAntigravityConfirmFlag(requestPayload))
+  await adminAPI.accounts.create(withAntigravityConfirmFlag(requestPayload), idempotencyKey)
 }
 
 const anthropicExchangeEndpoint = () => {
@@ -4342,6 +4346,7 @@ const anthropicCookieAuthEndpoint = () => {
 
 // Methods
 const resetForm = () => {
+  clearAntigravityImport()
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -4512,6 +4517,8 @@ const applyInitialAccount = (account: Account) => {
 }
 
 const handleClose = () => {
+  if (importingAntigravity.value) return
+  clearAntigravityImport()
   antigravityMixedChannelConfirmed.value = false
   clearMixedChannelDialog()
   emit('close')
@@ -4867,6 +4874,8 @@ const handleSubmit = async () => {
 }
 
 const goBackToBasicInfo = () => {
+  if (importingAntigravity.value) return
+  pendingAntigravityRows.clear()
   step.value = 1
   oauth.resetState()
   openaiOAuth.resetState()
@@ -4974,6 +4983,8 @@ const createAccountAndFinish = async (
     credentials,
     extra: finalExtra,
     proxy_id: resolveOAuthCreateProxyID(activeOAuthResolvedProxyID),
+    proxy_auto_selected: (platform === 'gemini' || platform === 'antigravity') &&
+      form.proxy_id === PROXY_ID_AUTO && activeOAuthResolvedProxyID ? true : undefined,
     concurrency: form.concurrency,
     load_factor: form.load_factor ?? undefined,
     priority: form.priority,
@@ -5293,94 +5304,114 @@ const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt)
 // 手动输入 Mobile RT
 const handleOpenAIValidateMobileRT = (rt: string) => handleOpenAIBatchRT(rt, OPENAI_MOBILE_RT_CLIENT_ID)
 
-// Antigravity 手动 RT 批量验证和创建
-const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
-  if (!refreshTokenInput.trim()) return
+// Both authorization methods must persist the same account options.
+const applyAntigravityOptions = (credentials: Record<string, unknown>) => {
+  applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
+  const mapping = buildModelMappingObject('mapping', [], antigravityModelMappings.value)
+  if (mapping) credentials.model_mapping = mapping
+}
 
-  // Parse multiple refresh tokens (one per line)
-  const refreshTokens = refreshTokenInput
-    .split('\n')
-    .map((rt) => rt.trim())
-    .filter((rt) => rt)
+interface AntigravityImportRow {
+  line: number
+  name: string
+  pending?: { payload: CreateAccountRequest; key: string }
+}
 
-  if (refreshTokens.length === 0) {
-    antigravityOAuth.error.value = t('admin.accounts.oauth.antigravity.pleaseEnterRefreshToken')
+// Only retain retries in this dialog. Never use a token as an idempotency key.
+const pendingAntigravityRows = new Map<string, AntigravityImportRow>()
+const importedAntigravityTokens = new Set<string>()
+const clearAntigravityImport = () => {
+  pendingAntigravityRows.clear()
+  importedAntigravityTokens.clear()
+}
+
+const handleAntigravityValidateRT = async (input: string) => {
+  if (importingAntigravity.value || !input.trim()) return
+  const lines = new Map<string, number>()
+  input.split('\n').forEach((line, index) => {
+    const token = line.trim()
+    if (token && !lines.has(token) && !importedAntigravityTokens.has(token)) {
+      lines.set(token, index + 1)
+    }
+  })
+  if (!lines.size) {
+    antigravityOAuth.error.value = t('admin.accounts.oauth.antigravity.alreadyImported')
     return
   }
 
-  antigravityOAuth.loading.value = true
-  antigravityOAuth.error.value = ''
-
-  let successCount = 0
-  let failedCount = 0
+  const options: Record<string, unknown> = {}
+  if (!applyTempUnschedConfig(options)) return
+  applyAntigravityOptions(options)
+  const failed = new Map<string, AntigravityImportRow>()
   const errors: string[] = []
-
+  importingAntigravity.value = true
+  antigravityOAuth.error.value = ''
   try {
-    for (let i = 0; i < refreshTokens.length; i++) {
+    for (const [token, line] of lines) {
+      const row: AntigravityImportRow = pendingAntigravityRows.get(token) || {
+        line,
+        name: lines.size > 1 ? `${form.name} #${line}` : form.name
+      }
+      let retryToken = token
       try {
-        const tokenInfo = await antigravityOAuth.validateRefreshToken(
-          refreshTokens[i],
-          supplierSafeProxyID()
-        )
-        if (!tokenInfo) {
-          failedCount++
-          errors.push(`#${i + 1}: ${antigravityOAuth.error.value || 'Validation failed'}`)
-          antigravityOAuth.error.value = ''
-          continue
+        // An uncertain network outcome must replay the exact request, including its original key.
+        if (!row.pending) {
+          const info = await antigravityOAuth.validateRefreshToken(token, supplierSafeProxyID())
+          if (!info) throw new Error(antigravityOAuth.error.value)
+          retryToken = info.refresh_token || token
+          const payload: CreateAccountRequest = {
+            name: row.name,
+            notes: form.notes,
+            platform: 'antigravity',
+            type: 'oauth',
+            credentials: { ...antigravityOAuth.buildCredentials(info), ...options },
+            extra: buildAntigravityExtra(),
+            proxy_id: resolveOAuthCreateProxyID(info.proxy_id),
+            proxy_auto_selected: form.proxy_id === PROXY_ID_AUTO && info.proxy_id ? true : undefined,
+            concurrency: form.concurrency,
+            load_factor: form.load_factor ?? undefined,
+            priority: form.priority,
+            rate_multiplier: form.rate_multiplier,
+            group_ids: [...form.group_ids],
+            expires_at: form.expires_at,
+            auto_pause_on_expired: autoPauseOnExpired.value
+          }
+          row.pending = {
+            payload: await ensureSupplierPretestPayload(payload),
+            key: Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
+          }
         }
-
-        const credentials = antigravityOAuth.buildCredentials(tokenInfo)
-        
-        // Generate account name with index for batch
-        const accountName = refreshTokens.length > 1 ? `${form.name} #${i + 1}` : form.name
-
-        // Note: Antigravity doesn't have buildExtraInfo, so we pass empty extra or rely on credentials
-        const createPayload = withAntigravityConfirmFlag({
-          name: accountName,
-          notes: form.notes,
-          platform: 'antigravity',
-          type: 'oauth',
-          credentials,
-          extra: {},
-          proxy_id: form.proxy_id,
-          concurrency: form.concurrency,
-          load_factor: form.load_factor ?? undefined,
-          priority: form.priority,
-          rate_multiplier: form.rate_multiplier,
-          group_ids: form.group_ids,
-          expires_at: form.expires_at,
-          auto_pause_on_expired: autoPauseOnExpired.value
-        })
-        await createAccountRequest(await ensureSupplierPretestPayload(createPayload))
-        successCount++
+        await createAccountRequest(row.pending.payload, row.pending.key)
+        importedAntigravityTokens.add(token)
+        importedAntigravityTokens.add(retryToken)
       } catch (error: any) {
-        failedCount++
-        const errMsg = error.response?.data?.detail || error.message || 'Unknown error'
-        errors.push(`#${i + 1}: ${errMsg}`)
+        // A definitive rejection (e.g. proxy filled) needs a fresh validation on retry.
+        if (error.status >= 400 && error.status < 500 && !error.reason?.startsWith('IDEMPOTENCY_')) {
+          delete row.pending
+        }
+        failed.set(retryToken, row)
+        errors.push(`#${row.line}: ${error.message || t('admin.accounts.failedToCreate')}`)
       }
     }
-
-    // Show results
-    if (successCount > 0 && failedCount === 0) {
-      appStore.showSuccess(
-        refreshTokens.length > 1
-          ? t('admin.accounts.oauth.batchSuccess', { count: successCount })
-          : t('admin.accounts.accountCreated')
-      )
-      emit('created')
-      handleClose()
-    } else if (successCount > 0 && failedCount > 0) {
-      appStore.showWarning(
-        t('admin.accounts.oauth.batchPartialSuccess', { success: successCount, failed: failedCount })
-      )
-      antigravityOAuth.error.value = errors.join('\n')
-      emit('created')
-    } else {
-      antigravityOAuth.error.value = errors.join('\n')
-      appStore.showError(t('admin.accounts.oauth.batchFailed'))
-    }
   } finally {
-    antigravityOAuth.loading.value = false
+    importingAntigravity.value = false
+  }
+
+  pendingAntigravityRows.clear()
+  failed.forEach((row, token) => pendingAntigravityRows.set(token, row))
+  oauthFlowRef.value?.setRefreshTokens([...failed.keys()])
+  antigravityOAuth.error.value = errors.join('\n')
+  const success = lines.size - errors.length
+  if (success > 0) emit('created')
+  if (!errors.length) {
+    appStore.showSuccess(success > 1
+      ? t('admin.accounts.oauth.batchSuccess', { count: success })
+      : t('admin.accounts.accountCreated'))
+    handleClose()
+  } else if (success > 0) {
+    appStore.showWarning(t('admin.accounts.oauth.batchPartialSuccess', { success, failed: errors.length }))
+  } else {
+    appStore.showError(t('admin.accounts.oauth.batchFailed'))
   }
 }
 
@@ -5443,21 +5474,10 @@ const handleAntigravityExchange = async (authCode: string) => {
       state: stateToUse,
       proxyId: supplierSafeProxyID()
     })
-		if (!tokenInfo) return
-
-		const credentials = antigravityOAuth.buildCredentials(tokenInfo)
-		applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
-		// Antigravity 只使用映射模式
-		const antigravityModelMapping = buildModelMappingObject(
-			'mapping',
-			[],
-			antigravityModelMappings.value
-		)
-		if (antigravityModelMapping) {
-			credentials.model_mapping = antigravityModelMapping
-		}
-		const extra = buildAntigravityExtra()
-		await createAccountAndFinish('antigravity', 'oauth', credentials, extra)
+    if (!tokenInfo) return
+    const credentials = antigravityOAuth.buildCredentials(tokenInfo)
+    applyAntigravityOptions(credentials)
+    await createAccountAndFinish('antigravity', 'oauth', credentials, buildAntigravityExtra())
   } catch (error: any) {
     antigravityOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
     appStore.showError(antigravityOAuth.error.value)

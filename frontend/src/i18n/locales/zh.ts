@@ -4504,7 +4504,7 @@ export default {
           missingExchangeParams: '缺少 code / session_id / state',
           failedToExchangeCode: 'Gemini 授权码兑换失败',
           missingProjectId:
-            'GCP Project ID 获取失败：您的 Google 账号未关联有效的 GCP 项目。请前往 Google Cloud Console 激活 GCP 并绑定信用卡，或在授权时手动填写 Project ID。',
+            '无法自动获取项目 ID。请在上方填写可用的 Project ID，重新生成链接并授权。',
           modelPassthrough: 'Gemini 直接转发模型',
           modelPassthroughDesc: '所有模型请求将直接转发至 Gemini API，不进行模型限制或映射。',
           stateWarningTitle: '提示',
@@ -4547,7 +4547,8 @@ export default {
           validating: '验证中...',
           validateAndCreate: '验证并创建账号',
           pleaseEnterRefreshToken: '请输入 Refresh Token',
-          failedToValidateRT: '验证 Refresh Token 失败'
+          failedToValidateRT: '验证 Refresh Token 失败',
+          alreadyImported: '这些令牌已在本次导入中创建过账号，请仅填写未成功的令牌。'
         }
       },
       // Gemini specific (platform-wide)

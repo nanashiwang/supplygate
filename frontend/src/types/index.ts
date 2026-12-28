@@ -1078,6 +1078,7 @@ export interface CreateAccountRequest {
   expires_at?: number | null
   auto_pause_on_expired?: boolean
   confirm_mixed_channel_risk?: boolean
+  proxy_auto_selected?: boolean
   supported_models?: string[]
   test_token?: string
   settlement_pricing?: ChannelModelPricing[]

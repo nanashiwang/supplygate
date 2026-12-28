@@ -1,6 +1,7 @@
 package admin
 
 import (
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,10 @@ func (h *AntigravityOAuthHandler) GenerateAuthURL(c *gin.Context) {
 	}
 
 	result, err := h.antigravityOAuthService.GenerateAuthURL(c.Request.Context(), req.ProxyID)
+	if err != nil && infraerrors.Reason(err) != "" {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if err != nil {
 		response.InternalError(c, "生成授权链接失败: "+err.Error())
 		return
@@ -81,7 +86,7 @@ func (h *AntigravityOAuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	tokenInfo, err := h.antigravityOAuthService.ValidateRefreshToken(c.Request.Context(), req.RefreshToken, req.ProxyID)
+	tokenInfo, err := h.antigravityOAuthService.ValidateRefreshTokenForImport(c.Request.Context(), req.RefreshToken, req.ProxyID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

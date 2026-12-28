@@ -134,8 +134,9 @@ export async function getById(id: number): Promise<Account> {
  * @param accountData - Account data
  * @returns Created account
  */
-export async function create(accountData: CreateAccountRequest): Promise<Account> {
-  const { data } = await apiClient.post<Account>('/admin/accounts', accountData)
+export async function create(accountData: CreateAccountRequest, idempotencyKey?: string): Promise<Account> {
+  const config = idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
+  const { data } = await apiClient.post<Account>('/admin/accounts', accountData, config)
   return data
 }
 

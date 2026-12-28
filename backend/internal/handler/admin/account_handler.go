@@ -102,6 +102,7 @@ type CreateAccountRequest struct {
 	Credentials             map[string]any `json:"credentials" binding:"required"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
+	ProxyAutoSelected       bool           `json:"proxy_auto_selected,omitempty"`
 	Concurrency             int            `json:"concurrency"`
 	Priority                int            `json:"priority"`
 	RateMultiplier          *float64       `json:"rate_multiplier"`
@@ -547,6 +548,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			Credentials:           req.Credentials,
 			Extra:                 req.Extra,
 			ProxyID:               req.ProxyID,
+			ProxyAutoSelected:     req.ProxyAutoSelected,
 			Concurrency:           req.Concurrency,
 			Priority:              req.Priority,
 			RateMultiplier:        req.RateMultiplier,
@@ -647,6 +649,10 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		return
 	}
 
+	// Reauthorization also supplies a new token. Apply privacy once, after persistence.
+	if account.Platform == service.PlatformAntigravity && account.Type == service.AccountTypeOAuth && req.Type == service.AccountTypeOAuth && req.Credentials["access_token"] != nil {
+		h.adminService.ForceAntigravityPrivacy(c.Request.Context(), account)
+	}
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
 }
 
@@ -1215,6 +1221,7 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 				Credentials:           item.Credentials,
 				Extra:                 item.Extra,
 				ProxyID:               item.ProxyID,
+				ProxyAutoSelected:     item.ProxyAutoSelected,
 				Concurrency:           item.Concurrency,
 				Priority:              item.Priority,
 				RateMultiplier:        item.RateMultiplier,

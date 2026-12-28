@@ -53,7 +53,7 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
       return true
     } catch (err: any) {
       error.value =
-        err.response?.data?.detail || t('admin.accounts.oauth.antigravity.failedToGenerateUrl')
+        err.message || err.response?.data?.detail || t('admin.accounts.oauth.antigravity.failedToGenerateUrl')
       appStore.showError(error.value)
       return false
     } finally {
@@ -117,12 +117,12 @@ export function useAntigravityOAuth(options: AntigravityOAuthOptions = {}) {
             ...(proxyId ? { proxy_id: proxyId } : {})
           })).data
         : await adminAPI.antigravity.refreshAntigravityToken(refreshToken.trim(), proxyId)
-      return tokenInfo as AntigravityTokenInfo
+      return {
+        ...tokenInfo,
+        refresh_token: tokenInfo.refresh_token?.trim() || refreshToken.trim()
+      }
     } catch (err: any) {
-      error.value =
-        err.response?.data?.detail || t('admin.accounts.oauth.antigravity.failedToValidateRT')
-      // Don't show global error toast for batch validation to avoid spamming
-      // appStore.showError(error.value)
+      error.value = err.message || err.response?.data?.detail || t('admin.accounts.oauth.antigravity.failedToValidateRT')
       return null
     } finally {
       loading.value = false

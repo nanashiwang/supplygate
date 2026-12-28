@@ -4371,7 +4371,7 @@ export default {
 	          failedToGenerateUrl: 'Failed to generate Gemini auth URL',
 	          missingExchangeParams: 'Missing auth code, session ID, or state',
 	          failedToExchangeCode: 'Failed to exchange Gemini auth code',
-	          missingProjectId: 'GCP Project ID retrieval failed: Your Google account is not linked to an active GCP project. Please activate GCP and bind a credit card in Google Cloud Console, or manually enter the Project ID during authorization.',
+	          missingProjectId: 'Could not detect the project. Enter a valid Project ID above, regenerate the link and authorize again.',
 	          modelPassthrough: 'Gemini Model Passthrough',
 	          modelPassthroughDesc:
 	            'All model requests are forwarded directly to the Gemini API without model restrictions or mappings.',
@@ -4415,7 +4415,8 @@ export default {
                     validating: 'Validating...',
                     validateAndCreate: 'Validate & Create',
                     pleaseEnterRefreshToken: 'Please enter Refresh Token',
-                    failedToValidateRT: 'Failed to validate Refresh Token'
+                    failedToValidateRT: 'Failed to validate Refresh Token',
+                    alreadyImported: 'These tokens were already imported. Enter only tokens that failed.'
                   }
                 },      // Gemini specific (platform-wide)
       gemini: {

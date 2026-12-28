@@ -368,15 +368,15 @@ func (p *SystemProxyPool) pruneReservationsLocked(now time.Time) {
 //   - ProxyIDAuto (-1): automatically pick a least-used active system proxy under the lifetime cap
 //   - >0: load the specific proxy by ID (manual assignment allowed beyond auto-match cap)
 func resolveOAuthProxy(ctx context.Context, proxyRepo ProxyRepository, proxyID *int64) (*Proxy, error) {
+	return NewSystemProxyPool(proxyRepo, nil).resolveOAuthProxy(ctx, proxyID)
+}
+
+func (p *SystemProxyPool) resolveOAuthProxy(ctx context.Context, proxyID *int64) (*Proxy, error) {
 	if proxyID == nil || *proxyID == ProxyIDClear {
 		return nil, nil
 	}
 	if *proxyID == ProxyIDAuto {
-		if proxyRepo == nil {
-			return nil, newNoAvailableSystemProxyError()
-		}
-		pool := NewSystemProxyPool(proxyRepo, nil)
-		picked, err := pool.PickOne(ctx)
+		picked, err := p.PickOne(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -385,8 +385,8 @@ func resolveOAuthProxy(ctx context.Context, proxyRepo ProxyRepository, proxyID *
 		}
 		return picked, nil
 	}
-	if proxyRepo == nil {
+	if p == nil || p.proxyRepo == nil {
 		return nil, nil
 	}
-	return proxyRepo.GetByID(ctx, *proxyID)
+	return p.proxyRepo.GetByID(ctx, *proxyID)
 }
