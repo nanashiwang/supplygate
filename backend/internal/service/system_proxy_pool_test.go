@@ -242,6 +242,21 @@ func TestSystemProxyPool_ReturnsNilWhenNoEligibleProxies(t *testing.T) {
 	require.Nil(t, p)
 }
 
+func TestCreateAccountConcurrency(t *testing.T) {
+	svc := &adminServiceImpl{accountRepo: &recordingAccountRepoForProxyAuto{}}
+	for _, tc := range []struct {
+		limit *int
+		want  int
+	}{{nil, 100}, {new(0), 0}, {new(7), 7}} {
+		a, err := svc.CreateAccount(t.Context(), &CreateAccountInput{
+			Name: "test", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			ProxyID: int64Ptr(ProxyIDClear), SkipDefaultGroupBind: true, Concurrency: tc.limit,
+		})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, a.Concurrency)
+	}
+}
+
 func TestAdminService_AutoMatchProxy_CreateUpdateBulk_LifetimeCapAndRelease(t *testing.T) {
 	ctx := context.Background()
 	proxyRepo := &stubSystemProxyRepo{

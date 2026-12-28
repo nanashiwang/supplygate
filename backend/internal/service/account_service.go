@@ -92,6 +92,14 @@ type AccountBulkUpdate struct {
 	Extra          map[string]any
 }
 
+// Only an omitted limit uses the default. An explicit zero retains its existing semantics.
+func accountConcurrencyOrDefault(limit *int) int {
+	if limit == nil {
+		return DefaultConcurrency
+	}
+	return *limit
+}
+
 // CreateAccountRequest 创建账号请求
 type CreateAccountRequest struct {
 	Name               string         `json:"name"`
@@ -101,7 +109,7 @@ type CreateAccountRequest struct {
 	Credentials        map[string]any `json:"credentials"`
 	Extra              map[string]any `json:"extra"`
 	ProxyID            *int64         `json:"proxy_id"`
-	Concurrency        int            `json:"concurrency"`
+	Concurrency        *int           `json:"concurrency"`
 	Priority           int            `json:"priority"`
 	GroupIDs           []int64        `json:"group_ids"`
 	ExpiresAt          *time.Time     `json:"expires_at"`
@@ -180,7 +188,7 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 		Credentials:    req.Credentials,
 		Extra:          req.Extra,
 		ProxyID:        req.ProxyID,
-		Concurrency:    req.Concurrency,
+		Concurrency:    accountConcurrencyOrDefault(req.Concurrency),
 		Priority:       req.Priority,
 		Status:         StatusActive,
 		OwnerType:      ownerType,

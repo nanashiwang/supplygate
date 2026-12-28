@@ -191,7 +191,7 @@ var (
 
 const (
 	defaultAuthSourceBalance     = 0
-	defaultAuthSourceConcurrency = 5
+	defaultAuthSourceConcurrency = DefaultConcurrency
 	defaultWeChatConnectMode     = "open"
 	defaultWeChatConnectScopes   = "snsapi_login"
 	defaultWeChatConnectFrontend = "/auth/wechat/callback"
@@ -1983,13 +1983,19 @@ func (s *SettingService) GetSiteName(ctx context.Context) string {
 // GetDefaultConcurrency 获取默认并发量
 func (s *SettingService) GetDefaultConcurrency(ctx context.Context) int {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyDefaultConcurrency)
-	if err != nil {
+	if err == nil {
+		if v, parseErr := strconv.Atoi(value); parseErr == nil && v > 0 {
+			return v
+		}
+	}
+	return s.configuredConcurrency()
+}
+
+func (s *SettingService) configuredConcurrency() int {
+	if s.cfg != nil && s.cfg.Default.UserConcurrency > 0 {
 		return s.cfg.Default.UserConcurrency
 	}
-	if v, err := strconv.Atoi(value); err == nil && v > 0 {
-		return v
-	}
-	return s.cfg.Default.UserConcurrency
+	return DefaultConcurrency
 }
 
 // GetDefaultBalance 获取默认余额
@@ -2212,7 +2218,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyOIDCConnectUserInfoEmailPath:             "",
 		SettingKeyOIDCConnectUserInfoIDPath:                "",
 		SettingKeyOIDCConnectUserInfoUsernamePath:          "",
-		SettingKeyDefaultConcurrency:                       strconv.Itoa(s.cfg.Default.UserConcurrency),
+		SettingKeyDefaultConcurrency:                       strconv.Itoa(s.configuredConcurrency()),
 		SettingKeyDefaultBalance:                           strconv.FormatFloat(s.cfg.Default.UserBalance, 'f', 8, 64),
 		SettingKeyAffiliateRebateRate:                      strconv.FormatFloat(AffiliateRebateRateDefault, 'f', 8, 64),
 		SettingKeyAffiliateRebateFreezeHours:               strconv.Itoa(AffiliateRebateFreezeHoursDefault),
@@ -2221,32 +2227,32 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyDefaultUserRPMLimit:                      "0",
 		SettingKeyDefaultSubscriptions:                     "[]",
 		SettingKeyAuthSourceDefaultEmailBalance:            "0",
-		SettingKeyAuthSourceDefaultEmailConcurrency:        "5",
+		SettingKeyAuthSourceDefaultEmailConcurrency:        strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultEmailSubscriptions:      "[]",
 		SettingKeyAuthSourceDefaultEmailGrantOnSignup:      "false",
 		SettingKeyAuthSourceDefaultEmailGrantOnFirstBind:   "false",
 		SettingKeyAuthSourceDefaultLinuxDoBalance:          "0",
-		SettingKeyAuthSourceDefaultLinuxDoConcurrency:      "5",
+		SettingKeyAuthSourceDefaultLinuxDoConcurrency:      strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultLinuxDoSubscriptions:    "[]",
 		SettingKeyAuthSourceDefaultLinuxDoGrantOnSignup:    "false",
 		SettingKeyAuthSourceDefaultLinuxDoGrantOnFirstBind: "false",
 		SettingKeyAuthSourceDefaultOIDCBalance:             "0",
-		SettingKeyAuthSourceDefaultOIDCConcurrency:         "5",
+		SettingKeyAuthSourceDefaultOIDCConcurrency:         strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultOIDCSubscriptions:       "[]",
 		SettingKeyAuthSourceDefaultOIDCGrantOnSignup:       "false",
 		SettingKeyAuthSourceDefaultOIDCGrantOnFirstBind:    "false",
 		SettingKeyAuthSourceDefaultWeChatBalance:           "0",
-		SettingKeyAuthSourceDefaultWeChatConcurrency:       "5",
+		SettingKeyAuthSourceDefaultWeChatConcurrency:       strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultWeChatSubscriptions:     "[]",
 		SettingKeyAuthSourceDefaultWeChatGrantOnSignup:     "false",
 		SettingKeyAuthSourceDefaultWeChatGrantOnFirstBind:  "false",
 		SettingKeyAuthSourceDefaultGitHubBalance:           "0",
-		SettingKeyAuthSourceDefaultGitHubConcurrency:       "5",
+		SettingKeyAuthSourceDefaultGitHubConcurrency:       strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultGitHubSubscriptions:     "[]",
 		SettingKeyAuthSourceDefaultGitHubGrantOnSignup:     "false",
 		SettingKeyAuthSourceDefaultGitHubGrantOnFirstBind:  "false",
 		SettingKeyAuthSourceDefaultGoogleBalance:           "0",
-		SettingKeyAuthSourceDefaultGoogleConcurrency:       "5",
+		SettingKeyAuthSourceDefaultGoogleConcurrency:       strconv.Itoa(defaultAuthSourceConcurrency),
 		SettingKeyAuthSourceDefaultGoogleSubscriptions:     "[]",
 		SettingKeyAuthSourceDefaultGoogleGrantOnSignup:     "false",
 		SettingKeyAuthSourceDefaultGoogleGrantOnFirstBind:  "false",
@@ -2351,10 +2357,10 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		result.SMTPPort = 587
 	}
 
-	if concurrency, err := strconv.Atoi(settings[SettingKeyDefaultConcurrency]); err == nil {
+	if concurrency, err := strconv.Atoi(settings[SettingKeyDefaultConcurrency]); err == nil && concurrency > 0 {
 		result.DefaultConcurrency = concurrency
 	} else {
-		result.DefaultConcurrency = s.cfg.Default.UserConcurrency
+		result.DefaultConcurrency = s.configuredConcurrency()
 	}
 
 	if rpm, err := strconv.Atoi(settings[SettingKeyDefaultUserRPMLimit]); err == nil && rpm >= 0 {

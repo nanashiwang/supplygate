@@ -271,7 +271,7 @@ type CreateAccountInput struct {
 	Extra              map[string]any
 	ProxyID            *int64
 	ProxyAutoSelected  bool // OAuth 已选定自动代理，保存前仍需复核健康及容量
-	Concurrency        int
+	Concurrency        *int
 	Priority           int
 	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
 	LoadFactor         *int
@@ -690,9 +690,9 @@ func (s *adminServiceImpl) assignWorkspaceRole(ctx context.Context, user *User, 
 		return infraerrors.BadRequest("INVALID_USER_ROLE", "Invalid workspace role")
 	}
 	if role == RoleKeyAdmin && user.Role != RoleKeyAdmin {
-		user.Concurrency = 1
+		user.Concurrency = DefaultConcurrency
 		if s.settingService != nil {
-			user.Concurrency = max(1, s.settingService.GetDefaultConcurrency(ctx))
+			user.Concurrency = s.settingService.GetDefaultConcurrency(ctx)
 		}
 	}
 	user.Role = role
@@ -2267,7 +2267,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Credentials: input.Credentials,
 		Extra:       input.Extra,
 		ProxyID:     resolvedProxyID,
-		Concurrency: input.Concurrency,
+		Concurrency: accountConcurrencyOrDefault(input.Concurrency),
 		Priority:    input.Priority,
 		Status:      StatusActive,
 		Schedulable: true,

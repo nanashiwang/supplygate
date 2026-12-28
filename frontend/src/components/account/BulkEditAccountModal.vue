@@ -990,6 +990,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { DEFAULT_ACCOUNT_CONCURRENCY } from '@/constants/account'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { Proxy as ProxyConfig, AdminGroup, AccountPlatform, AccountType } from '@/types'
@@ -1134,7 +1135,7 @@ const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const interceptWarmupRequests = ref(false)
 const proxyId = ref<number | null>(PROXY_ID_AUTO)
-const concurrency = ref(1)
+const concurrency = ref<number>(DEFAULT_ACCOUNT_CONCURRENCY)
 const loadFactor = ref<number | null>(null)
 const priority = ref(1)
 const rateMultiplier = ref(1)
@@ -1583,7 +1584,7 @@ watch(
       customErrorCodeInput.value = null
       interceptWarmupRequests.value = false
       proxyId.value = PROXY_ID_AUTO
-      concurrency.value = 1
+      concurrency.value = DEFAULT_ACCOUNT_CONCURRENCY
       loadFactor.value = null
       priority.value = 1
       rateMultiplier.value = 1

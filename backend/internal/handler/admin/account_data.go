@@ -51,7 +51,7 @@ type DataAccount struct {
 	Credentials        map[string]any `json:"credentials"`
 	Extra              map[string]any `json:"extra,omitempty"`
 	ProxyKey           *string        `json:"proxy_key,omitempty"`
-	Concurrency        int            `json:"concurrency"`
+	Concurrency        *int           `json:"concurrency"`
 	Priority           int            `json:"priority"`
 	RateMultiplier     *float64       `json:"rate_multiplier,omitempty"`
 	ExpiresAt          *int64         `json:"expires_at,omitempty"`
@@ -169,7 +169,7 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			Credentials:        acc.Credentials,
 			Extra:              acc.Extra,
 			ProxyKey:           proxyKey,
-			Concurrency:        acc.Concurrency,
+			Concurrency:        &acc.Concurrency,
 			Priority:           acc.Priority,
 			RateMultiplier:     acc.RateMultiplier,
 			ExpiresAt:          expiresAt,
@@ -585,7 +585,7 @@ func validateDataAccount(item DataAccount) error {
 	if item.RateMultiplier != nil && *item.RateMultiplier < 0 {
 		return errors.New("rate_multiplier must be >= 0")
 	}
-	if item.Concurrency < 0 {
+	if item.Concurrency != nil && *item.Concurrency < 0 {
 		return errors.New("concurrency must be >= 0")
 	}
 	if item.Priority < 0 {

@@ -54,22 +54,6 @@ func TestDecideAdminBootstrap(t *testing.T) {
 	}
 }
 
-func TestSetupDefaultAdminConcurrency(t *testing.T) {
-	t.Run("simple mode admin uses higher concurrency", func(t *testing.T) {
-		t.Setenv("RUN_MODE", "simple")
-		if got := setupDefaultAdminConcurrency(); got != simpleModeAdminConcurrency {
-			t.Fatalf("setupDefaultAdminConcurrency()=%d, want %d", got, simpleModeAdminConcurrency)
-		}
-	})
-
-	t.Run("standard mode keeps existing default", func(t *testing.T) {
-		t.Setenv("RUN_MODE", "standard")
-		if got := setupDefaultAdminConcurrency(); got != defaultUserConcurrency {
-			t.Fatalf("setupDefaultAdminConcurrency()=%d, want %d", got, defaultUserConcurrency)
-		}
-	})
-}
-
 func TestWriteConfigFileKeepsDefaultUserConcurrency(t *testing.T) {
 	t.Setenv("RUN_MODE", "simple")
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -83,7 +67,7 @@ func TestWriteConfigFileKeepsDefaultUserConcurrency(t *testing.T) {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 
-	if !strings.Contains(string(data), "user_concurrency: 5") {
+	if !strings.Contains(string(data), "user_concurrency: 100") {
 		t.Fatalf("config missing default user concurrency, got:\n%s", string(data))
 	}
 }

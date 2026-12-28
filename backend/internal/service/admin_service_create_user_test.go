@@ -138,6 +138,15 @@ func TestAdminUserLoginNameIndependentOfNicknameAndEmail(t *testing.T) {
 	}
 }
 
+func TestDefaultCallerConcurrency(t *testing.T) {
+	for _, settings := range []*SettingService{nil, NewSettingService(&settingRepoStub{}, &config.Config{})} {
+		svc := &adminServiceImpl{settingService: settings}
+		u := &User{Role: RoleUser}
+		require.NoError(t, svc.assignWorkspaceRole(t.Context(), u, RoleKeyAdmin))
+		require.Equal(t, 100, u.GatewayConcurrency())
+	}
+}
+
 func TestWorkspaceRoleAssignmentAndRevocation(t *testing.T) {
 	repo := &userRepoStub{nextID: 12}
 	cache := &authCacheInvalidatorStub{}

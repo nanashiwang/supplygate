@@ -54,7 +54,7 @@ func TestSupplyPreflightIgnoresLegacyConcurrency(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(legacy), &in))
 		require.NoError(t, prepareSupplyConnection(&in.SupplierAccountInput))
 		a := supplierInputToTransientAccount(in.SupplierAccountInput, 42)
-		require.Equal(t, 3, a.Concurrency, "upstream capacity must remain operator-controlled")
+		require.Equal(t, 100, a.Concurrency, "upstream capacity must remain operator-controlled")
 	}
 }
 

@@ -21,7 +21,7 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 	}{
 		{"idle", 100, 100, 100, [2]int{50, 50}, [2]int{}},
 		{"saturated", 1, 1, 1, [2]int{1, 1}, [2]int{49, 49}},
-		{"supply_default", 3, 3, 3, [2]int{3, 3}, [2]int{47, 47}},
+		{"supply_default", service.DefaultConcurrency, 100, 100, [2]int{100, 100}, [2]int{1, 1}},
 		{"weighted", 100, 1, 3, [2]int{25, 75}, [2]int{}},
 	} {
 		s.T().Run(tc.name, func(t *testing.T) {
@@ -31,8 +31,9 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 				{ID: 701, MaxConcurrency: tc.limit, LoadFactor: tc.firstFactor, MaxWaiting: 100},
 				{ID: 702, MaxConcurrency: tc.limit, LoadFactor: tc.secondFactor, MaxWaiting: 100},
 			}
-			var picks [100]*service.AccountReservation
-			var errs [100]error
+			requests := tc.running[0] + tc.running[1] + tc.waiting[0] + tc.waiting[1]
+			picks := make([]*service.AccountReservation, requests)
+			errs := make([]error, requests)
 			start := make(chan struct{})
 			var wg sync.WaitGroup
 			for i := range picks {
@@ -54,7 +55,7 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 					waiting[pick.Index]++
 				}
 			}
-			t.Logf("100 simultaneous requests: running=%v queued=%v", running, waiting)
+			t.Logf("%d simultaneous requests: running=%v queued=%v", requests, running, waiting)
 			require.Equal(t, tc.running, running)
 			require.Equal(t, tc.waiting, waiting)
 			read := func() map[int64]*service.AccountLoadInfo {

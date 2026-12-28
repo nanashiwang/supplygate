@@ -129,6 +129,7 @@ it('Antigravity retains custom settings', async () => {
   await runRT(w, 'first\nsecond')
   expect(mock.create).toHaveBeenCalledTimes(2)
   expect(mock.create.mock.calls[0][0]).toMatchObject({
+    concurrency: 100,
     credentials: { model_mapping: { 'model-in': 'changed' } },
     extra: { mixed_scheduling: true, allow_overages: true }
   })
@@ -279,6 +280,7 @@ it('Antigravity code exchange retains custom options and selected proxy', async 
   await flushPromises()
   expect(mock.create.mock.calls[0][0]).toMatchObject({
     proxy_id: 123,
+    concurrency: 100,
     credentials: { model_mapping: { 'model-in': 'changed' } },
     extra: { mixed_scheduling: true, allow_overages: true }
   })

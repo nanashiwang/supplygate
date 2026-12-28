@@ -14,7 +14,7 @@ import (
 const (
 	simpleModeAdminConcurrencyUpgradeKey = "simple_mode_admin_concurrency_upgraded_30"
 	simpleModeLegacyAdminConcurrency     = 5
-	simpleModeTargetAdminConcurrency     = 30
+	simpleModeTargetAdminConcurrency     = service.DefaultConcurrency
 )
 
 func ensureSimpleModeAdminConcurrency(ctx context.Context, client *dbent.Client) error {

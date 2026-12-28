@@ -3191,7 +3191,7 @@ import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import { applyInterceptWarmup } from '@/components/account/credentialsBuilder'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
-import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
+import { DEFAULT_ACCOUNT_CONCURRENCY, VERTEX_LOCATION_OPTIONS } from '@/constants/account'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -3589,7 +3589,7 @@ const form = reactive({
   type: 'oauth' as AccountType, // Will be 'oauth', 'setup-token', or 'apikey'
   credentials: {} as Record<string, unknown>,
   proxy_id: PROXY_ID_AUTO as number | null,
-  concurrency: 10,
+  concurrency: DEFAULT_ACCOUNT_CONCURRENCY,
   load_factor: null as number | null,
   priority: 1,
   rate_multiplier: 1,
@@ -4354,7 +4354,7 @@ const resetForm = () => {
   form.type = 'oauth'
   form.credentials = {}
   form.proxy_id = defaultAdminProxyID()
-  form.concurrency = 10
+  form.concurrency = DEFAULT_ACCOUNT_CONCURRENCY
   form.load_factor = null
   form.priority = 1
   form.rate_multiplier = 1
@@ -4451,7 +4451,7 @@ const applyInitialAccount = (account: Account) => {
   form.type = account.type
   form.credentials = { ...(account.credentials || {}) }
   form.proxy_id = isSupplierMode.value ? null : (account.proxy_id ?? PROXY_ID_CLEAR)
-  form.concurrency = account.concurrency ?? 10
+  form.concurrency = account.concurrency ?? DEFAULT_ACCOUNT_CONCURRENCY
   form.load_factor = account.load_factor ?? null
   form.priority = account.priority ?? 1
   form.rate_multiplier = account.rate_multiplier ?? 1

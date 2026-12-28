@@ -103,7 +103,7 @@ type CreateAccountRequest struct {
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
 	ProxyAutoSelected       bool           `json:"proxy_auto_selected,omitempty"`
-	Concurrency             int            `json:"concurrency"`
+	Concurrency             *int           `json:"concurrency"`
 	Priority                int            `json:"priority"`
 	RateMultiplier          *float64       `json:"rate_multiplier"`
 	LoadFactor              *int           `json:"load_factor"`

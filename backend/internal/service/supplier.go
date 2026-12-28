@@ -135,9 +135,6 @@ const (
 	SupplierEditRequestStatusRejected = "rejected"
 	SupplierEditRequestStatusApproved = "approved"
 	supplierTestTokenTTL              = 30 * time.Minute
-	// Match the account schema default for new supplies. Only operators can
-	// override capacity, and resubmissions retain the existing limit.
-	defaultSupplyAccountConcurrency = 3
 )
 
 type supplierTestTokenPayload struct {
@@ -804,7 +801,7 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 		Extra:                input.Extra,
 		ProxyID:              resolvedProxyID,
 		Proxy:                resolvedProxyEntity,
-		Concurrency:          defaultSupplyAccountConcurrency,
+		Concurrency:          DefaultConcurrency,
 		LoadFactor:           nil,
 		Priority:             priority,
 		Status:               StatusActive,
@@ -1455,7 +1452,7 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		Type:               strings.TrimSpace(input.Type),
 		Credentials:        input.Credentials,
 		Extra:              input.Extra,
-		Concurrency:        defaultSupplyAccountConcurrency,
+		Concurrency:        DefaultConcurrency,
 		Priority:           50,
 		Status:             StatusActive,
 		OwnerType:          AccountOwnerTypeSupplier,

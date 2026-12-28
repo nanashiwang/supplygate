@@ -163,10 +163,6 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 	if req.UpdateExisting != nil {
 		updateExisting = *req.UpdateExisting
 	}
-	concurrency := 3
-	if req.Concurrency != nil {
-		concurrency = *req.Concurrency
-	}
 	priority := 50
 	if req.Priority != nil {
 		priority = *req.Priority
@@ -312,7 +308,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			Credentials:           credentials,
 			Extra:                 extra,
 			ProxyID:               req.ProxyID,
-			Concurrency:           concurrency,
+			Concurrency:           req.Concurrency,
 			Priority:              priority,
 			RateMultiplier:        req.RateMultiplier,
 			LoadFactor:            req.LoadFactor,

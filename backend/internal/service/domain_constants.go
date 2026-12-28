@@ -2,6 +2,8 @@ package service
 
 import "github.com/Wei-Shaw/sub2api/internal/domain"
 
+const DefaultConcurrency = domain.DefaultConcurrency
+
 // Status constants
 const (
 	StatusActive   = domain.StatusActive
