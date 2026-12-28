@@ -60,17 +60,16 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 
 	// 强制 antigravity 模式：返回 antigravity 支持的模型列表
 	if forcePlatform == service.PlatformAntigravity {
-		c.JSON(http.StatusOK, antigravity.FallbackGeminiModelsList())
+		models, _ := h.geminiCompatService.AntigravityGeminiModels(c.Request.Context(), apiKey.GroupID, true)
+		c.JSON(http.StatusOK, models)
 		return
 	}
 
 	account, err := h.geminiCompatService.SelectAccountForAIStudioEndpoints(c.Request.Context(), apiKey.GroupID)
 	if err != nil {
 		// 没有 gemini 账户，检查是否有 antigravity 账户可用
-		hasAntigravity, _ := h.geminiCompatService.HasAntigravityAccounts(c.Request.Context(), apiKey.GroupID)
-		if hasAntigravity {
-			// antigravity 账户使用静态模型列表
-			c.JSON(http.StatusOK, gemini.FallbackModelsList())
+		if models, ok := h.geminiCompatService.AntigravityGeminiModels(c.Request.Context(), apiKey.GroupID, false); ok {
+			c.JSON(http.StatusOK, models)
 			return
 		}
 		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts: "+err.Error())
@@ -119,10 +118,14 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 	account, err := h.geminiCompatService.SelectAccountForAIStudioEndpoints(c.Request.Context(), apiKey.GroupID)
 	if err != nil {
 		// 没有 gemini 账户，检查是否有 antigravity 账户可用
-		hasAntigravity, _ := h.geminiCompatService.HasAntigravityAccounts(c.Request.Context(), apiKey.GroupID)
-		if hasAntigravity {
-			// antigravity 账户使用静态模型信息
-			c.JSON(http.StatusOK, gemini.FallbackModel(modelName))
+		if models, ok := h.geminiCompatService.AntigravityGeminiModels(c.Request.Context(), apiKey.GroupID, false); ok {
+			for _, model := range models.Models {
+				if model.Name == "models/"+modelName {
+					c.JSON(http.StatusOK, model)
+					return
+				}
+			}
+			googleError(c, http.StatusNotFound, "Model unavailable on Antigravity")
 			return
 		}
 		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts: "+err.Error())

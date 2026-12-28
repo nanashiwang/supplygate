@@ -131,6 +131,10 @@ var DefaultAntigravityModelMapping = map[string]string{
 	// Gemini 3 image 兼容映射（向 3.1 image 迁移）
 	"gemini-3-pro-image":         "gemini-3.1-flash-image",
 	"gemini-3-pro-image-preview": "gemini-3.1-flash-image",
+	// Hub 根据请求的推理档位选择同型号的上游 ID，报价仍使用基础型号。
+	"gemini-4-neon":     "gemini-4-neon",
+	"gemini-4-carbon":   "gemini-4-carbon",
+	"gemini-4-hydrogen": "gemini-4-hydrogen",
 	// 其他官方模型
 	"gpt-oss-120b-medium":    "gpt-oss-120b-medium",
 	"tab_flash_lite_preview": "tab_flash_lite_preview",

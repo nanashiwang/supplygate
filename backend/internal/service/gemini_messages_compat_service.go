@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
@@ -479,13 +480,25 @@ func (s *GeminiMessagesCompatService) validateUpstreamBaseURL(raw string) (strin
 	return normalized, nil
 }
 
-// HasAntigravityAccounts 检查是否有可用的 antigravity 账户
-func (s *GeminiMessagesCompatService) HasAntigravityAccounts(ctx context.Context, groupID *int64) (bool, error) {
-	accounts, err := s.listSchedulableAccountsOnce(ctx, groupID, PlatformAntigravity, false)
-	if err != nil {
-		return false, err
+// AntigravityGeminiModels restricts the fallback catalog to the caller's pool
+// and the model names approved for its accounts, without exposing wire suffixes.
+func (s *GeminiMessagesCompatService) AntigravityGeminiModels(ctx context.Context, groupID *int64, forced bool) (antigravity.GeminiModelsListResponse, bool) {
+	accounts, err := s.listSchedulableAccountsOnce(ctx, groupID, PlatformAntigravity, forced)
+	result := antigravity.GeminiModelsListResponse{Models: []antigravity.GeminiModel{}}
+	if err != nil || len(accounts) == 0 {
+		return result, false
 	}
-	return len(accounts) > 0, nil
+	for _, model := range antigravity.DefaultGeminiModels() {
+		id := strings.TrimPrefix(model.Name, "models/")
+		for i := range accounts {
+			a := &accounts[i]
+			if (forced || a.IsMixedSchedulingEnabled()) && a.IsModelSupported(id) {
+				result.Models = append(result.Models, model)
+				break
+			}
+		}
+	}
+	return result, true
 }
 
 // SelectAccountForAIStudioEndpoints selects an account that is likely to succeed against

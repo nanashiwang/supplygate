@@ -684,6 +684,9 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	ginCtx, _ := gin.CreateTestContext(w)
 	ginCtx.Request = (&http.Request{}).WithContext(c.Request.Context())
 	err := s.accountTestService.TestAccountConnectionWithAccount(ginCtx, account, model, prompt, mode)
+	if errors.Is(err, errAntigravityClientVersion) {
+		return errAntigravityClientVersion
+	}
 	if errors.Is(err, errSupplyAntigravityForbidden) {
 		return errSupplyAntigravityForbidden
 	}

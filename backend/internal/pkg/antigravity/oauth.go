@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -44,12 +46,19 @@ const (
 	URLAvailabilityTTL = 5 * time.Minute
 
 	// Antigravity API 端点
-	antigravityProdBaseURL  = "https://cloudcode-pa.googleapis.com"
-	antigravityDailyBaseURL = "https://daily-cloudcode-pa.sandbox.googleapis.com"
+	antigravityProdBaseURL = "https://cloudcode-pa.googleapis.com"
+	// HubBaseURL is the public Antigravity model endpoint, not the internal sandbox.
+	HubBaseURL              = "https://daily-cloudcode-pa.googleapis.com"
+	antigravityDailyBaseURL = HubBaseURL
 )
 
-// defaultUserAgentVersion 可通过环境变量 ANTIGRAVITY_USER_AGENT_VERSION 配置，默认 1.20.5
-var defaultUserAgentVersion = "1.21.9"
+// Sub2API 的 Hub 版本和构建号必须配套更新。自定义版本没有已知构建号。
+const (
+	defaultUserAgentVersion = "2.42.0"
+	defaultUserAgentBuildCL = "1047352452"
+)
+
+var clientVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // ClientID 为 Antigravity OAuth client_id，通过环境变量 ANTIGRAVITY_OAUTH_CLIENT_ID 配置
 var ClientID = ""
@@ -58,9 +67,6 @@ var ClientID = ""
 var defaultClientSecret = ""
 
 func init() {
-	if version := os.Getenv("ANTIGRAVITY_USER_AGENT_VERSION"); version != "" {
-		defaultUserAgentVersion = version
-	}
 	if id := os.Getenv(AntigravityOAuthClientIDEnv); id != "" {
 		ClientID = id
 	}
@@ -69,9 +75,21 @@ func init() {
 	}
 }
 
+func clientVersion() string {
+	if v := strings.TrimSpace(os.Getenv("ANTIGRAVITY_USER_AGENT_VERSION")); clientVersionPattern.MatchString(v) {
+		return v
+	}
+	return defaultUserAgentVersion
+}
+
 // GetUserAgent 返回当前配置的 User-Agent
 func GetUserAgent() string {
-	return fmt.Sprintf("antigravity/%s windows/amd64", defaultUserAgentVersion)
+	version := clientVersion()
+	metadata := fmt.Sprintf("aidev_client; os_type=%s; arch=%s", runtime.GOOS, runtime.GOARCH)
+	if version == defaultUserAgentVersion {
+		metadata += "; cl=" + defaultUserAgentBuildCL
+	}
+	return fmt.Sprintf("antigravity/hub/%s (%s)", version, metadata)
 }
 
 func getClientSecret() (string, error) {
@@ -96,7 +114,7 @@ func Configured() bool {
 // BaseURLs 定义 Antigravity API 端点（与 Antigravity-Manager 保持一致）
 var BaseURLs = []string{
 	antigravityProdBaseURL,  // prod (优先)
-	antigravityDailyBaseURL, // daily sandbox (备用)
+	antigravityDailyBaseURL, // daily (备用)
 }
 
 // BaseURL 默认 URL（保持向后兼容）

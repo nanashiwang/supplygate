@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -697,8 +698,13 @@ func TestConstants_值正确(t *testing.T) {
 	if RedirectURI != "http://localhost:8085/callback" {
 		t.Errorf("RedirectURI 不匹配: got %s", RedirectURI)
 	}
-	if GetUserAgent() != "antigravity/1.21.9 windows/amd64" {
+	t.Setenv("ANTIGRAVITY_USER_AGENT_VERSION", " ")
+	if GetUserAgent() != "antigravity/hub/2.42.0 (aidev_client; os_type="+runtime.GOOS+"; arch="+runtime.GOARCH+"; cl=1047352452)" {
 		t.Errorf("UserAgent 不匹配: got %s", GetUserAgent())
+	}
+	t.Setenv("ANTIGRAVITY_USER_AGENT_VERSION", "2.0.0\r\nx-bad")
+	if clientVersion() != defaultUserAgentVersion {
+		t.Fatal("invalid override should use the built-in client version")
 	}
 	if SessionTTL != 30*time.Minute {
 		t.Errorf("SessionTTL 不匹配: got %v", SessionTTL)

@@ -14,18 +14,25 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type antigravityProxyUpstream struct {
 	httpUpstreamStub
-	target, proxy string
-	status        int
+	target, proxy, model string
+	status               int
+	body                 string
 }
 
 func (s *antigravityProxyUpstream) Do(r *http.Request, proxy string, _ int64, _ int) (*http.Response, error) {
 	s.target = r.URL.Scheme + "://" + r.URL.Host
 	s.proxy = proxy
-	return &http.Response{StatusCode: s.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("private-response")), Request: r}, nil
+	s.model = gjson.GetBytes(readAntigravityTestRequest(r), "model").String()
+	body := s.body
+	if body == "" {
+		body = `data: {"response":{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}}`
+	}
+	return &http.Response{StatusCode: s.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
 func antigravityProxyFixture(t *testing.T, option SupplyAntigravityProxy) (*SupplierService, SupplierAccountInput, *antigravityProxyUpstream) {
@@ -121,6 +128,7 @@ func TestAntigravitySupplyProxyRecheck(t *testing.T) {
 func TestAntigravitySupplySeparatesGrantAndModelErrors(t *testing.T) {
 	svc, input, upstream := antigravityProxyFixture(t, SupplyAntigravityProxy{})
 	upstream.status = http.StatusForbidden
+	upstream.body = "private-response"
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/supplier/accounts/test", nil)
 	_, err := svc.TestSupplierAccount(c, 12, SupplierAccountPretestInput{SupplierAccountInput: input})

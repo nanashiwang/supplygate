@@ -15,8 +15,8 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-// supplyAntigravityBaseURL is the operator-approved destination stored for
-// Antigravity OAuth supplies and used for both testing and model requests.
+// supplyAntigravityBaseURL identifies the catalog and sealed Google grant.
+// Gemini 4 generation uses Google's public Antigravity Hub endpoint.
 const supplyAntigravityBaseURL = "https://cloudcode-pa.googleapis.com"
 
 var (

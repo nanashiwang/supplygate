@@ -3,9 +3,11 @@
 package antigravity
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +71,18 @@ func TestNewAPIRequestWithURL_流式请求(t *testing.T) {
 	expectedURL := "https://example.com/v1internal:streamGenerateContent?alt=sse"
 	if req.URL.String() != expectedURL {
 		t.Errorf("URL 不匹配: got %s, want %s", req.URL.String(), expectedURL)
+	}
+	if req.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatal("stream request is missing gzip encoding")
+	}
+	reader, err := gzip.NewReader(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	decoded, err := io.ReadAll(reader)
+	if err != nil || string(decoded) != string(body) {
+		t.Fatalf("invalid stream request body: %q, err=%v", decoded, err)
 	}
 }
 
@@ -1275,6 +1289,7 @@ func withMockBaseURLs(t *testing.T, urls []string) {
 }
 
 func TestClient_LoadCodeAssist_Success_RealCall(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_USER_AGENT_VERSION", " 2.43.2 ")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("请求方法不匹配: got %s, want POST", r.Method)
@@ -1301,8 +1316,8 @@ func TestClient_LoadCodeAssist_Success_RealCall(t *testing.T) {
 		if reqBody.Metadata.IDEType != "ANTIGRAVITY" {
 			t.Errorf("IDEType 不匹配: got %s, want ANTIGRAVITY", reqBody.Metadata.IDEType)
 		}
-		if strings.TrimSpace(reqBody.Metadata.IDEVersion) == "" {
-			t.Errorf("IDEVersion 不应为空")
+		if reqBody.Metadata.IDEVersion != "2.43.2" || !strings.HasPrefix(r.UserAgent(), "antigravity/hub/2.43.2 (") || strings.Contains(r.UserAgent(), "cl=") {
+			t.Errorf("客户端版本未同步: metadata=%q, UA=%q", reqBody.Metadata.IDEVersion, r.UserAgent())
 		}
 		if reqBody.Metadata.IDEName != "antigravity" {
 			t.Errorf("IDEName 不匹配: got %s, want antigravity", reqBody.Metadata.IDEName)

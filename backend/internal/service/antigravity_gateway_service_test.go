@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -143,11 +144,24 @@ type queuedHTTPUpstreamStub struct {
 	onCall        func(*http.Request, *queuedHTTPUpstreamStub)
 }
 
+func readAntigravityTestRequest(req *http.Request) []byte {
+	raw, _ := io.ReadAll(req.Body)
+	req.Body = io.NopCloser(bytes.NewReader(raw))
+	if req.Header.Get("Content-Encoding") != "gzip" {
+		return raw
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	decoded, _ := io.ReadAll(reader)
+	return decoded
+}
+
 func (s *queuedHTTPUpstreamStub) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 	if req != nil && req.Body != nil {
-		body, _ := io.ReadAll(req.Body)
-		s.requestBodies = append(s.requestBodies, body)
-		req.Body = io.NopCloser(bytes.NewReader(body))
+		s.requestBodies = append(s.requestBodies, readAntigravityTestRequest(req))
 	} else {
 		s.requestBodies = append(s.requestBodies, nil)
 	}
