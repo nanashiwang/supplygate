@@ -6,7 +6,7 @@ import QuotedSupplyDialog from '../components/QuotedSupplyDialog.vue'
 
 const api = vi.hoisted(() => ({
   testAccount: vi.fn(), createAccount: vi.fn(), testAccountUpdate: vi.fn(), updateAccount: vi.fn(), testProxy: vi.fn(),
-  startProject: vi.fn(), beginProjectOAuth: vi.fn(), cancelProject: vi.fn(), showSuccess: vi.fn()
+  startProject: vi.fn(), beginProjectOAuth: vi.fn(), cancelProject: vi.fn(), startAntigravity: vi.fn(), showSuccess: vi.fn()
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/stores', () => ({ useAppStore: () => api }))
@@ -19,6 +19,7 @@ const q: SupplyOffer = {
   channel: 'Demo', discount: 0.625, base: { input: 1, output: 2, cache_read: 0, cache_write: 0 }, enabled: true
 }
 const project: SupplyOffer = { ...q, auth: 'project', platform: 'gemini', channel: 'Cloud' }
+const antigravity: SupplyOffer = { ...q, auth: 'refresh_token', platform: 'antigravity', channel: 'Antigravity', base_url: 'https://cloudcode-pa.googleapis.com', model: 'claude-sonnet-4-6' }
 const grant = { grant_id: 'single-use', project_id: 'project-test', expires_at: '2099-01-01T00:00:00Z' }
 function render(quote = q, connected = false) {
   return mount(QuotedSupplyDialog, {
@@ -122,6 +123,40 @@ describe('按渠道接入供给', () => {
     expect(payload).not.toHaveProperty('concurrency')
     returned.unmount()
     expect(api.cancelProject).not.toHaveBeenCalled()
+  })
+
+  it('Antigravity 粘贴 RT 后换取一次性授权并提交', async () => {
+    const wrapper = render(antigravity)
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    expect(wrapper.find('input[type=radio]').exists()).toBe(false)
+    await wrapper.get('textarea').setValue('1//fixture-refresh-token')
+    await wrapper.get('form').trigger('submit')
+    expect(api.startAntigravity).not.toHaveBeenCalled()
+    await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
+    api.startAntigravity.mockResolvedValueOnce({ grant_id: 'ag-grant', expires_at: '2099-01-01T00:00:00Z' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//fixture-refresh-token', true)
+    const payload = api.testAccount.mock.calls[0][0]
+    expect(payload).toMatchObject({ connection_kind: 'oauth', type: 'oauth', platform: 'antigravity', oauth_grant_id: 'ag-grant' })
+    expect(payload).not.toHaveProperty('credentials')
+    expect(payload).not.toHaveProperty('proxy_mode')
+    expect(api.createAccount).toHaveBeenCalledWith(expect.objectContaining({ oauth_grant_id: 'ag-grant' }))
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('Antigravity 授权失败时不提交账号', async () => {
+    const wrapper = render(antigravity)
+    await wrapper.get('textarea').setValue('1//fixture-refresh-token')
+    await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
+    api.startAntigravity.mockRejectedValueOnce({ reason: 'SUPPLY_ANTIGRAVITY_FAILED' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.testAccount).not.toHaveBeenCalled()
+    expect(api.createAccount).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('未提交的项目凭据在关闭时撤销，不安全的页面不允许开始授权', async () => {
