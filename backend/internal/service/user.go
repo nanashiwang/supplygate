@@ -19,6 +19,7 @@ type User struct {
 	AvatarSHA256      string
 	PasswordHash      string
 	Role              string
+	StoredRole        string `json:"-"` // 读取时的角色，用于防止并发资料更新覆盖角色变更。
 	HasSupplierAccess bool
 	SupplierStatus    string
 	UserType          string
@@ -70,10 +71,17 @@ func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
 }
 
-// GatewayConcurrency returns the caller limit. Non-admin profiles supply
-// resources only, including legacy profiles with a stored concurrency value.
+// CanUseGateway grants personal key access only. Management always requires IsAdmin.
+func CanUseGateway(role string) bool {
+	return role == RoleAdmin || role == RoleKeyAdmin
+}
+
+func CanUseSupplyWorkspace(role string) bool {
+	return role == RoleUser || role == RoleSupplier || role == RoleKeyAdmin
+}
+
 func (u *User) GatewayConcurrency() int {
-	if !u.IsAdmin() {
+	if !CanUseGateway(u.Role) {
 		return 0
 	}
 	return u.Concurrency

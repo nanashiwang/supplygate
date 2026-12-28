@@ -131,6 +131,7 @@ func TestUserListOnlyShowsAndQueriesGatewayCallerConcurrency(t *testing.T) {
 		{ID: 1, Role: service.RoleUser, Concurrency: 5},
 		{ID: 2, Role: service.RoleSupplier, Concurrency: 7},
 		{ID: 3, Role: service.RoleAdmin, Concurrency: 11},
+		{ID: 4, Role: service.RoleKeyAdmin, Concurrency: 6},
 	}
 	load := &userLoadRecorder{}
 	handler := NewUserHandler(admin, service.NewConcurrencyService(load))
@@ -139,18 +140,20 @@ func TestUserListOnlyShowsAndQueriesGatewayCallerConcurrency(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
 	handler.List(c)
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Equal(t, []service.UserWithConcurrency{{ID: 3, MaxConcurrency: 11}}, load.requested)
+	require.Equal(t, []service.UserWithConcurrency{{ID: 3, MaxConcurrency: 11}, {ID: 4, MaxConcurrency: 6}}, load.requested)
 	var resp struct {
 		Data struct {
 			Items []map[string]any `json:"items"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t, resp.Data.Items, 3)
+	require.Len(t, resp.Data.Items, 4)
 	for _, item := range resp.Data.Items {
 		if item["role"] == service.RoleAdmin {
 			require.EqualValues(t, 11, item["concurrency"])
 			require.EqualValues(t, 2, item["current_concurrency"])
+		} else if item["role"] == service.RoleKeyAdmin {
+			require.EqualValues(t, 6, item["concurrency"])
 		} else {
 			require.NotContains(t, item, "concurrency")
 			require.NotContains(t, item, "current_concurrency")

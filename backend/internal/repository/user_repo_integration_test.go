@@ -407,22 +407,29 @@ func (s *UserRepoSuite) TestConcurrencyChangesOnlyAffectGatewayCallers() {
 	supplier := s.mustCreateUser(&service.User{Role: service.RoleSupplier, Concurrency: 4})
 	user := s.mustCreateUser(&service.User{Role: service.RoleUser, Concurrency: 7})
 	admin := s.mustCreateUser(&service.User{Role: service.RoleAdmin, Concurrency: 2})
-	ids := []int64{user.ID, admin.ID, supplier.ID}
+	caller := s.mustCreateUser(&service.User{Role: service.RoleKeyAdmin, Concurrency: 3})
+	ids := []int64{user.ID, admin.ID, supplier.ID, caller.ID}
+
+	callers, _, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, service.UserListFilters{GatewayCallersOnly: true})
+	s.Require().NoError(err)
+	s.Require().Len(callers, 2)
+	s.Require().ElementsMatch([]int64{admin.ID, caller.ID}, []int64{callers[0].ID, callers[1].ID})
+	s.Require().NoError(s.repo.UpdateConcurrency(s.ctx, caller.ID, 2))
 
 	s.Require().ErrorIs(s.repo.UpdateConcurrency(s.ctx, user.ID, 3), service.ErrUserNotFound)
 	s.Require().ErrorIs(s.repo.UpdateConcurrency(s.ctx, supplier.ID, 3), service.ErrUserNotFound)
 	count, err := s.repo.BatchSetConcurrency(s.ctx, ids, 12)
 	s.Require().NoError(err)
-	s.Require().Equal(1, count)
+	s.Require().Equal(2, count)
 	count, err = s.repo.BatchAddConcurrency(s.ctx, ids, -1)
 	s.Require().NoError(err)
-	s.Require().Equal(1, count)
+	s.Require().Equal(2, count)
 
-	for id, expected := range map[int64]int{user.ID: 7, supplier.ID: 4, admin.ID: 11} {
+	for id, expected := range map[int64]int{user.ID: 7, supplier.ID: 4, admin.ID: 11, caller.ID: 11} {
 		got, err := s.repo.GetByID(s.ctx, id)
 		s.Require().NoError(err)
 		s.Require().Equal(expected, got.Concurrency)
-		if id != admin.ID {
+		if id != admin.ID && id != caller.ID {
 			s.Require().Zero(got.GatewayConcurrency())
 		}
 	}

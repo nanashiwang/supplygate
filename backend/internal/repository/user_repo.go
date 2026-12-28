@@ -254,7 +254,13 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User) error
 	}
 	oldEmail := existing.Email
 
+	// A stale profile save must never restore revoked gateway privileges.
+	storedRole := userIn.StoredRole
+	if storedRole == "" {
+		storedRole = userIn.Role
+	}
 	updateOp := txClient.User.UpdateOneID(userIn.ID).
+		Where(dbuser.RoleEQ(storedRole)).
 		SetEmail(userIn.Email).
 		SetUsername(userIn.Username).
 		SetNotes(userIn.Notes).
@@ -302,6 +308,7 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User) error
 		}
 	}
 
+	userIn.StoredRole = updated.Role
 	userIn.UpdatedAt = updated.UpdatedAt
 	return nil
 }
@@ -458,6 +465,9 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 
 	if filters.Status != "" {
 		q = q.Where(dbuser.StatusEQ(filters.Status))
+	}
+	if filters.GatewayCallersOnly {
+		q = q.Where(dbuser.RoleIn(service.RoleAdmin, service.RoleKeyAdmin))
 	}
 	if filters.Role != "" {
 		q = q.Where(dbuser.RoleEQ(filters.Role))
@@ -822,7 +832,7 @@ func (r *userRepository) DeductBalance(ctx context.Context, id int64, amount flo
 
 func (r *userRepository) UpdateConcurrency(ctx context.Context, id int64, amount int) error {
 	client := clientFromContext(ctx, r.client)
-	n, err := client.User.Update().Where(dbuser.IDEQ(id), dbuser.RoleEQ(service.RoleAdmin)).AddConcurrency(amount).Save(ctx)
+	n, err := client.User.Update().Where(dbuser.IDEQ(id), dbuser.RoleIn(service.RoleAdmin, service.RoleKeyAdmin)).AddConcurrency(amount).Save(ctx)
 	if err != nil {
 		return translatePersistenceError(err, service.ErrUserNotFound, nil)
 	}
@@ -840,8 +850,8 @@ func (r *userRepository) BatchSetConcurrency(ctx context.Context, userIDs []int6
 		value = 0
 	}
 	res, err := r.sql.ExecContext(ctx,
-		"UPDATE users SET concurrency = $1, updated_at = NOW() WHERE id = ANY($2) AND deleted_at IS NULL AND role = $3",
-		value, pq.Array(userIDs), service.RoleAdmin)
+		"UPDATE users SET concurrency = $1, updated_at = NOW() WHERE id = ANY($2) AND deleted_at IS NULL AND role IN ($3, $4)",
+		value, pq.Array(userIDs), service.RoleAdmin, service.RoleKeyAdmin)
 	if err != nil {
 		return 0, fmt.Errorf("batch set concurrency: %w", err)
 	}
@@ -854,8 +864,8 @@ func (r *userRepository) BatchAddConcurrency(ctx context.Context, userIDs []int6
 		return 0, nil
 	}
 	res, err := r.sql.ExecContext(ctx,
-		"UPDATE users SET concurrency = GREATEST(concurrency + $1, 0), updated_at = NOW() WHERE id = ANY($2) AND deleted_at IS NULL AND role = $3",
-		delta, pq.Array(userIDs), service.RoleAdmin)
+		"UPDATE users SET concurrency = GREATEST(concurrency + $1, 0), updated_at = NOW() WHERE id = ANY($2) AND deleted_at IS NULL AND role IN ($3, $4)",
+		delta, pq.Array(userIDs), service.RoleAdmin, service.RoleKeyAdmin)
 	if err != nil {
 		return 0, fmt.Errorf("batch add concurrency: %w", err)
 	}
@@ -1043,6 +1053,7 @@ func applyUserEntityToService(dst *service.User, src *dbent.User) {
 		return
 	}
 	dst.ID = src.ID
+	dst.StoredRole = src.Role
 	dst.LoginName = src.LoginName
 	dst.SignupSource = src.SignupSource
 	dst.LastLoginAt = src.LastLoginAt

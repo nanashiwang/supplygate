@@ -31,9 +31,9 @@ func (r *supplierRepository) CreateWorkspaceIfMissing(ctx context.Context, userI
 	_, err := r.sql.ExecContext(ctx, `INSERT INTO supplier_profiles
 		(user_id, company_name, status, account_submission_enabled)
 		SELECT id, '用户 #' || id, $2, TRUE FROM users
-		WHERE id = $1 AND role IN ($3, $4) AND status = $5 AND deleted_at IS NULL
+		WHERE id = $1 AND role IN ($3, $4, $5) AND status = $6 AND deleted_at IS NULL
 		ON CONFLICT (user_id) DO NOTHING`,
-		userID, service.SupplierStatusApproved, service.RoleUser, service.RoleSupplier, service.StatusActive)
+		userID, service.SupplierStatusApproved, service.RoleUser, service.RoleSupplier, service.RoleKeyAdmin, service.StatusActive)
 	return err
 }
 

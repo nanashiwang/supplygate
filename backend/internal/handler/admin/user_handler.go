@@ -34,6 +34,7 @@ func NewUserHandler(adminService service.AdminService, concurrencyService *servi
 
 // CreateUserRequest represents admin create user request
 type CreateUserRequest struct {
+	Role          string  `json:"role" binding:"omitempty,oneof=user key_admin"`
 	Email         string  `json:"email" binding:"omitempty,email"`
 	Password      string  `json:"password" binding:"required,min=6"`
 	Username      string  `json:"username" binding:"required"`
@@ -45,6 +46,7 @@ type CreateUserRequest struct {
 // UpdateUserRequest represents admin update user request
 // 使用指针类型来区分"未提供"和"设置为0"
 type UpdateUserRequest struct {
+	Role          string   `json:"role" binding:"omitempty,oneof=user key_admin"`
 	LoginName     *string  `json:"login_name"`
 	Email         string   `json:"email" binding:"omitempty,email"`
 	Password      string   `json:"password" binding:"omitempty,min=6"`
@@ -122,13 +124,12 @@ func (h *UserHandler) List(c *gin.Context) {
 		return
 	}
 
-	// Only administrators can send gateway requests. Do not read Redis
-	// counters for suppliers, even for profiles with old limits.
+	// Only read Redis counters for accounts with gateway access.
 	var loadInfo map[int64]*service.UserLoadInfo
 	if h.concurrencyService != nil {
 		var callers []service.UserWithConcurrency
 		for i := range users {
-			if users[i].IsAdmin() {
+			if service.CanUseGateway(users[i].Role) {
 				callers = append(callers, service.UserWithConcurrency{
 					ID: users[i].ID, MaxConcurrency: users[i].Concurrency,
 				})
@@ -243,6 +244,7 @@ func (h *UserHandler) Create(c *gin.Context) {
 	}
 
 	user, err := h.adminService.CreateUser(c.Request.Context(), &service.CreateUserInput{
+		Role:          req.Role,
 		Email:         req.Email,
 		Password:      req.Password,
 		Username:      req.Username,
@@ -275,6 +277,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 
 	// 使用指针类型直接传递，nil 表示未提供该字段
 	user, err := h.adminService.UpdateUser(c.Request.Context(), userID, &service.UpdateUserInput{
+		Role:          req.Role,
 		LoginName:     req.LoginName,
 		Email:         req.Email,
 		Password:      req.Password,
@@ -511,7 +514,7 @@ func (h *UserHandler) BatchUpdateConcurrency(c *gin.Context) {
 		page := 1
 		const pageSize = 500
 		for {
-			users, _, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, service.UserListFilters{Role: service.RoleAdmin}, "id", "asc")
+			users, _, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, service.UserListFilters{GatewayCallersOnly: true}, "id", "asc")
 			if err != nil {
 				response.ErrorFrom(c, err)
 				return

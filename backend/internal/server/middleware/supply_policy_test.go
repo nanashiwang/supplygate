@@ -78,6 +78,8 @@ func TestSupplyWorkspaceSeparatesReadWithdrawAndSubmit(t *testing.T) {
 	}{
 		{service.RoleUser, true, 204, 204},
 		{service.RoleSupplier, true, 204, 204},
+		{service.RoleKeyAdmin, true, 204, 204},
+		{service.RoleKeyAdmin, false, 204, 403},
 		{service.RoleUser, false, 204, 403},
 		{service.RoleAdmin, true, 403, 403},
 	} {
@@ -95,5 +97,37 @@ func TestSupplyWorkspaceSeparatesReadWithdrawAndSubmit(t *testing.T) {
 			r.ServeHTTP(w, httptest.NewRequest(method, "/accounts", nil))
 			require.Equal(t, expected, w.Code)
 		}
+	}
+}
+
+func TestKeyAdminCanCallScopedGatewayWithoutAdminAccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, mode := range []string{config.RunModeSimple, config.RunModeStandard} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := &config.Config{RunMode: mode}
+			svc := newTestAPIKeyService(fakeAPIKeyRepo{getByKey: func(_ context.Context, key string) (*service.APIKey, error) {
+				return &service.APIKey{ID: 91, Key: key, UserID: 44, Status: service.StatusActive, PoolScopes: []string{service.PoolScopeGeminiAPI},
+					User: &service.User{ID: 44, Status: service.StatusActive, Role: service.RoleKeyAdmin, Concurrency: 3}}, nil
+			}})
+			r := gin.New()
+			check := func(c *gin.Context) {
+				role, _ := GetUserRoleFromContext(c)
+				require.Equal(t, service.RoleKeyAdmin, role)
+				require.True(t, service.IsAllPoolScheduling(c.Request.Context()))
+				require.Equal(t, []string{service.PoolScopeGeminiAPI}, service.PoolScopesFromContext(c.Request.Context()))
+				subject, _ := GetAuthSubjectFromContext(c)
+				require.Equal(t, 3, subject.Concurrency)
+				c.Status(204)
+			}
+			r.GET("/v1/models", gin.HandlerFunc(NewAPIKeyAuthMiddleware(svc, nil, cfg)), RequireGroupAssignment(nil, AnthropicErrorWriter), check)
+			r.GET("/v1beta/models", APIKeyAuthGoogle(svc, cfg), RequireGroupAssignment(nil, GoogleErrorWriter), check)
+			for _, path := range []string{"/v1/models", "/v1beta/models"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer gateway-test-key")
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				require.Equal(t, 204, w.Code, w.Body.String())
+			}
+		})
 	}
 }

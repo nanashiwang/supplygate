@@ -15,6 +15,7 @@ const (
 // Role constants
 const (
 	RoleAdmin    = domain.RoleAdmin
+	RoleKeyAdmin = domain.RoleKeyAdmin
 	RoleUser     = domain.RoleUser
 	RoleSupplier = domain.RoleSupplier
 )

@@ -59,10 +59,10 @@ func RegisterUserRoutes(
 			}
 		}
 
-		// API Key管理
-		// 调用、订阅和消费数据属于管理员工作区。普通用户仅管理自己的供给和结算。
-		operator := authenticated.Group("", middleware.AdminOnly())
-		keys := operator.Group("/keys")
+		// 仅开放本人密钥与列表所需的本人密钥用量。其他运营接口仍限完整管理员。
+		caller := authenticated.Group("", middleware.GatewayKeysOnly())
+		caller.POST("/usage/dashboard/api-keys-usage", h.Usage.DashboardAPIKeysUsage)
+		keys := caller.Group("/keys")
 		{
 			keys.GET("", h.APIKey.List)
 			keys.GET("/:id", h.APIKey.GetByID)
@@ -71,6 +71,7 @@ func RegisterUserRoutes(
 			keys.DELETE("/:id", h.APIKey.Delete)
 		}
 
+		operator := authenticated.Group("", middleware.AdminOnly())
 		// 用户可用分组（非管理员接口）
 		groups := operator.Group("/groups")
 		{
@@ -102,7 +103,6 @@ func RegisterUserRoutes(
 			usage.GET("/dashboard/stats", h.Usage.DashboardStats)
 			usage.GET("/dashboard/trend", h.Usage.DashboardTrend)
 			usage.GET("/dashboard/models", h.Usage.DashboardModels)
-			usage.POST("/dashboard/api-keys-usage", h.Usage.DashboardAPIKeysUsage)
 		}
 
 		// 公告（用户可见）

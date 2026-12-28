@@ -9,6 +9,15 @@ import (
 // AdminOnly 管理员权限中间件
 // 必须在JWTAuth中间件之后使用
 func AdminOnly() gin.HandlerFunc {
+	return requireRole(func(role string) bool { return role == service.RoleAdmin }, "Admin access required")
+}
+
+// GatewayKeysOnly grants access to the signed-in user's own keys and their usage.
+func GatewayKeysOnly() gin.HandlerFunc {
+	return requireRole(service.CanUseGateway, "Gateway key access required")
+}
+
+func requireRole(allowed func(string) bool, message string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role, ok := GetUserRoleFromContext(c)
 		if !ok {
@@ -16,9 +25,8 @@ func AdminOnly() gin.HandlerFunc {
 			return
 		}
 
-		// 检查是否为管理员
-		if role != service.RoleAdmin {
-			AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
+		if !allowed(role) {
+			AbortWithError(c, 403, "FORBIDDEN", message)
 			return
 		}
 

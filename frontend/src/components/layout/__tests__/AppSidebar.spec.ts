@@ -17,7 +17,7 @@ const componentSource = readFileSync(componentPath, 'utf8')
 const stylePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../style.css')
 const styleSource = readFileSync(stylePath, 'utf8')
 
-async function renderSidebar(role: 'admin' | 'user') {
+async function renderSidebar(role: 'admin' | 'user' | 'key_admin') {
   const pinia = createPinia()
   useAuthStore(pinia).$patch({ user: { role } })
   vi.spyOn(useAdminSettingsStore(pinia), 'fetch').mockResolvedValue(undefined)
@@ -106,6 +106,19 @@ describe('AppSidebar supplier registration navigation', () => {
     expect(componentSource).not.toContain('hasSupplierProfile')
     expect(componentSource).not.toContain('/supplier/apply')
     expect(componentSource).not.toContain('供应商入驻')
+  })
+
+  it('密钥管理员比普通用户只多一个调用密钥入口', async () => {
+    const regular = await renderSidebar('user')
+    const caller = await renderSidebar('key_admin')
+    const links = caller.findAll('nav a').map(link => link.attributes('href'))
+    expect(caller.get('a[href="/keys"]').text()).toBe('调用密钥')
+    expect(links.filter(path => path !== '/keys')).toEqual(
+      regular.findAll('nav a').map(link => link.attributes('href'))
+    )
+    expect(caller.find('version-badge-stub').exists()).toBe(false)
+    regular.unmount()
+    caller.unmount()
   })
 
   it('groups supply pages under Supply and finance pages under Finance', async () => {

@@ -25,7 +25,7 @@
                   {{ displayName }}
                 </h2>
                 <span :class="['badge', user?.role === 'admin' ? 'badge-primary' : 'badge-gray']">
-                  {{ user?.role === 'admin' ? t('profile.administrator') : t('profile.user') }}
+                  {{ user?.role === 'admin' ? t('profile.administrator') : user?.role === 'key_admin' ? t('admin.users.roles.key_admin') : t('profile.user') }}
                 </span>
                 <span
                   :class="['badge', user?.status === 'active' ? 'badge-success' : 'badge-danger']"
@@ -75,7 +75,7 @@
                 </p>
               </div>
               <div
-                v-if="user?.role === 'admin'"
+                v-if="user?.role === 'admin' || user?.role === 'key_admin'"
                 data-testid="profile-overview-metric-concurrency"
                 class="rounded-2xl bg-white/85 px-4 py-3 shadow-sm ring-1 ring-white/70 dark:bg-dark-900/60 dark:ring-dark-700"
               >

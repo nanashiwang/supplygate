@@ -55,13 +55,13 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			return
 		}
 		// 历史普通用户 Key 也不能绕过工作区权限，简易模式同样生效。
-		if !apiKey.User.IsAdmin() {
+		if !service.CanUseGateway(apiKey.User.Role) {
 			abortWithGoogleError(c, 403, "An administrator gateway key is required")
 			return
 		}
 
-		// 管理员全号池/指定号池 Key（未绑定单一分组）：启用跨分组号池调度上下文。
-		if apiKey.GroupID == nil && apiKey.User.IsAdmin() {
+		// 全号池/指定号池 Key（未绑定单一分组）：启用跨分组号池调度上下文。
+		if apiKey.GroupID == nil {
 			ctx := service.WithAllPoolScheduling(c.Request.Context())
 			if len(apiKey.PoolScopes) > 0 {
 				ctx = service.WithPoolScopes(ctx, apiKey.PoolScopes)
@@ -130,11 +130,6 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			if needsMaintenance {
 				maintenanceCopy := *subscription
 				subscriptionService.DoWindowMaintenance(&maintenanceCopy)
-			}
-		} else if !apiKey.User.IsAdmin() {
-			if apiKey.User.Balance <= 0 {
-				abortWithGoogleError(c, 403, "Insufficient account balance")
-				return
 			}
 		}
 

@@ -13,6 +13,7 @@ const (
 // Role constants
 const (
 	RoleAdmin    = "admin"
+	RoleKeyAdmin = "key_admin"
 	RoleUser     = "user"
 	RoleSupplier = "supplier"
 )

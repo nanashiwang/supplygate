@@ -904,7 +904,7 @@ export default {
     groupScope: '此 Key 可调用该用户在此平台分组下已获批准的模型。系统将自动关联分组订阅。',
 
     gatewayKeys: '调用密钥',
-    gatewayHint: '由管理员统一创建调用 Key，可一键调用所有用户的全部号池，或按平台统一分组独立设置额度、速率和有效期。',
+    gatewayHint: '创建自己的调用 Key，可按号池设置额度、速率和有效期。',
     help: '需要帮助？',
     helpHint: '提交工单，联系管理员',
     guideSupplier: '工作台使用指南',
@@ -1645,8 +1645,8 @@ export default {
     unifiedPoolScope: '此 Key 将统一调度所选号池内所有已批准用户的账号，并按命中账号自动归属各提供者结算用量。',
     unifiedPoolTag: '平台统一池',
     supplierGroupTag: '单用户分组',
-    adminUnifiedBannerTitle: '管理员统一调用号池',
-    adminUnifiedBannerDesc: '普通用户仅负责授权与贡献号池，调用 Key 由管理员在此统一创建与分发；可直接关联「全部号池」或按账号种类多选指定号池。',
+    adminUnifiedBannerTitle: '调用密钥',
+    adminUnifiedBannerDesc: '这里只显示你自己的 Key。创建时可选择「全部号池」，也可按账号种类指定一个或多个号池。',
     searchGroup: '搜索号池...',
     noGroupFound: '未找到匹配的号池',
     created: '创建时间',
@@ -2756,8 +2756,13 @@ export default {
       deleteConfirm: "确定要删除用户 '{email}' 吗？此操作无法撤销。",
       roles: {
         admin: '管理员',
-        user: '用户'
+        key_admin: '密钥管理员',
+        user: '普通用户',
+        supplier: '供号用户'
       },
+      keyAdminHint: '密钥管理员保留普通用户权限，可创建、管理自己的 Key 并调用号池，无法进入管理后台。',
+      revokeKeyAccessHint: '保存后，该用户将无法管理密钥，已有 Key 也将停止调用。密钥会保留，重新授权后可继续使用。',
+      defaultCallerConcurrency: '使用站点默认并发数',
       form: {
         emailLabel: '邮箱',
         emailPlaceholder: '请输入邮箱',

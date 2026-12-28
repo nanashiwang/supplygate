@@ -904,7 +904,7 @@ export default {
     groupScope: 'This key can call approved models in the selected contributor and platform group. Its subscription is linked automatically.',
 
     gatewayKeys: 'Gateway keys',
-    gatewayHint: 'Admin-managed keys for calling all users’ approved account pools uniformly or by platform group, with independent quotas, rate limits, and expiry.',
+    gatewayHint: 'Create your own keys and set quotas, rate limits, and expiry dates.',
     help: 'Need help?',
     helpHint: 'Contact support',
     guideSupplier: 'Workspace guide',
@@ -1646,8 +1646,8 @@ export default {
     unifiedPoolScope: 'Schedules across approved accounts in the selected pool(s) and attributes usage to each contributor.',
     unifiedPoolTag: 'Unified Pool',
     supplierGroupTag: 'Single Provider',
-    adminUnifiedBannerTitle: 'Admin Unified Pool Keys',
-    adminUnifiedBannerDesc: 'Contributors only connect accounts to the pool. Admins create and manage gateway keys here—bind to "All Pools" or select specific account pools.',
+    adminUnifiedBannerTitle: 'Gateway keys',
+    adminUnifiedBannerDesc: 'Only your own keys appear here. Choose "All Pools" or select one or more pools by account type.',
     searchGroup: 'Search pools...',
     noGroupFound: 'No pools found',
     created: 'Created',
@@ -2803,8 +2803,13 @@ export default {
       totalRecharged: 'Total Recharged',
       roles: {
         admin: 'Admin',
-        user: 'User'
+        key_admin: 'Key admin',
+        user: 'User',
+        supplier: 'Supplier'
       },
+      keyAdminHint: 'Key admins keep regular user access and can manage their own keys and call the gateway. They cannot access the admin console.',
+      revokeKeyAccessHint: 'Saving disables key management and gateway calls for this user. Existing keys are kept and can be used again if you restore access.',
+      defaultCallerConcurrency: 'Use site default',
       // Settings Dropdowns
       filterSettings: 'Filter Settings',
       columnSettings: 'Column Settings',

@@ -671,6 +671,9 @@ func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user 
 		return ErrBillingServiceUnavailable
 	}
 
+	if user == nil {
+		return ErrUserNotFound
+	}
 	// 判断计费模式
 	isSubscriptionMode := group != nil && group.IsSubscriptionType() && subscription != nil
 
@@ -678,7 +681,7 @@ func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user 
 		if err := s.checkSubscriptionEligibility(ctx, user.ID, group, subscription); err != nil {
 			return err
 		}
-	} else if user == nil || !user.IsAdmin() {
+	} else if !CanUseGateway(user.Role) {
 		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
 			return err
 		}

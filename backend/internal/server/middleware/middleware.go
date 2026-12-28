@@ -102,7 +102,7 @@ func GoogleErrorWriter(c *gin.Context, status int, message string) {
 }
 
 // RequireGroupAssignment 检查 API Key 是否已分配到分组，
-// 如果未分组且非管理员全号池 Key 且系统设置不允许未分组 Key 调度则返回 403。
+// 如果未分组且无号池调用权限 且系统设置不允许未分组 Key 调度则返回 403。
 func RequireGroupAssignment(settingService *service.SettingService, writeError GatewayErrorWriter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
@@ -110,8 +110,8 @@ func RequireGroupAssignment(settingService *service.SettingService, writeError G
 			c.Next()
 			return
 		}
-		// 管理员全号池 Key（未绑定单一分组）直接放行，用于统一调用所有用户的号池。
-		if apiKey.User != nil && apiKey.User.IsAdmin() {
+		// 有调用权限的全号池 Key（未绑定单一分组）直接放行，用于统一调用所有用户的号池。
+		if apiKey.User != nil && service.CanUseGateway(apiKey.User.Role) {
 			c.Next()
 			return
 		}

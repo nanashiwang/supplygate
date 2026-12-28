@@ -57,7 +57,7 @@ export async function list(
   pageSize: number = 20,
   filters?: {
     status?: 'active' | 'disabled'
-    role?: 'admin' | 'user'
+    role?: AdminUser['role']
     user_type?: 'regular' | 'supplier'
     search?: string
     group_name?: string         // fuzzy filter by allowed group name
@@ -117,6 +117,7 @@ export async function getById(id: number): Promise<AdminUser> {
 export async function create(userData: {
   username: string
   password: string
+  role?: UpdateUserRequest['role']
   allowed_groups?: number[] | null
 }): Promise<AdminUser> {
   const { data } = await apiClient.post<AdminUser>('/admin/users', userData)

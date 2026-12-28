@@ -1284,14 +1284,14 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		return
 	}
 
-	// 余额模式（管理员统一号池 Key 不依赖管理员个人余额，避免 /v1/usage 和 CC-Switch 误报余额 0）
+	// 余额模式（统一号池 Key 不依赖个人余额，避免 /v1/usage 和 CC-Switch 误报余额 0）
 	latestUser, err := h.userService.GetByID(ctx, subject.UserID)
 	if err != nil {
 		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to get user info")
 		return
 	}
 
-	if latestUser != nil && latestUser.IsAdmin() {
+	if latestUser != nil && service.CanUseGateway(latestUser.Role) {
 		planName := "统一号池（不限额）"
 		if apiKey.Group != nil && strings.TrimSpace(apiKey.Group.Name) != "" {
 			planName = apiKey.Group.Name + "（不限额）"

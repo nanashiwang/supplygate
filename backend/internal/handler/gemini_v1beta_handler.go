@@ -40,7 +40,7 @@ func isGeminiV1BetaAllowed(c *gin.Context, apiKey *service.APIKey) bool {
 	if apiKey.Group != nil {
 		return apiKey.Group.Platform == service.PlatformGemini
 	}
-	return apiKey.GroupID == nil && (service.IsAllPoolScheduling(c.Request.Context()) || (apiKey.User != nil && apiKey.User.IsAdmin()))
+	return apiKey.GroupID == nil && (service.IsAllPoolScheduling(c.Request.Context()) || (apiKey.User != nil && service.CanUseGateway(apiKey.User.Role)))
 }
 
 // GeminiV1BetaListModels proxies:

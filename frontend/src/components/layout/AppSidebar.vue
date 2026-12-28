@@ -136,6 +136,7 @@ const platformUsageItem = computed<NavItem>(() => ({
 const supplierNavItems = computed((): NavItem[] => [
   platformUsageItem.value,
   { path: '/supplier/dashboard', label: t('monitor.title'), icon: Activity },
+  ...(authStore.canUseGateway ? [{ path: '/keys', label: t('workspace.gatewayKeys'), icon: KeyRound }] : []),
   {
     path: '/supplier/supply-group',
     label: t('workspace.supply'),

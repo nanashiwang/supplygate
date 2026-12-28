@@ -444,7 +444,7 @@ func enrichSupplierAccess(ctx context.Context, supplierService *service.Supplier
 	if err != nil {
 		return err
 	}
-	user.HasSupplierAccess = !user.IsAdmin() && (allowed || (profile == nil && (user.Role == service.RoleUser || user.Role == service.RoleSupplier)))
+	user.HasSupplierAccess = service.CanUseSupplyWorkspace(user.Role) && (allowed || profile == nil)
 	user.SupplierStatus = ""
 	if profile != nil {
 		user.SupplierStatus = profile.Status

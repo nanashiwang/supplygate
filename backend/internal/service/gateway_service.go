@@ -7935,7 +7935,7 @@ type postUsageBillingParams struct {
 }
 
 func (p *postUsageBillingParams) shouldDeductUserBalance() bool {
-	return !p.IsSubscriptionBill && p.Cost != nil && p.Cost.ActualCost > 0 && p.User != nil && !p.User.IsAdmin()
+	return !p.IsSubscriptionBill && p.Cost != nil && p.Cost.ActualCost > 0 && p.User != nil && !CanUseGateway(p.User.Role)
 }
 
 func (p *postUsageBillingParams) shouldDeductAPIKeyQuota() bool {

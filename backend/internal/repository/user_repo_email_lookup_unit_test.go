@@ -225,3 +225,18 @@ func TestUserRepositoryCreateSerializesNormalizedEmailConflictsUnderConcurrency(
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 }
+
+func TestProfileSaveCannotRestoreRevokedKeyAdminRole(t *testing.T) {
+	repo, _ := newUserEntRepo(t)
+	u := &service.User{LoginName: "caller", Username: "caller", PasswordHash: "hash", Role: service.RoleKeyAdmin, Status: service.StatusActive}
+	require.NoError(t, repo.Create(t.Context(), u))
+	stale, err := repo.GetByID(t.Context(), u.ID)
+	require.NoError(t, err)
+	u.Role = service.RoleUser
+	require.NoError(t, repo.Update(t.Context(), u))
+	stale.Username = "new nickname"
+	require.Error(t, repo.Update(t.Context(), stale))
+	current, err := repo.GetByID(t.Context(), u.ID)
+	require.NoError(t, err)
+	require.Equal(t, service.RoleUser, current.Role)
+}

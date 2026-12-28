@@ -137,3 +137,64 @@ func TestAdminUserLoginNameIndependentOfNicknameAndEmail(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalidLoginName)
 	}
 }
+
+func TestWorkspaceRoleAssignmentAndRevocation(t *testing.T) {
+	repo := &userRepoStub{nextID: 12}
+	cache := &authCacheInvalidatorStub{}
+	svc := &adminServiceImpl{
+		userRepo: repo, authCacheInvalidator: cache, redeemCodeRepo: &balanceRedeemRepoStub{},
+		settingService: NewSettingService(&settingRepoStub{values: map[string]string{
+			SettingKeyDefaultConcurrency: "4",
+		}}, &config.Config{}),
+	}
+	for _, role := range []string{RoleAdmin, RoleSupplier, "invalid"} {
+		_, err := svc.CreateUser(t.Context(), &CreateUserInput{Username: "tester", Password: "test-pass", Role: role})
+		require.Error(t, err)
+	}
+	require.Empty(t, repo.created)
+
+	u, err := svc.CreateUser(t.Context(), &CreateUserInput{Username: "tester", Password: "test-pass", Role: RoleKeyAdmin})
+	require.NoError(t, err)
+	require.False(t, u.IsAdmin())
+	require.True(t, CanUseSupplyWorkspace(u.Role))
+	require.Equal(t, 4, u.GatewayConcurrency())
+	require.Zero(t, u.Balance)
+
+	_, err = svc.UpdateUser(t.Context(), u.ID, &UpdateUserInput{Role: RoleAdmin})
+	require.Error(t, err)
+	require.Empty(t, repo.updated)
+	u, err = svc.UpdateUser(t.Context(), u.ID, &UpdateUserInput{Role: RoleUser})
+	require.NoError(t, err)
+	require.False(t, CanUseGateway(u.Role))
+	require.Zero(t, u.GatewayConcurrency())
+	require.Equal(t, []int64{12}, cache.userIDs, "revocation must invalidate every existing key")
+
+	limit := 8
+	u, err = svc.UpdateUser(t.Context(), u.ID, &UpdateUserInput{Role: RoleKeyAdmin, Concurrency: &limit})
+	require.NoError(t, err)
+	require.Equal(t, 8, u.GatewayConcurrency())
+	require.Equal(t, []int64{12, 12}, cache.userIDs)
+	u, err = svc.UpdateUser(t.Context(), u.ID, &UpdateUserInput{})
+	require.NoError(t, err)
+	require.Equal(t, RoleKeyAdmin, u.Role)
+	require.Equal(t, 8, u.GatewayConcurrency())
+
+	repo.user = &User{ID: 1, Role: RoleAdmin}
+	_, err = svc.UpdateUser(t.Context(), 1, &UpdateUserInput{Role: RoleKeyAdmin})
+	require.Error(t, err)
+	require.True(t, repo.user.IsAdmin())
+}
+
+func TestKeyAdminBillingUsesKeyLimitsWithoutPersonalBalance(t *testing.T) {
+	user := &User{ID: 12, Role: RoleKeyAdmin}
+	s := &BillingCacheService{cfg: &config.Config{RunMode: config.RunModeStandard}}
+	require.NoError(t, s.CheckBillingEligibility(t.Context(), user, nil, nil, nil))
+	cmd := buildUsageBillingCommand("key-admin", nil, &postUsageBillingParams{
+		Cost: &CostBreakdown{TotalCost: 1.5, ActualCost: 1.5}, User: user, Account: &Account{ID: 3},
+		APIKey: &APIKey{ID: 10, Quota: 100, RateLimit1d: 20}, APIKeyService: noopAPIKeyQuotaUpdater{},
+	})
+	require.NotNil(t, cmd)
+	require.Zero(t, cmd.BalanceCost)
+	require.Equal(t, 1.5, cmd.APIKeyQuotaCost)
+	require.Equal(t, 1.5, cmd.APIKeyRateLimitCost)
+}

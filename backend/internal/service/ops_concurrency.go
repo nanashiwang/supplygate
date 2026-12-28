@@ -270,7 +270,7 @@ func (s *OpsService) listAllActiveUsersForOps(ctx context.Context) ([]User, erro
 			Page:     page,
 			PageSize: opsAccountsPageSize,
 		}, UserListFilters{
-			Status: StatusActive, Role: RoleAdmin,
+			Status: StatusActive, GatewayCallersOnly: true,
 		})
 		if err != nil {
 			return nil, err

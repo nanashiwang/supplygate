@@ -88,9 +88,12 @@ describe('supplier routes', () => {
     }
   })
 
-  it('reserves gateway and buyer pages for administrators', async () => {
+  it('allows personal key access separately from administrator pages', async () => {
     const { default: router } = await import('@/router')
-    for (const path of ['/keys', '/usage', '/subscriptions', '/supplier-marketplace', '/redeem', '/purchase', '/orders']) {
+    const keys = router.resolve('/keys').meta
+    expect(keys).toMatchObject({ requiresAuth: true, requiresGatewayKeys: true })
+    expect(keys.requiresAdmin).not.toBe(true)
+    for (const path of ['/admin/users', '/admin/settings', '/usage', '/subscriptions', '/supplier-marketplace', '/redeem', '/purchase', '/orders']) {
       expect(router.resolve(path).meta.requiresAdmin, path).toBe(true)
     }
   })

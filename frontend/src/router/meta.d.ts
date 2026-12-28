@@ -18,6 +18,7 @@ declare module 'vue-router' {
      * @default false
      */
     requiresAdmin?: boolean
+    requiresGatewayKeys?: boolean
 
     /**
      * Whether this route requires supplier role

@@ -90,6 +90,8 @@ export interface UserProfileSourceContext {
   provider_label?: string | null
 }
 
+export type WorkspaceRole = 'user' | 'key_admin'
+
 export interface User {
   id: number
   username: string
@@ -112,7 +114,7 @@ export interface User {
   linuxdo_bound?: boolean
   oidc_bound?: boolean
   wechat_bound?: boolean
-  role: 'admin' | 'supplier' | 'user' // legacy supplier role may still exist in old data; admin remains the only management role
+  role: 'admin' | 'supplier' | WorkspaceRole // legacy supplier role may still exist in old data; admin remains the only management role
   has_supplier_access?: boolean
   supplier_status?: 'pending' | 'approved' | 'rejected' | 'returned' | '' | null
   user_type?: 'admin' | 'regular' | 'supplier'
@@ -1544,7 +1546,7 @@ export interface UpdateUserRequest {
   password?: string
   username?: string
   notes?: string
-  role?: 'admin' | 'user'
+  role?: WorkspaceRole
   balance?: number
   concurrency?: number
   rpm_limit?: number

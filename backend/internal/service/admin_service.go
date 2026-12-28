@@ -117,6 +117,7 @@ type AdminService interface {
 
 // CreateUserInput represents input for creating a new user via admin operations.
 type CreateUserInput struct {
+	Role          string
 	Email         string
 	Password      string
 	Username      string
@@ -126,6 +127,7 @@ type CreateUserInput struct {
 }
 
 type UpdateUserInput struct {
+	Role          string
 	LoginName     *string
 	Email         string
 	Password      string
@@ -687,6 +689,25 @@ func (s *adminServiceImpl) GetUser(ctx context.Context, id int64) (*User, error)
 	return user, nil
 }
 
+// assignWorkspaceRole is only called by admin user management. Full administrators
+// cannot be created or demoted through the workspace role selector.
+func (s *adminServiceImpl) assignWorkspaceRole(ctx context.Context, user *User, role string) error {
+	if role == "" {
+		return nil
+	}
+	if !CanUseSupplyWorkspace(user.Role) || (role != RoleUser && role != RoleKeyAdmin) {
+		return infraerrors.BadRequest("INVALID_USER_ROLE", "Invalid workspace role")
+	}
+	if role == RoleKeyAdmin && user.Role != RoleKeyAdmin {
+		user.Concurrency = 1
+		if s.settingService != nil {
+			user.Concurrency = max(1, s.settingService.GetDefaultConcurrency(ctx))
+		}
+	}
+	user.Role = role
+	return nil
+}
+
 func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInput) (*User, error) {
 	name, err := NormalizeLoginName(input.Username)
 	if err != nil {
@@ -698,10 +719,13 @@ func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInpu
 		Username:      name,
 		SignupSource:  "account",
 		Notes:         input.Notes,
-		Role:          RoleUser, // Always create as regular user, never admin
+		Role:          RoleUser,
 		RPMLimit:      input.RPMLimit,
 		Status:        StatusActive,
 		AllowedGroups: input.AllowedGroups,
+	}
+	if err := s.assignWorkspaceRole(ctx, user, input.Role); err != nil {
+		return nil, err
 	}
 	if err := user.SetPassword(input.Password); err != nil {
 		return nil, err
@@ -785,7 +809,13 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 		user.Status = input.Status
 	}
 
-	if user.IsAdmin() && input.Concurrency != nil {
+	if err := s.assignWorkspaceRole(ctx, user, input.Role); err != nil {
+		return nil, err
+	}
+	if CanUseGateway(user.Role) && input.Concurrency != nil {
+		if user.Role == RoleKeyAdmin && *input.Concurrency < 1 {
+			return nil, infraerrors.BadRequest("INVALID_CONCURRENCY", "Concurrency must be at least 1")
+		}
 		user.Concurrency = *input.Concurrency
 	}
 
@@ -817,7 +847,7 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	}
 
 	concurrencyDiff := user.Concurrency - oldConcurrency
-	if concurrencyDiff != 0 {
+	if concurrencyDiff != 0 && s.redeemCodeRepo != nil {
 		code, err := GenerateRedeemCode()
 		if err != nil {
 			logger.LegacyPrintf("service.admin", "failed to generate adjustment redeem code: %v", err)

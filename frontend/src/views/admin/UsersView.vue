@@ -29,7 +29,8 @@
                 :options="[
                   { value: '', label: t('admin.users.allRoles') },
                   { value: 'admin', label: t('admin.users.admin') },
-                  { value: 'user', label: t('admin.users.user') }
+                  { value: 'key_admin', label: t('admin.users.roles.key_admin') },
+                  { value: 'user', label: t('admin.users.roles.user') }
                 ]"
                 @change="applyFilter"
               />
@@ -257,7 +258,7 @@
               </div>
               <div>
                 <span class="font-medium text-gray-900 dark:text-white">{{ accountLabel(row) }}</span>
-                <RouterLink v-if="row?.role === 'user'" class="block text-xs text-gray-500 hover:underline"
+                <RouterLink v-if="row.role !== 'admin'" class="block text-xs text-gray-500 hover:underline"
                   :to="{ path: '/admin/provider-usage', query: { user_id: row.id } }">
                   {{ t('workspace.providerUsage') }} ↗
                 </RouterLink>
@@ -299,7 +300,7 @@
           </template>
 
           <template #cell-role="{ value }">
-            <span :class="['badge', value === 'admin' ? 'badge-purple' : 'badge-gray']">
+            <span :class="['badge', value === 'admin' ? 'badge-purple' : value === 'key_admin' ? 'badge-primary' : 'badge-gray']">
               {{ t('admin.users.roles.' + value) }}
             </span>
           </template>

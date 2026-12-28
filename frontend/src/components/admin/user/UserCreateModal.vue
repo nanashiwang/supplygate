@@ -21,6 +21,7 @@
           </button>
         </div>
       </div>
+      <WorkspaceRoleSelect v-model="form.role" />
     </form>
     <template #footer>
       <div class="flex justify-end gap-3">
@@ -41,6 +42,8 @@ import { useAppStore } from '@/stores/app'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { validLoginName } from '@/utils/loginName'
 import { generateAccountPassword } from './accountPassword'
+import type { WorkspaceRole } from '@/types'
+import WorkspaceRoleSelect from './WorkspaceRoleSelect.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -49,9 +52,10 @@ const emit = defineEmits(['close', 'success'])
 const { t } = useI18n()
 const appStore = useAppStore()
 const loading = ref(false)
-const form = reactive({ username: '', password: '' })
+const emptyForm = () => ({ username: '', password: '', role: 'user' as WorkspaceRole })
+const form = reactive(emptyForm())
 
-watch(() => props.show, () => Object.assign(form, { username: '', password: '' }))
+watch(() => props.show, () => Object.assign(form, emptyForm()))
 
 async function submit() {
   if (loading.value) return
@@ -61,7 +65,11 @@ async function submit() {
   }
   loading.value = true
   try {
-    await adminAPI.users.create({ username: form.username.trim(), password: form.password })
+    await adminAPI.users.create({
+      username: form.username.trim(),
+      password: form.password,
+      ...(form.role === 'key_admin' && { role: form.role })
+    })
     appStore.showSuccess(t('admin.users.userCreated'))
     emit('success')
     emit('close')

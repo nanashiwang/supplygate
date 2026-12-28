@@ -26,7 +26,7 @@ func SupplyWorkspace(suppliers supplyWorkspaceService) gin.HandlerFunc {
 			AbortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "Sign in to continue")
 			return
 		}
-		if role != service.RoleUser && role != service.RoleSupplier {
+		if !service.CanUseSupplyWorkspace(role) {
 			AbortWithError(c, http.StatusForbidden, "PROVIDER_REQUIRED", "此功能仅供普通用户使用")
 			return
 		}

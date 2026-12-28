@@ -109,13 +109,13 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 		// 历史普通用户 Key 也不能绕过工作区权限，简易模式同样生效。
-		if !apiKey.User.IsAdmin() {
+		if !service.CanUseGateway(apiKey.User.Role) {
 			AbortWithError(c, 403, "ADMIN_KEY_REQUIRED", "An administrator gateway key is required")
 			return
 		}
 
-		// 管理员全号池/指定号池 Key（未绑定单一分组）：启用跨分组号池调度上下文。
-		if apiKey.GroupID == nil && apiKey.User.IsAdmin() {
+		// 全号池/指定号池 Key（未绑定单一分组）：启用跨分组号池调度上下文。
+		if apiKey.GroupID == nil {
 			ctx := service.WithAllPoolScheduling(c.Request.Context())
 			if len(apiKey.PoolScopes) > 0 {
 				ctx = service.WithPoolScopes(ctx, apiKey.PoolScopes)
@@ -206,12 +206,6 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				if needsMaintenance {
 					maintenanceCopy := *subscription
 					subscriptionService.DoWindowMaintenance(&maintenanceCopy)
-				}
-			} else if !apiKey.User.IsAdmin() {
-				// 非订阅模式：普通用户检查账户余额；管理员统一调用号池不依赖管理员个人余额，由 Key 自身配额/限速/有效期控制。
-				if apiKey.User.Balance <= 0 {
-					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
-					return
 				}
 			}
 		}

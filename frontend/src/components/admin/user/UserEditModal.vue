@@ -29,11 +29,17 @@
         <label class="input-label">{{ t('admin.users.notes') }}</label>
         <textarea v-model="form.notes" rows="3" class="input"></textarea>
       </div>
-      <div v-if="user.role === 'admin'">
+      <WorkspaceRoleSelect
+        v-if="user.role !== 'admin'"
+        v-model="form.role"
+        :revoking="user.role === 'key_admin'"
+      />
+      <div v-if="caller">
         <label class="input-label">{{ t('admin.users.columns.concurrency') }}</label>
-        <input v-model.number="form.concurrency" type="number" class="input" />
+        <input v-model.number="form.concurrency" type="number" min="1" step="1" class="input"
+          :placeholder="t('admin.users.defaultCallerConcurrency')" />
       </div>
-      <div v-if="user.role === 'admin'">
+      <div v-if="caller">
         <label class="input-label">{{ t('admin.users.form.rpmLimit') }}</label>
         <input
           v-model.number="form.rpm_limit"
@@ -59,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
@@ -67,7 +73,8 @@ import { adminAPI } from '@/api/admin'
 import { validLoginName } from '@/utils/loginName'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { generateAccountPassword } from './accountPassword'
-import type { AdminUser, UpdateUserRequest, UserAttributeValuesMap } from '@/types'
+import type { AdminUser, UpdateUserRequest, UserAttributeValuesMap, WorkspaceRole } from '@/types'
+import WorkspaceRoleSelect from './WorkspaceRoleSelect.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -77,11 +84,20 @@ const emit = defineEmits(['close', 'success'])
 const { t } = useI18n(); const appStore = useAppStore(); const { copyToClipboard } = useClipboard()
 
 const submitting = ref(false); const passwordCopied = ref(false)
-const form = reactive({ login_name: '', password: '', notes: '', concurrency: 0, rpm_limit: 0, customAttributes: {} as UserAttributeValuesMap })
+const form = reactive({
+  login_name: '', password: '', notes: '', role: 'user' as WorkspaceRole,
+  concurrency: '' as number | '', rpm_limit: 0, customAttributes: {} as UserAttributeValuesMap
+})
+const caller = computed(() => props.user?.role === 'admin' || form.role === 'key_admin')
 
 watch(() => props.user, (u) => {
   if (u) {
-    Object.assign(form, { login_name: u.login_name || '', password: '', notes: u.notes || '', concurrency: u.concurrency ?? 0, rpm_limit: u.rpm_limit ?? 0, customAttributes: {} })
+    Object.assign(form, {
+      login_name: u.login_name || '', password: '', notes: u.notes || '',
+      role: u.role === 'key_admin' ? 'key_admin' : 'user',
+      concurrency: u.role === 'admin' || u.role === 'key_admin' ? u.concurrency ?? '' : '',
+      rpm_limit: u.rpm_limit ?? 0, customAttributes: {}
+    })
     passwordCopied.value = false
   }
 }, { immediate: true })
@@ -99,9 +115,9 @@ const handleUpdateUser = async () => {
     appStore.showError(t('auth.invalidAccount'))
     return
   }
-  const caller = props.user.role === 'admin'
-  const changeConcurrency = caller && form.concurrency !== (props.user.concurrency ?? 0)
-  if (changeConcurrency && (!Number.isInteger(form.concurrency) || form.concurrency < 1)) {
+  const concurrency = form.concurrency
+  const changeConcurrency = caller.value && concurrency !== '' && concurrency !== props.user.concurrency
+  if (changeConcurrency && (!Number.isInteger(concurrency) || concurrency < 1)) {
     appStore.showError(t('admin.users.concurrencyMin'))
     return
   }
@@ -109,8 +125,9 @@ const handleUpdateUser = async () => {
   try {
     const data: UpdateUserRequest = { notes: form.notes }
     if (renamed) data.login_name = loginName
-    if (changeConcurrency) data.concurrency = form.concurrency
-    if (caller) data.rpm_limit = form.rpm_limit
+    if ((props.user.role === 'key_admin') !== (form.role === 'key_admin')) data.role = form.role
+    if (changeConcurrency) data.concurrency = concurrency
+    if (caller.value) data.rpm_limit = form.rpm_limit
     if (form.password) data.password = form.password
     await adminAPI.users.update(props.user.id, data)
     if (Object.keys(form.customAttributes).length > 0) await adminAPI.userAttributes.updateUserAttributeValues(props.user.id, form.customAttributes)

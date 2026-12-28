@@ -90,6 +90,8 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value?.role === 'admin'
   })
 
+  const canUseGateway = computed(() => isAdmin.value || user.value?.role === 'key_admin')
+
   const isSupplier = computed(() => {
     return user.value?.has_supplier_access === true || user.value?.supplier_status === 'approved'
   })
@@ -506,6 +508,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Computed
     isAuthenticated,
     isAdmin,
+    canUseGateway,
     isSupplier,
     hasSupplierProfile,
     isSimpleMode,

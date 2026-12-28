@@ -188,7 +188,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/user/KeysView.vue'),
     meta: {
       requiresAuth: true,
-      requiresAdmin: true,
+      requiresGatewayKeys: true,
       title: 'API Keys',
       titleKey: 'workspace.gatewayKeys',
       descriptionKey: 'workspace.gatewayHint'
@@ -924,9 +924,7 @@ router.beforeEach((to, _from, next) => {
     return
   }
 
-  // Check admin requirement
-  if (requiresAdmin && !authStore.isAdmin) {
-    // User is authenticated but not admin, redirect to user dashboard
+  if ((requiresAdmin && !authStore.isAdmin) || (to.meta.requiresGatewayKeys && !authStore.canUseGateway)) {
     next(roleDashboard(authStore))
     return
   }
