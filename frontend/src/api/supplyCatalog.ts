@@ -1,6 +1,6 @@
 import { exactUSD } from '@/utils/supplyOperations'
 import { apiClient } from './client'
-import type { SupplyEndpoint } from './supplier'
+import type { SupplyEndpoint, SupplierAccountInput } from './supplier'
 
 export type SupplyMode = 'api' | 'subscription'
 export type SupplyProtocol = 'openai' | 'anthropic' | 'gemini' | 'antigravity'
@@ -105,9 +105,12 @@ export const supplyCatalogAPI = {
   async completeGemini(state: string, code: string) {
     return (await apiClient.post<ProjectGrant>('/supplier/gemini/oauth/complete', { state, code }, { timeout: 90000 })).data
   },
-  async startAntigravity(channel: string, refreshToken: string, consent = true) {
+  async startAntigravity(
+    channel: string, refreshToken: string, consent: boolean,
+    proxy: Pick<SupplierAccountInput, 'proxy_mode' | 'custom_proxy'> & { account_id?: number }
+  ) {
     return (await apiClient.post<AntigravityGrant>('/supplier/antigravity/oauth/refresh-token', {
-      channel, refresh_token: refreshToken, consent
+      channel, refresh_token: refreshToken, consent, ...proxy
     }, { timeout: 90000 })).data
   },
   async cancelProject(grant: string) {

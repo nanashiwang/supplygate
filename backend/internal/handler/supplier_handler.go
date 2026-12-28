@@ -102,9 +102,8 @@ func (h *SupplierHandler) ListAccounts(c *gin.Context) {
 		return
 	}
 	items := dto.SupplierPoolAccountsFromService(accounts)
-	for _, item := range items {
-		item.ProxyID = nil
-		item.Proxy = nil
+	for i, item := range items {
+		setSupplierProxySummary(item.Account, &accounts[i].Account)
 	}
 	response.Success(c, response.PaginatedData{
 		Items:    items,
@@ -228,6 +227,12 @@ func (h *SupplierHandler) TestAccountUpdate(c *gin.Context) {
 	response.Success(c, result)
 }
 
+func setSupplierProxySummary(item *dto.Account, account *service.Account) {
+	item.ProxyID = nil
+	item.Proxy = nil
+	item.Extra = account.SupplierProxySummary()
+}
+
 func (h *SupplierHandler) CreateAccount(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -244,7 +249,9 @@ func (h *SupplierHandler) CreateAccount(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	response.Created(c, dto.AccountFromService(account))
+	item := dto.AccountFromService(account)
+	setSupplierProxySummary(item, account)
+	response.Created(c, item)
 }
 
 func (h *SupplierHandler) UpdateAccount(c *gin.Context) {
@@ -268,7 +275,9 @@ func (h *SupplierHandler) UpdateAccount(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	response.Success(c, dto.AccountFromService(account))
+	item := dto.AccountFromService(account)
+	setSupplierProxySummary(item, account)
+	response.Success(c, item)
 }
 
 func (h *SupplierHandler) WithdrawAccount(c *gin.Context) {

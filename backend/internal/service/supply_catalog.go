@@ -572,7 +572,7 @@ func (s *SupplierService) prepareSupplyInput(ctx context.Context, userID int64, 
 func (a *Account) IsSupplyAntigravity() bool {
 	return a != nil && a.OwnerType == AccountOwnerTypeSupplier && a.Type == AccountTypeOAuth && a.Platform == PlatformAntigravity &&
 		((a.SupplyMode() == SupplyModeSubscription && a.SupplyChannel() != "") || !a.usesSupplyCatalog()) &&
-		a.GetCredential(sealedSupplyKey) != "" && a.GetCredential("base_url") == supplyAntigravityBaseURL && a.ProxyID == nil
+		a.GetCredential(sealedSupplyKey) != "" && a.GetCredential("base_url") == supplyAntigravityBaseURL
 }
 
 func (a *Account) IsSupplyGeminiSubscription() bool {

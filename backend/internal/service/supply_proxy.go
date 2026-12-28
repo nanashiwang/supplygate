@@ -217,6 +217,20 @@ func applySupplierProxyMetadata(extra map[string]any, mode string, p *Proxy) {
 	delete(extra, "supply_proxy")
 }
 
+// SupplierProxySummary only returns the current supplier's own custom endpoint.
+// Do not expose system proxy addresses, proxy IDs, usernames or passwords.
+func (a *Account) SupplierProxySummary() map[string]any {
+	if a == nil || a.OwnerType != AccountOwnerTypeSupplier || a.SupplierID == nil ||
+		a.ProxyID == nil || a.Proxy == nil || a.Proxy.ID != *a.ProxyID ||
+		a.Extra["supply_proxy_mode"] != SupplyProxyModeCustom ||
+		!strings.HasPrefix(a.Proxy.Name, fmt.Sprintf("供号#%d · ", *a.SupplierID)) {
+		return nil
+	}
+	out := make(map[string]any)
+	applySupplierProxyMetadata(out, SupplyProxyModeCustom, a.Proxy)
+	return out
+}
+
 func supplierProxyHash(mode string, p *Proxy) string {
 	if mode == SupplyProxyModeSystem || p == nil {
 		return SupplyProxyModeSystem

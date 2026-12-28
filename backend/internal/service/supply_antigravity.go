@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -16,13 +17,14 @@ import (
 )
 
 // supplyAntigravityBaseURL is the operator-approved destination stored for
-// Antigravity OAuth supplies. The gateway itself picks the Antigravity API
-// endpoint list; this value identifies the channel and binds sealed tokens.
+// Antigravity OAuth supplies and used for both testing and model requests.
 const supplyAntigravityBaseURL = "https://cloudcode-pa.googleapis.com"
 
 var (
+	errSupplyAntigravityForbidden = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN", "Antigravity 授权成功，但上游拒绝模型检测（403），请检查账号和模型访问权限")
 	supplyAntigravityRefreshToken = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,}$`)
 	errSupplyAntigravityNotReady  = infraerrors.ServiceUnavailable("SUPPLY_ANTIGRAVITY_UNAVAILABLE", "本站暂未启用 Antigravity 授权，请联系管理员")
+	errSupplyAntigravityCode      = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_AUTH_CODE", "这看起来是 Google 一次性授权码，请在原授权页面完成授权或填写 Antigravity 的 Refresh Token")
 	errSupplyAntigravityInvalid   = infraerrors.BadRequest("SUPPLY_ANTIGRAVITY_FAILED", "Refresh Token 无效或已失效，请重新获取后重试")
 )
 
@@ -30,10 +32,9 @@ var (
 // supplier-provided Antigravity refresh token. Only a single-use reference is
 // returned to the browser; access and refresh tokens remain sealed.
 type supplyAntigravity struct {
-	oauth    *AntigravityOAuthService
 	store    SupplyOAuthStore
 	vault    *SupplyVault
-	validate func(ctx context.Context, refreshToken string) (*AntigravityTokenInfo, error)
+	validate func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error)
 }
 
 func newSupplyAntigravity(oauth *AntigravityOAuthService, store SupplyOAuthStore, vault *SupplyVault) *supplyAntigravity {
@@ -41,9 +42,9 @@ func newSupplyAntigravity(oauth *AntigravityOAuthService, store SupplyOAuthStore
 		return nil
 	}
 	return &supplyAntigravity{
-		oauth: oauth, store: store, vault: vault,
-		validate: func(ctx context.Context, refreshToken string) (*AntigravityTokenInfo, error) {
-			return oauth.ValidateRefreshToken(ctx, refreshToken, nil)
+		store: store, vault: vault,
+		validate: func(ctx context.Context, refreshToken, proxyURL string) (*AntigravityTokenInfo, error) {
+			return oauth.validateRefreshTokenViaProxy(ctx, refreshToken, proxyURL, nil, true)
 		},
 	}
 }
@@ -103,7 +104,7 @@ func (a *supplyAntigravity) read(ctx context.Context, userID int64, stage, id st
 
 // StartAntigravityGrant validates a pasted Antigravity refresh token and stores
 // the resulting tokens in an encrypted, single-use grant reference.
-func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int64, channel, refreshToken string, consent bool) (*supplyAntigravityGrant, error) {
+func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int64, channel, refreshToken string, consent bool, option SupplyAntigravityProxy) (*supplyAntigravityGrant, error) {
 	a := s.antigravity
 	if a == nil {
 		return nil, errSupplyAntigravityNotReady
@@ -113,6 +114,9 @@ func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int6
 		return nil, supplierAccountInvalid("请确认账号授权范围")
 	}
 	refreshToken = strings.TrimSpace(refreshToken)
+	if strings.HasPrefix(refreshToken, "4/") || strings.HasPrefix(strings.ToLower(refreshToken), "4%2f") || strings.Contains(refreshToken, "?code=") || strings.Contains(refreshToken, "&code=") {
+		return nil, errSupplyAntigravityCode
+	}
 	if len(refreshToken) > 4096 || !supplyAntigravityRefreshToken.MatchString(refreshToken) {
 		return nil, errSupplyAntigravityInvalid
 	}
@@ -130,15 +134,24 @@ func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int6
 	if !available {
 		return nil, ErrSupplyQuoteUnavailable
 	}
-	validate := a.validate
-	if validate == nil {
-		validate = func(ctx context.Context, token string) (*AntigravityTokenInfo, error) {
-			return a.oauth.ValidateRefreshToken(ctx, token, nil)
-		}
+	binding, proxy, err := s.startAntigravityProxy(ctx, userID, option, refreshToken)
+	if err != nil {
+		return nil, err
 	}
-	tokenInfo, err := validate(ctx, refreshToken)
+	tokenInfo, err := a.validate(ctx, refreshToken, proxy.URL())
 	if err != nil || tokenInfo == nil || strings.TrimSpace(tokenInfo.AccessToken) == "" {
-		return nil, errSupplyAntigravityInvalid
+		// Preserve the safe category but never expose provider responses or proxy details.
+		safe := infraerrors.ServiceUnavailable("ANTIGRAVITY_UPSTREAM_ERROR", "上游授权服务暂时不可用，请稍后重试")
+		switch infraerrors.Reason(err) {
+		case "ANTIGRAVITY_INVALID_RT":
+			safe = errSupplyAntigravityInvalid
+		case "ANTIGRAVITY_OAUTH_CONFIG":
+			safe = infraerrors.ServiceUnavailable("ANTIGRAVITY_OAUTH_CONFIG", "Antigravity 授权配置不可用，请联系管理员")
+		case "ANTIGRAVITY_CONNECTION_FAILED":
+			safe = infraerrors.ServiceUnavailable("ANTIGRAVITY_CONNECTION_FAILED", "无法连接授权服务，请检查代理或网络")
+		}
+		slog.WarnContext(ctx, "Antigravity 供货授权未通过", "reason", infraerrors.Reason(safe), "proxy_mode", binding.Mode)
+		return nil, safe
 	}
 	refresh := strings.TrimSpace(tokenInfo.RefreshToken)
 	if refresh == "" {
@@ -163,7 +176,7 @@ func (s *SupplierService) StartAntigravityGrant(ctx context.Context, userID int6
 	if ttl <= 0 {
 		return nil, errSupplyOAuthExpired
 	}
-	until, err := a.save(ctx, userID, "grant", id, supplyOAuthTicket{Channel: channel, Tokens: tokens}, ttl)
+	until, err := a.save(ctx, userID, "grant", id, supplyOAuthTicket{Channel: channel, Tokens: tokens, AntigravityProxy: binding}, ttl)
 	if err != nil {
 		return nil, err
 	}

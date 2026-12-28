@@ -161,7 +161,7 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 	// 获取用户信息
 	userInfo, err := client.GetUserInfo(ctx, tokenResp.AccessToken)
 	if err != nil {
-		fmt.Printf("[AntigravityOAuth] 警告: 获取用户信息失败: %v\n", err)
+		fmt.Println("[AntigravityOAuth] 警告: 获取用户信息失败")
 	} else {
 		result.Email = userInfo.Email
 	}
@@ -169,7 +169,7 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 	// 获取 project_id + plan_type（部分账户类型可能没有），失败时重试
 	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenResp.AccessToken, proxyURL, 3)
 	if loadErr != nil {
-		fmt.Printf("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）: %v\n", loadErr)
+		fmt.Println("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）")
 		result.ProjectIDMissing = true
 	}
 	if loadResult != nil {
@@ -260,6 +260,10 @@ func (s *AntigravityOAuthService) validateRefreshToken(ctx context.Context, refr
 		}
 	}
 
+	return s.validateRefreshTokenViaProxy(ctx, refreshToken, proxyURL, resolvedProxyID, applyPrivacy)
+}
+
+func (s *AntigravityOAuthService) validateRefreshTokenViaProxy(ctx context.Context, refreshToken, proxyURL string, resolvedProxyID *int64, applyPrivacy bool) (*AntigravityTokenInfo, error) {
 	tokenInfo, err := s.RefreshToken(ctx, refreshToken, proxyURL)
 	if err != nil {
 		return nil, antigravityValidationError(err)
@@ -273,7 +277,7 @@ func (s *AntigravityOAuthService) validateRefreshToken(ctx context.Context, refr
 	}
 	userInfo, err := client.GetUserInfo(ctx, tokenInfo.AccessToken)
 	if err != nil {
-		fmt.Printf("[AntigravityOAuth] 警告: 获取用户信息失败: %v\n", err)
+		fmt.Println("[AntigravityOAuth] 警告: 获取用户信息失败")
 	} else {
 		tokenInfo.Email = userInfo.Email
 	}
@@ -281,7 +285,7 @@ func (s *AntigravityOAuthService) validateRefreshToken(ctx context.Context, refr
 	// 获取 project_id + plan_type（容错，失败不阻塞）
 	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3)
 	if loadErr != nil {
-		fmt.Printf("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）: %v\n", loadErr)
+		fmt.Println("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）")
 		tokenInfo.ProjectIDMissing = true
 	}
 	if loadResult != nil {

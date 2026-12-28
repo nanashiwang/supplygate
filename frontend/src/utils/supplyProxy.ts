@@ -1,4 +1,21 @@
 export type SupplyProxyMode = 'system' | 'custom' | 'keep'
+// Avoid displaying raw upstream errors that can contain tokens or proxy credentials.
+export function antigravitySupplyErrorKey(reason?: string): string | undefined {
+  switch (reason) {
+    case 'SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN': return 'market.rtForbidden'
+    case 'SUPPLY_ANTIGRAVITY_AUTH_CODE': return 'market.rtCode'
+    case 'ANTIGRAVITY_CONNECTION_FAILED': return 'market.rtNetwork'
+    case 'ANTIGRAVITY_OAUTH_CONFIG':
+    case 'SUPPLY_ANTIGRAVITY_UNAVAILABLE': return 'market.rtConfig'
+    case 'ANTIGRAVITY_UPSTREAM_ERROR': return 'market.rtUpstream'
+    case 'ANTIGRAVITY_INVALID_RT':
+    case 'SUPPLY_ANTIGRAVITY_FAILED': return 'market.rtInvalid'
+    case 'NO_AVAILABLE_SYSTEM_PROXY': return 'market.rtProxyFull'
+    case 'SUPPLIER_PROXY_INVALID': return 'supplyProxy.incomplete'
+    default: return undefined
+  }
+}
+
 export type SupplyProxyProtocol = 'socks5' | 'socks5h' | 'http' | 'https'
 
 export const PROXY_ID_AUTO = -1

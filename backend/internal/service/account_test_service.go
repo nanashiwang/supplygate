@@ -991,6 +991,13 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 	// 调用 AntigravityGatewayService.TestConnection（复用协议转换逻辑）
 	result, err := s.antigravityGatewayService.TestConnection(ctx, account, testModelID)
 	if err != nil {
+		if account.OwnerType == AccountOwnerTypeSupplier {
+			if errors.Is(err, errSupplyAntigravityForbidden) {
+				s.sendEvent(c, TestEvent{Type: "error", Error: errSupplyAntigravityForbidden.Message})
+				return errSupplyAntigravityForbidden
+			}
+			return s.sendErrorAndEnd(c, "Antigravity 模型检测失败")
+		}
 		return s.sendErrorAndEnd(c, err.Error())
 	}
 

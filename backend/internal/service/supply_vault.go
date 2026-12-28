@@ -19,6 +19,7 @@ type SupplyVault struct {
 const sealedSupplyKey = "supply_authorization_v1"
 
 type supplyAuthorization struct {
+	ProxyID    int64  `json:",omitempty"`
 	Mode       string `json:",omitempty"`
 	Channel    string `json:",omitempty"`
 	SupplierID int64
@@ -33,6 +34,9 @@ type supplyAuthorization struct {
 func (a *Account) supplyScope() supplyAuthorization {
 	scope := supplyAuthorization{Mode: a.SupplyMode(), Channel: a.SupplyChannel(), Platform: a.Platform, Models: a.SupportedModels}
 	scope.BaseURL, _ = a.Credentials["base_url"].(string)
+	if a.Platform == PlatformAntigravity && a.ProxyID != nil {
+		scope.ProxyID = *a.ProxyID
+	}
 	if a.SupplierID != nil {
 		scope.SupplierID = *a.SupplierID
 	}
@@ -139,7 +143,7 @@ func (a *Account) openSupplyKey(sealed string) string {
 
 func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
 	sealed, _ := a.Credentials[sealedSupplyKey].(string)
-	if sealed == "" || a.Type != AccountTypeOAuth || a.ProxyID != nil || a.Proxy != nil {
+	if sealed == "" || a.Type != AccountTypeOAuth || (a.Platform != PlatformAntigravity && (a.ProxyID != nil || a.Proxy != nil)) {
 		return nil
 	}
 	switch a.Platform {
@@ -194,7 +198,7 @@ func (a *Account) openSupply(sealed string) *supplyAuthorization {
 		return nil
 	}
 	scope := a.supplyScope()
-	if bound.Mode != scope.Mode || bound.Channel != scope.Channel || bound.SupplierID != scope.SupplierID || bound.BaseURL != scope.BaseURL || bound.Platform != scope.Platform ||
+	if bound.ProxyID != scope.ProxyID || bound.Mode != scope.Mode || bound.Channel != scope.Channel || bound.SupplierID != scope.SupplierID || bound.BaseURL != scope.BaseURL || bound.Platform != scope.Platform ||
 		bound.ExpiresAt != scope.ExpiresAt || !slices.Equal(bound.Models, scope.Models) {
 		return nil
 	}

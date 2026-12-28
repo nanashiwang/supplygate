@@ -199,6 +199,32 @@ describe('Supply module views', () => {
     return wrapper
   }
 
+  it('Antigravity 更换自带代理后重新授权，系统模式重试不携带旧代理', async () => {
+    const w = await subscriptionForm('Antigravity')
+    await w.get('input[value="custom"]').setValue(true)
+    await w.get('#supply-refresh-token').setValue('1//fixture-rt')
+    await w.get('input[type=checkbox][required]').setValue(true)
+    await w.get('form').trigger('submit')
+    expect(mocks.startAntigravity).not.toHaveBeenCalled()
+    await w.get('input[placeholder*="socks5://"]').setValue('socks5://alice:fixture-password@192.0.2.42:1080')
+    mocks.startAntigravity.mockResolvedValueOnce({ grant_id: 'custom' }).mockResolvedValueOnce({ grant_id: 'system' })
+    mocks.testAccount.mockRejectedValueOnce({ reason: 'SUPPLY_ANTIGRAVITY_MODEL_FORBIDDEN', message: 'fixture-password' }).mockResolvedValueOnce({ test_token: 'checked' })
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const proxy = { proxy_mode: 'custom', custom_proxy: { protocol: 'socks5', host: '192.0.2.42', port: 1080, username: 'alice', password: 'fixture-password' } }
+    expect(mocks.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//fixture-rt', true, proxy)
+    expect(mocks.testAccount.mock.calls[0][0]).toMatchObject({ ...proxy, oauth_grant_id: 'custom' })
+    expect(w.text()).toContain('403')
+    expect(w.text()).not.toContain('fixture-password')
+    await w.get('input[value="system"]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.startAntigravity).toHaveBeenLastCalledWith('Antigravity', '1//fixture-rt', true, { proxy_mode: 'system' })
+    expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({ proxy_mode: 'system', oauth_grant_id: 'system' })
+    expect(mocks.createAccount.mock.calls[0][0]).not.toHaveProperty('custom_proxy')
+    w.unmount()
+  })
+
   it('Antigravity 逐行去重，整批锁定，重试只提交未成功的授权', async () => {
     const w = await subscriptionForm('Antigravity')
     const input = w.get('#supply-refresh-token')
@@ -211,6 +237,8 @@ describe('Supply module views', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.startAntigravity).toHaveBeenCalledTimes(2)
+    expect(mocks.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//example-one', true, { proxy_mode: 'system' })
+    expect(mocks.testAccount.mock.calls[0][0].proxy_mode).toBe('system')
     expect(mocks.createAccount).toHaveBeenCalledTimes(1)
     expect(mocks.createAccount.mock.calls[0][0]).toMatchObject({ oauth_grant_id: 'g1', type: 'oauth', test_token: 'tested' })
     expect(JSON.stringify(mocks.testAccount.mock.calls)).not.toContain('1//')

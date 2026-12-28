@@ -116,7 +116,7 @@ func TestSupplyAntigravityQuotedModelPreflight(t *testing.T) {
 	q.Discount = floatPtr(0.29)
 	q.Manual = q.Base
 	rev := submitCatalog(t, svc, market.Revision, q)
-	grant, err := svc.StartAntigravityGrant(t.Context(), 12, q.Channel, "1//rt-fixture", true)
+	grant, err := svc.StartAntigravityGrant(t.Context(), 12, q.Channel, "1//rt-fixture", true, SupplyAntigravityProxy{})
 	require.NoError(t, err)
 	input := SupplierAccountInput{OAuthGrantID: grant.GrantID, Name: q.Channel, Platform: q.Platform, Type: AccountTypeOAuth, ConnectionKind: "oauth", Authorized: true, SupportedModels: []string{q.Model}, SupplyMode: q.Mode, SupplyChannel: q.Channel, CatalogRevision: rev}
 	require.NoError(t, svc.prepareSupplyInput(t.Context(), 12, &input))

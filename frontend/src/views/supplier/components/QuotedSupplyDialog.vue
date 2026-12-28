@@ -36,7 +36,7 @@
               required
               :placeholder="t('market.rtSingle')"
             />
-            <span class="workspace-caption mt-1 block leading-5">{{ t('market.antigravityRefreshTokenHint') }}</span>
+            <span class="workspace-caption mt-1 block leading-5">{{ t('market.antigravityRefreshTokenHint') }} {{ t('market.rtHelp') }}</span>
           </label>
           <a v-if="isAntigravityQuote && !account" class="text-sm text-primary-600 hover:underline"
             :href="'/supplier/supply?mode=subscription&amp;channel=' + encodeURIComponent(quote.channel)">{{ t('market.rtBatchLink') }}</a>
@@ -73,7 +73,7 @@
             </span>
           </label>
           <SupplyProxyConfig
-            v-if="quote.auth === 'key'"
+            v-if="quote.auth === 'key' || isAntigravityQuote"
             v-model="proxyConfig"
             :existing-meta="existingProxyMeta"
             :disabled="busy || !secure"
@@ -131,6 +131,7 @@ import { useAppStore } from '@/stores'
 import { subscriptionPercent, uniformRate } from '@/utils/subscriptionPricing'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
 import {
+  antigravitySupplyErrorKey,
   buildSupplierProxyPayload,
   createDefaultProxyConfig,
   isProxyConfigReady,
@@ -174,7 +175,7 @@ const ready = computed(() => !busy.value && secure && (needsGrant
   ? consent.value && !!project.value
   : accepted.value && !!selected.value.length && !!name.value && (props.quote.auth === 'gemini_oauth' ? !!geminiGrant.value : !!props.grant || (
     (isAntigravityQuote.value ? antigravityRefreshToken.value.length >= 8 && !/\s/.test(antigravityRefreshToken.value) : secret.value.length >= 8) &&
-    (isAntigravityQuote.value || isProxyConfigReady(proxyConfig.value)) &&
+    isProxyConfigReady(proxyConfig.value) &&
     (!isAzureQuote.value || azureEndpointResult.value.ok)
   ))))
 
@@ -217,8 +218,9 @@ async function submit() {
       error.value = t('supply.invalidExpiry')
       return
     }
-    const proxyPayload = q.auth === 'key' ? buildSupplierProxyPayload(proxyConfig.value) : null
-    if (q.auth === 'key' && !proxyPayload) {
+    const usesProxy = q.auth === 'key' || isAntigravityQuote.value
+    const proxyPayload = usesProxy ? buildSupplierProxyPayload(proxyConfig.value) : null
+    if (usesProxy && !proxyPayload) {
       error.value = t('supplyProxy.incomplete')
       return
     }
@@ -230,8 +232,9 @@ async function submit() {
       return
     }
     let oauthGrantID = geminiGrant.value?.grant_id || props.grant?.grant_id
-    if (isAntigravityQuote.value) {
-      const grant = await supplyCatalogAPI.startAntigravity(q.channel, antigravityRefreshToken.value, true)
+    if (isAntigravityQuote.value && proxyPayload) {
+      const grant = await supplyCatalogAPI.startAntigravity(q.channel, antigravityRefreshToken.value, true,
+        id ? { ...proxyPayload, account_id: id } : proxyPayload)
       if (disposed) return
       oauthGrantID = grant.grant_id
     }
@@ -239,9 +242,10 @@ async function submit() {
       supply_mode: q.mode, supply_channel: q.channel, catalog_revision: props.market.revision,
       name: name.value, authorized: true, platform: q.platform,
       expires_at: until, supported_models: [...selected.value],
+      ...proxyPayload,
       ...(oauthGrantID
         ? { connection_kind: 'oauth', type: 'oauth', oauth_grant_id: oauthGrantID }
-        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: resolvedBaseUrl, api_key: secret.value }, ...(proxyPayload || {}) })
+        : { connection_kind: 'api', type: 'apikey', credentials: { base_url: resolvedBaseUrl, api_key: secret.value } })
     }
     const receipt = id ? await supplierAPI.testAccountUpdate(id, payload) : await supplierAPI.testAccount(payload)
     if (disposed) return
@@ -260,7 +264,8 @@ async function submit() {
   } catch (cause) {
     const reason = (cause as { reason?: string })?.reason
     if (reason === 'SUPPLY_OAUTH_EXPIRED') geminiGrant.value = undefined
-    error.value = t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
+    const proxyError = isAntigravityQuote.value && antigravitySupplyErrorKey(reason)
+    error.value = proxyError ? t(proxyError) : t(['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '') ? 'market.expired' : 'market.failed')
   } finally {
     busy.value = false
     if (disposed && props.grant && !submitted) void supplyCatalogAPI.cancelProject(props.grant.grant_id).catch(() => {})

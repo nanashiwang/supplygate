@@ -123,7 +123,7 @@
 
                 <template v-else-if="activeOffer">
                   <SupplyProxyConfig
-                    v-if="activeOffer.auth === 'key'"
+                    v-if="activeOffer.auth === 'key' || activeOffer.auth === 'refresh_token'"
                     v-model="proxyConfig"
                     :disabled="busy || paused || !secure"
                     id-prefix="supply-submit"
@@ -219,6 +219,10 @@
                       :placeholder="t('market.antigravityRefreshTokenPlaceholder')"
                     />
                     <p class="workspace-caption mt-1.5">{{ t('market.antigravityBatch', { count: refreshRows.size }) }}</p>
+                    <p class="workspace-caption mt-1">{{ t('market.rtHelp') }}</p>
+                    <p v-if="refreshRows.size > 1" class="mt-1.5 text-xs font-medium" aria-live="polite">
+                      {{ t(proxyConfig.mode === 'custom' ? 'market.rtBatchCustom' : 'market.rtBatchSystem', { count: refreshRows.size }) }}
+                    </p>
                     <p v-if="refreshRows.size > maxBatchKeys" role="alert" class="text-xs text-rose-600">{{ t('market.rtLimit') }}</p>
                   </div>
 
@@ -410,7 +414,7 @@
                 <span>{{ activeOffer?.channel || t('market.supplyForm.summaryEmpty') }}</span>
               </dd>
             </div>
-            <div v-if="activeOffer?.auth === 'key'" class="summary-row" aria-live="polite">
+            <div v-if="activeOffer?.auth === 'key' || activeOffer?.auth === 'refresh_token'" class="summary-row" aria-live="polite">
               <dt>{{ t('supplyProxy.title') }}</dt>
               <dd class="font-medium">
                 {{ t(proxyConfig.mode === 'custom' ? 'supplyProxy.custom' : 'supplyProxy.system') }}
@@ -496,6 +500,7 @@ import { formatPercent, priceUSD, supplyCatalogAPI, type ProjectGrant, type Supp
 import { supplierAPI, type SupplierAccountInput } from '@/api/supplier'
 import { beginProjectOAuth } from '@/utils/supplyOAuth'
 import {
+  antigravitySupplyErrorKey,
   buildSupplierProxyPayload,
   createDefaultProxyConfig,
   formatProxyConfigSummary,
@@ -731,7 +736,7 @@ const canSubmit = computed(() => {
       accepted.value &&
       !!accountName.value &&
       selectedModels.value.length > 0 &&
-      refreshRows.value.size > 0 && refreshRows.value.size <= maxBatchKeys
+      isProxyConfigReady(proxyConfig.value) && refreshRows.value.size > 0 && refreshRows.value.size <= maxBatchKeys
     )
   }
   return (
@@ -826,6 +831,12 @@ function selectFirstModel() {
   if (channelOffers.value.length) selectedModels.value = [channelOffers.value[0].model]
 }
 
+watch(proxyConfig, () => {
+  if (activeOffer.value?.auth !== 'refresh_token') return
+  for (const row of pendingRows.values()) row.grant = undefined
+  error.value = ''
+}, { deep: true })
+
 watch(selectedModels, () => { accepted.value = false }, { deep: true })
 
 async function loadMarket() {
@@ -855,6 +866,11 @@ async function loadMarket() {
 
 async function submitSubscriptions(offer: SupplyOffer, revision: number, until: number | null) {
   const rt = offer.auth === 'refresh_token'
+  const proxy = rt ? buildSupplierProxyPayload(proxyConfig.value) : null
+  if (rt && !proxy) {
+    error.value = t('supplyProxy.incomplete')
+    return
+  }
   const rows = rt ? refreshRows.value : new Map([['', 1]])
   const failed: string[] = []
   busy.value = true
@@ -870,8 +886,8 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
         : accountName.value
       const masked = rt ? '#' + row.line : 'Gemini'
       try {
-        if (rt && !row.grant) {
-          row.grant = (await supplyCatalogAPI.startAntigravity(offer.channel, token, true)).grant_id
+        if (rt && proxy && !row.grant) {
+          row.grant = (await supplyCatalogAPI.startAntigravity(offer.channel, token, true, proxy)).grant_id
         }
         if (disposed) return
         const grant = rt ? row.grant : geminiGrant.value?.grant_id
@@ -879,7 +895,8 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
         const payload: SupplierAccountInput = {
           supply_mode: offer.mode, supply_channel: offer.channel, catalog_revision: revision,
           name, authorized: true, connection_kind: 'oauth', platform: offer.platform,
-          type: 'oauth', oauth_grant_id: grant, expires_at: until, supported_models: [...selectedModels.value]
+          type: 'oauth', oauth_grant_id: grant, expires_at: until, supported_models: [...selectedModels.value],
+          ...proxy
         }
         const receipt = await supplierAPI.testAccount(payload)
         if (disposed) return
@@ -892,7 +909,7 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
       } catch (cause) {
         if (disposed) return
         const { reason, message } = cause as { reason?: string; message?: string }
-        if (reason === 'SUPPLY_OAUTH_EXPIRED') {
+        if (reason === 'SUPPLY_OAUTH_EXPIRED' || reason === 'NO_AVAILABLE_SYSTEM_PROXY') {
           row.grant = undefined
           geminiGrant.value = undefined
         }
@@ -901,9 +918,11 @@ async function submitSubscriptions(offer: SupplyOffer, revision: number, until: 
           failed.push(token)
         }
         const stale = ['SUPPLY_CATALOG_CHANGED', 'SUPPLY_QUOTE_UNAVAILABLE', 'SUPPLY_OAUTH_EXPIRED'].includes(reason || '')
-        const safe = message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant))
+        const proxyError = rt && antigravitySupplyErrorKey(reason)
+        const safe = message && !(token && message.includes(token)) && !(row.grant && message.includes(row.grant)) &&
+          !(proxy?.custom_proxy?.password && message.includes(proxy.custom_proxy.password))
         results.value.push({ key: '', retryLine: '', masked, name, status: 'error',
-          message: stale ? t('market.expired') : safe ? message : t('market.failed') })
+          message: stale ? t('market.expired') : proxyError ? t(proxyError) : safe ? message : t('market.failed') })
       }
     }
     refreshToken.value = failed.join('\n')

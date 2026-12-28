@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -168,6 +169,7 @@ func (h *SupplierHandler) SupplyMarket(c *gin.Context) {
 
 func (h *SupplierHandler) StartAntigravityOAuth(c *gin.Context) {
 	var req struct {
+		service.SupplyAntigravityProxy
 		RefreshToken string `json:"refresh_token"`
 		Channel      string `json:"channel"`
 		Consent      bool   `json:"consent"`
@@ -176,7 +178,7 @@ func (h *SupplierHandler) StartAntigravityOAuth(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.supplierService.StartAntigravityGrant(c.Request.Context(), uid, req.Channel, req.RefreshToken, req.Consent)
+	result, err := h.supplierService.StartAntigravityGrant(c.Request.Context(), uid, req.Channel, req.RefreshToken, req.Consent, req.SupplyAntigravityProxy)
 	if response.ErrorFrom(c, err) {
 		return
 	}

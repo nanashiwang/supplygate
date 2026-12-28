@@ -15,8 +15,12 @@ import (
 // ordinary token cache; withdrawal and renewal are checked against the row.
 func (p *AntigravityTokenProvider) supplyAccessToken(ctx context.Context, a *Account) (string, error) {
 	if a.SupplierID == nil || *a.SupplierID < 1 || a.Platform != PlatformAntigravity || a.Type != AccountTypeOAuth ||
-		a.ProxyID != nil || a.Proxy != nil || a.GetCredential("base_url") != supplyAntigravityBaseURL {
+		a.GetCredential("base_url") != supplyAntigravityBaseURL {
 		return "", errSupplyOAuthInactive
+	}
+	proxyURL, err := a.antigravitySupplyProxyURL()
+	if err != nil {
+		return "", err
 	}
 	if a.ID == 0 {
 		g := a.supplyPreflight
@@ -32,6 +36,10 @@ func (p *AntigravityTokenProvider) supplyAccessToken(ctx context.Context, a *Acc
 	current, err := accounts.LoadSupplyOAuth(ctx, a.ID)
 	if err != nil || current == nil || !current.IsSchedulable() || current.SupplierID == nil ||
 		*current.SupplierID != *a.SupplierID || !slices.Equal(current.SupportedModels, a.SupportedModels) {
+		return "", errSupplyOAuthInactive
+	}
+	currentURL, err := current.antigravitySupplyProxyURL()
+	if err != nil || currentURL != proxyURL || (current.ProxyID == nil) != (a.ProxyID == nil) || (a.ProxyID != nil && *a.ProxyID != *current.ProxyID) {
 		return "", errSupplyOAuthInactive
 	}
 	grant := current.openSupplyOAuth()
@@ -50,7 +58,7 @@ func (p *AntigravityTokenProvider) supplyAccessToken(ctx context.Context, a *Acc
 				return p.antigravityOAuthService.RefreshToken(ctx, refreshToken, proxyURL)
 			}
 		}
-		resp, err := refresh(ctx, grant.Refresh, "")
+		resp, err := refresh(ctx, grant.Refresh, proxyURL)
 		if err != nil || resp == nil || strings.TrimSpace(resp.AccessToken) == "" {
 			return "", errSupplyOAuthInactive
 		}

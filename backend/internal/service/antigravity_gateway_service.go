@@ -592,6 +592,13 @@ func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopP
 	}
 
 	baseURL := resolveAntigravityForwardBaseURL()
+	// Supplier grants are issued for the catalog endpoint, never the daily sandbox.
+	if p.account.OwnerType == AccountOwnerTypeSupplier && p.account.Type == AccountTypeOAuth {
+		if p.account.GetCredential("base_url") != supplyAntigravityBaseURL {
+			return nil, errSupplyOAuthInactive
+		}
+		baseURL = supplyAntigravityBaseURL
+	}
 	if baseURL == "" {
 		return nil, errors.New("no antigravity forward base url configured")
 	}
@@ -1101,6 +1108,12 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 	}
 
 	if result.resp.StatusCode >= 400 {
+		if account.OwnerType == AccountOwnerTypeSupplier {
+			if result.resp.StatusCode == http.StatusForbidden {
+				return nil, errSupplyAntigravityForbidden
+			}
+			return nil, fmt.Errorf("Antigravity 模型检测失败 (HTTP %d)", result.resp.StatusCode)
+		}
 		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
 	}
 
@@ -1115,6 +1128,10 @@ func testConnectionHandleError(
 	statusCode int, _ http.Header, body []byte,
 	requestedModel string, _ int64, _ string, _ bool,
 ) *handleModelRateLimitResult {
+	if account.OwnerType == AccountOwnerTypeSupplier {
+		logger.LegacyPrintf("service.antigravity_gateway", "supplier test status=%d model=%s account=%d", statusCode, requestedModel, account.ID)
+		return nil
+	}
 	logger.LegacyPrintf("service.antigravity_gateway",
 		"%s test_handle_error status=%d model=%s account=%d body=%s",
 		prefix, statusCode, requestedModel, account.ID, truncateForLog(body, 200))

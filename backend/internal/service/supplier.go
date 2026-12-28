@@ -101,6 +101,7 @@ type SupplierAccountInput struct {
 	ProxyMode          string              `json:"proxy_mode,omitempty"`
 	CustomProxy        *SupplierProxyInput `json:"custom_proxy,omitempty"`
 	resolvedProxy      *Proxy
+	replacingRT        bool
 	existingProxyID    *int64
 	existingProxy      *Proxy
 	existingAccount    *Account
@@ -639,7 +640,9 @@ func (s *SupplierService) testSupply(c *gin.Context, userID int64, operation str
 	// 仅对首个代表模型做快速连通性验证，避免选中多模型时串行耗时与偶发波动导致整单失败。
 	account := supplierInputToTransientAccount(input.SupplierAccountInput, profile.ID)
 	var assignedSystemProxyID int64
-	if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
+	if input.ProxyMode == SupplyProxyModeSystem && input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth {
+		assignedSystemProxyID = input.resolvedProxy.ID
+	} else if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
 		keyChanged := s.supplierAccountKeyChanged(input.existingAccount, input.SupplierAccountInput)
 		sysProxyID, sysProxy, pickErr := s.resolveSupplierSystemProxy(c.Request.Context(), input.existingAccount, nil, keyChanged)
 		if pickErr != nil {
@@ -681,6 +684,9 @@ func (s *SupplierService) runSupplierPretest(c *gin.Context, account *Account, m
 	ginCtx, _ := gin.CreateTestContext(w)
 	ginCtx.Request = (&http.Request{}).WithContext(c.Request.Context())
 	err := s.accountTestService.TestAccountConnectionWithAccount(ginCtx, account, model, prompt, mode)
+	if errors.Is(err, errSupplyAntigravityForbidden) {
+		return errSupplyAntigravityForbidden
+	}
 	_, errMsg := parseTestSSEOutput(w.Body.String())
 	if err != nil || strings.TrimSpace(errMsg) != "" {
 		// 上游错误可能包含请求头或原始授权内容，不向浏览器转发；系统代理失败时不暴露后台代理细节。
@@ -753,6 +759,9 @@ func (s *SupplierService) CreateSupplierAccount(ctx context.Context, userID int6
 		if err != nil {
 			return nil, err
 		}
+	} else if input.ProxyMode == SupplyProxyModeSystem && input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth {
+		resolvedProxyEntity = input.resolvedProxy
+		resolvedProxyID = assignedProxyID
 	} else if input.ProxyMode == SupplyProxyModeSystem && input.ConnectionKind != "oauth" && input.Type != AccountTypeOAuth {
 		resolvedProxyID, resolvedProxyEntity, err = s.resolveSupplierSystemProxy(ctx, nil, assignedProxyID, false)
 		if err != nil {
@@ -849,7 +858,7 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	if err != nil {
 		return nil, err
 	}
-	keyChanged := s.supplierAccountKeyChanged(account, input)
+	keyChanged := input.replacingRT || s.supplierAccountKeyChanged(account, input)
 	account.ProxyKeyReplaced = keyChanged
 	if renew {
 		if input.requireReview {
@@ -874,7 +883,9 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 		case SupplyProxyModeKeep:
 			// Preserve existing supplier proxy binding.
 		default:
-			if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
+			if input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth {
+				account.ProxyID, account.Proxy = assignedProxyID, input.resolvedProxy
+			} else if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
 				if isSupplierOwnedProxy(account) {
 					account.ProxyID = nil
 					account.Proxy = nil
@@ -925,7 +936,9 @@ func (s *SupplierService) UpdateSupplierAccount(ctx context.Context, userID int6
 	case SupplyProxyModeKeep:
 		// Preserve existing supplier proxy binding.
 	default:
-		if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
+		if input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth {
+			account.ProxyID, account.Proxy = assignedProxyID, input.resolvedProxy
+		} else if input.ConnectionKind == "oauth" || input.Type == AccountTypeOAuth {
 			account.ProxyID = nil
 			account.Proxy = nil
 		} else {
@@ -1440,6 +1453,9 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 	}
 	if input.resolvedProxy != nil {
 		transientProxyID := int64(-1)
+		if input.resolvedProxy.ID > 0 {
+			transientProxyID = input.resolvedProxy.ID
+		}
 		cp := *input.resolvedProxy
 		account.ProxyID = &transientProxyID
 		account.Proxy = &cp
@@ -1548,6 +1564,10 @@ func (s *SupplierService) validateSupplierTestTokenWithProxy(supplierID int64, o
 	}
 	if payload.CredentialsHash != supplierCredentialsHash(input.Credentials) {
 		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match credentials")
+	}
+	if input.Platform == PlatformAntigravity && input.Type == AccountTypeOAuth && input.ProxyMode == SupplyProxyModeSystem &&
+		(input.resolvedProxy == nil || payload.AssignedProxyID <= 0 || payload.AssignedProxyID != input.resolvedProxy.ID) {
+		return time.Time{}, nil, errSupplyOAuthExpired
 	}
 	if payload.ProxyHash != "" && payload.ProxyHash != supplierProxyHash(input.ProxyMode, input.resolvedProxy) {
 		return time.Time{}, nil, infraerrors.BadRequest("SUPPLIER_TEST_TOKEN_MISMATCH", "test_token does not match proxy configuration")

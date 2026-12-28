@@ -22,12 +22,12 @@ func antigravitySupplyFixture(t *testing.T) (*SupplierService, *supplierOAuthAcc
 		ID: 42, UserID: 12, Status: SupplierStatusApproved, AccountSubmissionEnabled: true,
 	}}
 	accounts := &supplierOAuthAccountsStub{}
-	svc := NewSupplierService(profiles, accounts, nil, nil, nil, nil)
+	svc := NewSupplierService(profiles, accounts, nil, &stubSystemProxyRepo{proxies: []ProxyWithAccountCount{{Proxy: Proxy{ID: 21, Name: "system", Protocol: "socks5", Host: "192.0.2.21", Port: 1080, Status: StatusActive}}}}, nil, nil)
 	svc.vault = vault
 	svc.settingService = &SettingService{settingRepo: repo}
 	svc.antigravity = &supplyAntigravity{
 		store: store, vault: vault,
-		validate: func(context.Context, string) (*AntigravityTokenInfo, error) {
+		validate: func(context.Context, string, string) (*AntigravityTokenInfo, error) {
 			return &AntigravityTokenInfo{
 				AccessToken: "ag-access-fixture", RefreshToken: "", TokenType: "Bearer",
 				ExpiresAt: time.Now().Unix() + 3600, Email: "supplier@example.test",
@@ -59,15 +59,15 @@ func TestAntigravitySupplyGrantSealsTokensAndRefreshes(t *testing.T) {
 	require.Equal(t, PlatformAntigravity, quote.Platform)
 
 	for _, rt := range []string{"", "short", "bad token with spaces", "line\nbreak"} {
-		_, err = svc.StartAntigravityGrant(ctx, 12, quote.Channel, rt, true)
+		_, err = svc.StartAntigravityGrant(ctx, 12, quote.Channel, rt, true, SupplyAntigravityProxy{})
 		require.Error(t, err)
 	}
-	_, err = svc.StartAntigravityGrant(ctx, 12, quote.Channel, "1//refresh-token-fixture", false)
+	_, err = svc.StartAntigravityGrant(ctx, 12, quote.Channel, "1//refresh-token-fixture", false, SupplyAntigravityProxy{})
 	require.Error(t, err)
-	_, err = svc.StartAntigravityGrant(ctx, 12, "missing-channel", "1//refresh-token-fixture", true)
+	_, err = svc.StartAntigravityGrant(ctx, 12, "missing-channel", "1//refresh-token-fixture", true, SupplyAntigravityProxy{})
 	require.ErrorIs(t, err, ErrSupplyQuoteUnavailable)
 
-	grant, err := svc.StartAntigravityGrant(ctx, 12, quote.Channel, "1//refresh-token-fixture", true)
+	grant, err := svc.StartAntigravityGrant(ctx, 12, quote.Channel, "1//refresh-token-fixture", true, SupplyAntigravityProxy{})
 	require.NoError(t, err)
 	require.NotEmpty(t, grant.GrantID)
 	require.Equal(t, "ag-project", grant.Project)
@@ -133,7 +133,8 @@ func TestAntigravitySupplyGrantSealsTokensAndRefreshes(t *testing.T) {
 	t.Setenv(antigravity.AntigravityOAuthClientSecretEnv, "ag-fixture-secret")
 	defer func() { antigravity.ClientID = clientID }()
 	refreshes := 0
-	provider.supplyRefreshToken = func(context.Context, string, string) (*AntigravityTokenInfo, error) {
+	provider.supplyRefreshToken = func(_ context.Context, _ string, proxyURL string) (*AntigravityTokenInfo, error) {
+		require.Equal(t, "socks5://192.0.2.21:1080", proxyURL)
 		refreshes++
 		return &AntigravityTokenInfo{AccessToken: "ag-replacement", RefreshToken: "ag-rotated", ExpiresIn: 3600, TokenType: "Bearer"}, nil
 	}
@@ -162,7 +163,7 @@ func TestAntigravitySupplyGrantSealsTokensAndRefreshes(t *testing.T) {
 func TestAntigravitySupplyRequiresAuthorizedSubmissionShape(t *testing.T) {
 	svc, _, _, _ := antigravitySupplyFixture(t)
 	ctx := t.Context()
-	grant, err := svc.StartAntigravityGrant(ctx, 12, "Antigravity", "1//refresh-token-fixture", true)
+	grant, err := svc.StartAntigravityGrant(ctx, 12, "Antigravity", "1//refresh-token-fixture", true, SupplyAntigravityProxy{})
 	require.NoError(t, err)
 	for _, alter := range []func(*SupplierAccountInput){
 		func(i *SupplierAccountInput) { i.Authorized = false },

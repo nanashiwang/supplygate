@@ -120,11 +120,12 @@ type supplyOAuthTokens struct {
 }
 
 type supplyOAuthTicket struct {
-	Channel   string
-	Binding   string
-	ExpiresAt time.Time
-	Verifier  string
-	Tokens    supplyOAuthTokens
+	AntigravityProxy *antigravityProxyBinding `json:",omitempty"`
+	Channel          string
+	Binding          string
+	ExpiresAt        time.Time
+	Verifier         string
+	Tokens           supplyOAuthTokens
 }
 
 func (o *supplyOAuth) clientID() string {

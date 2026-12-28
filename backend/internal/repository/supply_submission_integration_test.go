@@ -229,3 +229,50 @@ func TestSupplyPriceSnapshotAndPendingDraft(t *testing.T) {
 	_, err = suppliers.ConfirmSettlementStatement(ctx, repriced.ID, admin.ID, 0, "")
 	require.NoError(t, err)
 }
+
+func TestAntigravitySupplyLastProxySlot(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	accounts := newAccountRepositoryWithSQL(client, integrationDB, nil)
+	owners := NewSupplierRepository(client, integrationDB)
+	owner := mustCreateUser(t, client, &service.User{})
+	require.NoError(t, owners.CreateWorkspaceIfMissing(ctx, owner.ID))
+	profile, err := owners.GetProfileByUserID(ctx, owner.ID)
+	require.NoError(t, err)
+	p := mustCreateProxy(t, client, &service.Proxy{Name: "ag-system", Host: "192.0.2.40"})
+	require.NoError(t, client.Proxy.UpdateOneID(p.ID).SetUsedAccountCount(service.MaxSystemProxyLifetimeUses-1).Exec(ctx))
+	type result struct {
+		a   *service.Account
+		err error
+	}
+	done := make(chan result, 2)
+	start := make(chan struct{})
+	for i := range 2 {
+		go func() {
+			a := &service.Account{
+				Name: fmt.Sprintf("Antigravity-%d", i), Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,
+				OwnerType: service.AccountOwnerTypeSupplier, SupplierID: &profile.ID, Status: service.StatusActive,
+				ApprovalStatus: service.AccountApprovalStatusApproved, Concurrency: 1, Priority: 50, ProxyID: &p.ID, Proxy: p,
+				Credentials:     map[string]any{"base_url": "https://cloudcode-pa.googleapis.com", "supply_authorization_v1": "sealed"},
+				SupportedModels: []string{"gemini-4-argon"}, Extra: map[string]any{"supply_mode": "subscription", "supply_channel": "Antigravity", "supply_proxy_mode": "system"},
+			}
+			<-start
+			done <- result{a, accounts.SubmitSupply(ctx, a, nil)}
+		}()
+	}
+	close(start)
+	first, second := <-done, <-done
+	if first.err != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first.err)
+	require.ErrorIs(t, second.err, service.ErrSupplySystemProxyFull)
+	saved, err := accounts.LoadSupplyOAuth(ctx, first.a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved.Proxy)
+	require.Equal(t, p.URL(), saved.Proxy.URL())
+	require.Equal(t, service.MaxSystemProxyLifetimeUses, saved.Proxy.UsedAccountCount)
+	now := time.Now()
+	saved.SupplierTestedAt = &now
+	require.NoError(t, accounts.RenewSupplyAPI(ctx, saved))
+}

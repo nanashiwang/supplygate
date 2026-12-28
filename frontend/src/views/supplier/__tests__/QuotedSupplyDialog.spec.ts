@@ -128,7 +128,8 @@ describe('按渠道接入供给', () => {
   it('Antigravity 粘贴 RT 后换取一次性授权并提交', async () => {
     const wrapper = render(antigravity)
     expect(wrapper.find('input[type=password]').exists()).toBe(false)
-    expect(wrapper.find('input[type=radio]').exists()).toBe(false)
+    expect((wrapper.get('input[value="system"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('input[value="custom"]').exists()).toBe(true)
     await wrapper.get('textarea').setValue('1//fixture-refresh-token')
     await wrapper.get('form').trigger('submit')
     expect(api.startAntigravity).not.toHaveBeenCalled()
@@ -136,13 +137,38 @@ describe('按渠道接入供给', () => {
     api.startAntigravity.mockResolvedValueOnce({ grant_id: 'ag-grant', expires_at: '2099-01-01T00:00:00Z' })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(api.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//fixture-refresh-token', true)
+    expect(api.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//fixture-refresh-token', true, { proxy_mode: 'system' })
     const payload = api.testAccount.mock.calls[0][0]
     expect(payload).toMatchObject({ connection_kind: 'oauth', type: 'oauth', platform: 'antigravity', oauth_grant_id: 'ag-grant' })
     expect(payload).not.toHaveProperty('credentials')
-    expect(payload).not.toHaveProperty('proxy_mode')
+    expect(payload.proxy_mode).toBe('system')
     expect(api.createAccount).toHaveBeenCalledWith(expect.objectContaining({ oauth_grant_id: 'ag-grant' }))
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('Antigravity 续期可保留已有自带 IP，只发送当前账号编号', async () => {
+    const wrapper = mount(QuotedSupplyDialog, {
+      props: {
+        quote: antigravity,
+        account: {
+          id: 33, name: 'Existing', platform: 'antigravity', type: 'oauth', approval_status: 'approved',
+          supported_models: [antigravity.model],
+          extra: { supply_proxy_mode: 'custom', supply_proxy: { protocol: 'socks5', host: '192.0.2.9', port: 1080, has_auth: true } }
+        } as any,
+        market: { revision: 7, configured: true, offers: [antigravity] }
+      },
+      global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } }
+    })
+    expect((wrapper.get('input[value="keep"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('textarea').setValue('1//fixture')
+    await wrapper.findAll('input[type=checkbox]').at(-1)!.setValue(true)
+    api.startAntigravity.mockResolvedValueOnce({ grant_id: 'renewed' })
+    api.testAccountUpdate.mockResolvedValueOnce({ test_token: 'success' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.startAntigravity).toHaveBeenCalledWith('Antigravity', '1//fixture', true, { proxy_mode: 'keep', account_id: 33 })
+    expect(api.updateAccount).toHaveBeenCalledWith(33, expect.objectContaining({ oauth_grant_id: 'renewed', proxy_mode: 'keep' }))
     wrapper.unmount()
   })
 

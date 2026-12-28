@@ -135,8 +135,8 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 	}
 	if !input.Authorized || input.Type != AccountTypeOAuth ||
 		len(input.Credentials) != 0 || len(input.Extra) != 0 || input.ProxyID != nil ||
-		(strings.TrimSpace(input.ProxyMode) != "" && strings.ToLower(strings.TrimSpace(input.ProxyMode)) != SupplyProxyModeSystem) ||
-		input.CustomProxy != nil {
+		(input.Platform != PlatformAntigravity && (input.CustomProxy != nil ||
+			(strings.TrimSpace(input.ProxyMode) != "" && !strings.EqualFold(strings.TrimSpace(input.ProxyMode), SupplyProxyModeSystem)))) {
 		return supplierAccountInvalid("请通过对应的订阅授权入口提交账号")
 	}
 	switch input.Platform {
@@ -183,6 +183,9 @@ func (s *SupplierService) prepareSupplyGrant(ctx context.Context, userID int64, 
 		}
 		input.Credentials = creds
 		if err := prepareSupplyParameters(input, input.OAuthGrantID); err != nil {
+			return err
+		}
+		if err := s.prepareAntigravityProxy(ctx, input, t.AntigravityProxy); err != nil {
 			return err
 		}
 		input.Extra["mixed_scheduling"] = true
