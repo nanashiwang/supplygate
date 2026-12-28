@@ -135,7 +135,7 @@
             Gemini
           </button>
           <button
-            v-if="isSelectablePlatform('antigravity')"
+            v-if="!isSupplierMode"
             type="button"
             @click="form.platform = 'antigravity'"
             :class="[
@@ -3143,7 +3143,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { isSelectablePlatform } from '@/constants/platforms'
 import { useAppStore } from '@/stores/app'
 import {
   claudeModels,

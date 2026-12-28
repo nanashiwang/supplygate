@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.54 更新说明
+
+- 管理端恢复 Antigravity 平台入口（工作台仍展示 Claude、OpenAI、Gemini 三个供号平台）。添加 Antigravity 账号时可选择「手动输入 RT」，每行一个 Refresh Token 批量验证并创建账号；原有 Google OAuth 授权码方式仍可用。
+- 部署配置透传 `ANTIGRAVITY_OAUTH_CLIENT_ID`，并补充 `ANTIGRAVITY_OAUTH_CLIENT_SECRET` 说明；两者用于 Antigravity 授权码兑换与 Refresh Token 验证，在 `.env` 中配置，不写入仓库。
+
 ## v0.0.53 更新说明
 
 - 修复管理端 Gemini 订阅账号（`code_assist` / `google_one`）OAuth 授权链接生成失败的问题：恢复 Sub2API 的 Gemini CLI 内置 OAuth 客户端配置，并通过 `GEMINI_CLI_OAUTH_CLIENT_ID`、`GEMINI_CLI_OAUTH_CLIENT_SECRET` 环境变量注入，不再要求手工填写凭证到仓库。

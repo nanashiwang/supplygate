@@ -14,9 +14,9 @@ describe('supplier workload snapshot', () => {
     vi.mocked(supplierAPI.workload).mockReset()
   })
 
-  it('keeps the same three platforms in the workspace and admin selectors', () => {
+  it('keeps the same three platforms in the workspace and includes Antigravity for admins', () => {
     expect(platforms.map(p => p.name)).toEqual(['Claude', 'OpenAI', 'Gemini'])
-    expect(adminPlatformOptions.map(p => p.value)).toEqual(['anthropic', 'openai', 'gemini'])
+    expect(adminPlatformOptions.map(p => p.value)).toEqual(['anthropic', 'openai', 'gemini', 'antigravity'])
   })
 
   it('hides retired workload rows from older responses without losing totals', async () => {

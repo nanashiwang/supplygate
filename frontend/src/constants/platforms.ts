@@ -9,7 +9,13 @@ export function isSelectablePlatform(id: string) {
   return platforms.some(platform => platform.id === id)
 }
 
-export const adminPlatformOptions = platforms.map(({ id, name }) => ({
+// Admin account management also supports Antigravity (including manual refresh-token import).
+export const adminPlatforms = [
+  ...platforms,
+  { id: 'antigravity', name: 'Antigravity', color: '#7c3aed' }
+] as const
+
+export const adminPlatformOptions = adminPlatforms.map(({ id, name }) => ({
   value: id,
   label: id === 'anthropic' ? 'Anthropic' : name
 }))
