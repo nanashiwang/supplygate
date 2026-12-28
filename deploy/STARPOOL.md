@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.53 更新说明
+
+- 修复管理端 Gemini 订阅账号（`code_assist` / `google_one`）OAuth 授权链接生成失败的问题：恢复 Sub2API 的 Gemini CLI 内置 OAuth 客户端配置，并通过 `GEMINI_CLI_OAUTH_CLIENT_ID`、`GEMINI_CLI_OAUTH_CLIENT_SECRET` 环境变量注入，不再要求手工填写凭证到仓库。
+- 部署配置透传 `GEMINI_CLI_OAUTH_CLIENT_ID`，补充 `.env.example` 与运营说明。
+
 ## v0.0.52 更新说明
 
 - 管理员可在「用户管理」创建或编辑用户时选择「密钥管理员」。默认仍为普通用户，已有账号的权限保持不变。
@@ -252,6 +257,7 @@
 
 - 默认接口为 OpenAI、Anthropic 和 Google AI Studio。其他兼容接口由运营方核准后写入 `SUPPLYGATE_API_ENDPOINTS`，格式为 `openai=https://api.example.com/v1,anthropic=https://api.example.org`。同步核对站点出站策略和服务商授权。仅配置地址不会添加服务商专属的签名或鉴权协议。
 - [Gemini 项目授权](https://ai.google.dev/gemini-api/docs/oauth)需配置独立可用的 Google 网页客户端、`GEMINI_OAUTH_CLIENT_ID`、`GEMINI_OAUTH_CLIENT_SECRET` 和站点前端地址。登记 `/supplier/oauth/callback`，为有调用权限的项目启用 Gemini API。项目授权申请 `https://www.googleapis.com/auth/generative-language.retriever` 和离线访问。与下文的个人身份绑定分别发起，个人登录成功不会自动开通调用。
+- 管理端添加 Gemini 订阅账号时，`code_assist` 与 `google_one` 使用 Gemini CLI 内置公开客户端登录，需在运行环境配置 `GEMINI_CLI_OAUTH_CLIENT_ID` 和 `GEMINI_CLI_OAUTH_CLIENT_SECRET`（可在 `.env` 中设置，不写入仓库）；`ai_studio` 仍使用自建客户端。
 - 升级已有站点时，先核对旧报价关联的在池账号。订阅类型沿用原有报价标识，改名会让仍绑定旧标识的账号失去匹配。按新类型重新接入并核对资格后再恢复调度。部署程序本身不会替管理员改价。
 - 首次保存报价草稿后，新账号仅可选已发布报价。未绑定渠道的历史账号沿用旧版定价及续期规则，已发布价与未发布草稿分开保存。
 
