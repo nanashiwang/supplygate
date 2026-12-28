@@ -433,6 +433,10 @@ func (c *schedulerCache) mgetChunked(ctx context.Context, keys []string) ([]any,
 func buildSchedulerMetadataAccount(account service.Account) service.Account {
 	credentials := filterSchedulerCredentials(account.Credentials)
 	if account.IsSupplyOAuth() {
+		// Antigravity profile and project fields are optional.
+		if credentials == nil {
+			credentials = make(map[string]any, 1)
+		}
 		// A hint for scheduling only. The full sealed grant is required again
 		// after hydration, before an offer is pinned or the project is used.
 		credentials["supply_project_metadata"] = "true"

@@ -71,3 +71,27 @@ func TestBuildSchedulerMetadataAccount_KeepsSlimGroupMembership(t *testing.T) {
 	require.Equal(t, int64(11), got.AccountGroups[1].GroupID)
 	require.Nil(t, got.Groups)
 }
+
+func TestBuildSchedulerMetadataAccount_AntigravityWithoutOptionalProfile(t *testing.T) {
+	// A valid RT can be imported even when the optional profile and project lookups fail.
+	account := service.Account{
+		ID: 42, Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,
+		OwnerType: service.AccountOwnerTypeSupplier, ApprovalStatus: service.AccountApprovalStatusApproved,
+		Status: service.StatusActive, Schedulable: true,
+		SupportedModels: []string{"gemini-4-argon"},
+		Credentials: map[string]any{
+			"base_url":                "https://cloudcode-pa.googleapis.com",
+			"supply_authorization_v1": "sealed-fixture",
+		},
+		Extra: map[string]any{"supply_mode": service.SupplyModeSubscription, "supply_channel": "Antigravity", "mixed_scheduling": true},
+	}
+	require.True(t, account.IsSupplyOAuth())
+	got := buildSchedulerMetadataAccount(account)
+	require.Equal(t, map[string]any{"supply_project_metadata": "true"}, got.Credentials)
+	require.True(t, got.IsSchedulable())
+	require.True(t, got.IsMixedSchedulingEnabled())
+	require.True(t, got.IsModelSupported("gemini-4-argon"))
+	require.False(t, got.IsModelSupported("gemini-4-carbon"))
+	require.Equal(t, service.PoolScopeAntigravitySubscription, service.EffectiveAccountPoolScope(&got))
+	require.NotContains(t, account.Credentials, "supply_project_metadata")
+}
