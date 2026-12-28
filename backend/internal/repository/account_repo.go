@@ -748,8 +748,25 @@ func (r *accountRepository) ListBySupplier(ctx context.Context, supplierID int64
 	return outAccounts, paginationResultFromTotal(int64(total), params), nil
 }
 
+func antigravityFallbackPredicate() dbpredicate.Account {
+	return dbaccount.And(dbaccount.OwnerTypeEQ(service.AccountOwnerTypePlatform), dbaccount.SupplierIDIsNil(),
+		dbaccount.PlatformEQ(service.PlatformAntigravity), dbaccount.TypeEQ(service.AccountTypeAPIKey),
+		func(sel *entsql.Selector) {
+			sel.Where(sqljson.ValueEQ(dbaccount.FieldExtra, true, sqljson.Path(service.AntigravityFallbackKey)))
+		})
+}
+
 func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pagination.PaginationParams, filters service.SupplierAccountListFilters) ([]service.Account, *pagination.PaginationResult, error) {
-	q := r.client.Account.Query().Where(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.DeletedAtIsNil())
+	owner := dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier)
+	if filters.SupplyMode != "" {
+		owner = dbaccount.And(owner, supplyModePredicate(filters.SupplyMode))
+	}
+	// Show platform fallbacks only in the admin pool, never for a specific supplier.
+	if filters.SupplierID == 0 && (filters.Pool == "candidate" || filters.Pool == "dispatch") &&
+		(filters.SupplyMode == "" || filters.SupplyMode == service.SupplyModeSubscription) {
+		owner = dbaccount.Or(owner, antigravityFallbackPredicate())
+	}
+	q := r.client.Account.Query().Where(owner, dbaccount.DeletedAtIsNil())
 	if filters.SupplierID > 0 {
 		q = q.Where(dbaccount.SupplierIDEQ(filters.SupplierID))
 	}
@@ -762,9 +779,6 @@ func (r *accountRepository) ListSupplierAccounts(ctx context.Context, params pag
 			match = dbaccount.Or(match, dbaccount.IDEQ(id))
 		}
 		q = q.Where(match)
-	}
-	if filters.SupplyMode != "" {
-		q.Where(supplyModePredicate(filters.SupplyMode))
 	}
 	switch strings.TrimSpace(filters.Pool) {
 	case "candidate":

@@ -1052,6 +1052,13 @@ func (s *SupplierService) DispatchAccounts(ctx context.Context, reviewerID int64
 		if a.Status != StatusActive {
 			return infraerrors.BadRequest("SUPPLIER_INACTIVE", fmt.Sprintf("账号 #%d 当前已停用或异常", a.ID))
 		}
+		if a.IsAntigravitySubscriptionFallback() {
+			if len(a.GroupIDs) == 0 || a.GetCredential("api_key") == "" || a.GetExtraString("fallback_tested_at") == "" {
+				return infraerrors.BadRequest("FALLBACK_NOT_READY", "请先绑定调度组并通过兜底账号连通性检测")
+			}
+			a.Schedulable = true
+			return nil
+		}
 		if a.SupplyMode() != "" {
 			// Quoted supplies always use the platform's routing pool. Neither
 			// the selected pool nor a negotiated multiplier sets their price.
@@ -1124,7 +1131,8 @@ func (s *SupplierService) changeSupplyPool(ctx context.Context, ids []int64, pre
 		if err != nil {
 			return 0, err
 		}
-		if a.OwnerType != AccountOwnerTypeSupplier || a.SupplierID == nil || a.ApprovalStatus != AccountApprovalStatusApproved {
+		if a.ApprovalStatus != AccountApprovalStatusApproved ||
+			(!a.IsAntigravitySubscriptionFallback() && (a.OwnerType != AccountOwnerTypeSupplier || a.SupplierID == nil)) {
 			return 0, ErrSupplierAccountDenied
 		}
 		if err := prepare(a); err != nil {

@@ -206,7 +206,8 @@
                     <span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-dark-700 dark:text-dark-300">
                       {{ platformLabel(account.platform) }}
                     </span>
-                    <span class="text-xs text-gray-500 dark:text-dark-400">{{ sourceLabel(account) }}</span>
+                    <span v-if="isFallback(account)" class="text-xs text-gray-500 dark:text-dark-400" title="所属号池，实际通过平台 API 兜底">订阅 · 项目授权</span>
+                    <span v-else class="text-xs text-gray-500 dark:text-dark-400">{{ sourceLabel(account) }}</span>
                   </div>
                   <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">
                     {{ modelSummary(account) }} · 账号并发 {{ account.concurrency }}
@@ -215,10 +216,10 @@
                 </td>
                 <td class="px-4 py-3 align-top">
                   <div class="font-medium text-gray-800 dark:text-dark-200">
-                    {{ account.supplier?.user?.username || account.supplier?.company_name || `用户 #${account.supplier_id || '-'}` }}
+                    {{ isFallback(account) ? '平台自营' : account.supplier?.user?.username || account.supplier?.company_name || `用户 #${account.supplier_id || '-'}` }}
                   </div>
                   <div class="text-xs text-gray-500 dark:text-dark-400">
-                    {{ account.supplier?.user?.login_name || account.supplier?.user?.email || '-' }}
+                    {{ isFallback(account) ? '兜底账号' : account.supplier?.user?.login_name || account.supplier?.user?.email || '-' }}
                   </div>
                   <RouterLink
                     v-if="account.supplier?.user_id"
@@ -383,8 +384,8 @@
           </div>
           <div>
             <div class="text-xs font-medium text-gray-500 dark:text-dark-400">供号用户</div>
-            <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ selectedAccount.supplier?.user?.username || selectedAccount.supplier?.company_name || '-' }}</div>
-            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ selectedAccount.supplier?.user?.login_name || selectedAccount.supplier?.user?.email || '-' }}</div>
+            <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">{{ isFallback(selectedAccount) ? '平台自营' : selectedAccount.supplier?.user?.username || selectedAccount.supplier?.company_name || '-' }}</div>
+            <div class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ isFallback(selectedAccount) ? '兜底账号' : selectedAccount.supplier?.user?.login_name || selectedAccount.supplier?.user?.email || '-' }}</div>
             <RouterLink
               v-if="selectedAccount.supplier?.user_id"
               class="mt-1.5 inline-block text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
@@ -435,7 +436,8 @@
 
         <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-900/30">
           <h3 class="text-sm font-medium">{{ sourceLabel(selectedAccount) }} · {{ selectedAccount.supply_channel || '旧版账号' }}</h3>
-          <p class="workspace-caption mt-1">{{ selectedAccount.supply_channel ? '按订阅类型或 API 渠道及型号的已发布价格结算，可在「定价设置」中核对。' : '保留原有账号的结算规则。' }}</p>
+          <p v-if="isFallback(selectedAccount)" class="workspace-caption mt-1">优先使用订阅账号。兜底请求使用平台 API Key，按上游 API 用量计费，不计入供货人结算。</p>
+          <p v-else class="workspace-caption mt-1">{{ selectedAccount.supply_channel ? '按订阅类型或 API 渠道及型号的已发布价格结算，可在「定价设置」中核对。' : '保留原有账号的结算规则。' }}</p>
         </div>
       </div>
 
@@ -557,7 +559,13 @@ function platformLabel(value: string) {
   return ({ anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', antigravity: 'Antigravity' } as Record<string, string>)[value] || value
 }
 
+function isFallback(account: Account) {
+  return account.owner_type === 'platform' && account.platform === 'antigravity' &&
+    account.type === 'apikey' && account.extra?.antigravity_subscription_fallback === true
+}
+
 function sourceLabel(account: Account) {
+  if (isFallback(account)) return 'API Key 兜底'
   if (account.supply_mode === 'subscription') return account.type === 'oauth' ? '订阅 · 项目授权' : '订阅 · 专用凭证'
   if (account.supply_mode === 'api') return '官方 API Key'
   if (account.type === 'setup-token') return 'Setup Token'

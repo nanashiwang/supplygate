@@ -259,6 +259,18 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 
 	// Never return a contributor's authorization (including legacy tokens) or
 	// untrusted upstream error bodies through user, admin or nested account DTOs.
+	if a.IsAntigravitySubscriptionFallback() {
+		out.Credentials = nil
+		out.Extra = map[string]any{service.AntigravityFallbackKey: true, "supply_mode": service.SupplyModeSubscription}
+		out.ConnectionKind = "api"
+		out.SupplyChannel = "Antigravity"
+		out.ErrorMessage, out.TempUnschedulableReason = "", ""
+		if tested, err := time.Parse(time.RFC3339, a.GetExtraString("fallback_tested_at")); err == nil {
+			out.SupplierTestedAt = &tested
+			out.SupplierTestedModels = []string{a.GetExtraString("fallback_tested_model")}
+		}
+		return out
+	}
 	if a.OwnerType == service.AccountOwnerTypeSupplier || a.SupplierID != nil {
 		if kind, _ := a.Extra["supply_kind"].(string); kind == "api" || kind == "service_account" || kind == "oauth" {
 			out.SupplyMode = a.SupplyMode()

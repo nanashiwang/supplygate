@@ -101,7 +101,7 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 	// User-authorized capacity cannot be exported as portable credentials.
 	platform := make([]service.Account, 0, len(accounts))
 	for _, account := range accounts {
-		if account.OwnerType == service.AccountOwnerTypeSupplier || account.SupplierID != nil {
+		if account.OwnerType == service.AccountOwnerTypeSupplier || account.SupplierID != nil || account.IsAntigravitySubscriptionFallback() {
 			if len(selectedIDs) > 0 {
 				response.Forbidden(c, "用户授权的资源不支持导出")
 				return

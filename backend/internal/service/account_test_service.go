@@ -187,6 +187,21 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		return s.testGeminiAccountConnection(c, account, modelID, prompt)
 	}
 
+	if account.IsAntigravitySubscriptionFallback() {
+		if modelID == "" && len(account.SupportedModels) > 0 {
+			modelID = account.SupportedModels[0]
+		}
+		if !account.IsModelSupported(modelID) {
+			return s.sendErrorAndEnd(c, "请选择已配置的兜底模型")
+		}
+		if err := s.testGeminiAccountConnection(c, account, modelID, prompt); err != nil {
+			return err
+		}
+		return s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
+			"fallback_tested_at": time.Now().UTC().Format(time.RFC3339), "fallback_tested_model": modelID,
+		})
+	}
+
 	if account.Platform == PlatformAntigravity {
 		return s.routeAntigravityTest(c, account, modelID, prompt)
 	}
@@ -946,11 +961,18 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
+		if account.IsAntigravitySubscriptionFallback() {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Gemini API returned %d", resp.StatusCode))
+		}
 		body, _ := io.ReadAll(resp.Body)
 		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	// Process SSE stream
+	// A successful fallback probe is used to enable paid traffic. A 200 HTML
+	// page or an empty SSE response must not qualify.
+	if account.IsAntigravitySubscriptionFallback() {
+		return s.readGeminiTestStream(c, resp.Body, true)
+	}
 	return s.processGeminiStream(c, resp.Body)
 }
 
@@ -1198,14 +1220,24 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
+	return s.readGeminiTestStream(c, body, false)
+}
+
+func (s *AccountTestService) readGeminiTestStream(c *gin.Context, body io.Reader, requireCandidate bool) error {
+	complete := func() error {
+		if requireCandidate {
+			return s.sendErrorAndEnd(c, "Gemini 检测未收到有效回复")
+		}
+		s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+		return nil
+	}
 	reader := bufio.NewReader(body)
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-				return nil
+				return complete()
 			}
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Stream read error: %s", err.Error()))
 		}
@@ -1217,8 +1249,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 		jsonStr := strings.TrimPrefix(line, "data: ")
 		if jsonStr == "[DONE]" {
-			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-			return nil
+			return complete()
 		}
 
 		var data map[string]any
@@ -1233,7 +1264,8 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 			data = resp
 		}
 		if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
-			if candidate, ok := candidates[0].(map[string]any); ok {
+			if candidate, ok := candidates[0].(map[string]any); ok && len(candidate) > 0 {
+				requireCandidate = false
 				// Extract content first (before checking completion)
 				if content, ok := candidate["content"].(map[string]any); ok {
 					if parts, ok := content["parts"].([]any); ok {
@@ -1260,8 +1292,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 				// Check for completion after extracting content
 				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-					return nil
+					return complete()
 				}
 			}
 		}

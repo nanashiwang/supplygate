@@ -2,12 +2,14 @@ package service
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
+	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
 // SupplyVault uses a separate key from other application secrets. Only sealed
@@ -37,6 +39,9 @@ func (a *Account) supplyScope() supplyAuthorization {
 	if a.Platform == PlatformAntigravity && a.ProxyID != nil {
 		scope.ProxyID = *a.ProxyID
 	}
+	if a.IsAntigravitySubscriptionFallback() {
+		scope.Mode = AntigravityFallbackKey
+	}
 	if a.SupplierID != nil {
 		scope.SupplierID = *a.SupplierID
 	}
@@ -54,6 +59,30 @@ func (v *SupplyVault) protect(a *Account) error {
 	scope.Key, _ = a.Credentials["api_key"].(string)
 	if a.OwnerType != AccountOwnerTypeSupplier || a.Type != AccountTypeAPIKey || scope.SupplierID < 1 || scope.Key == "" || scope.BaseURL == "" || len(scope.Models) == 0 {
 		return ErrSupplierAccountInvalid
+	}
+	return v.seal(a, scope)
+}
+
+var fallbackModelName = regexp.MustCompile(`^gemini-[a-zA-Z0-9_.-]+$`)
+
+// ProtectAntigravityFallback seals a platform-owned credential before it can
+// be persisted or cached. Bind the destination and model list to the secret.
+func (v *SupplyVault) ProtectAntigravityFallback(a *Account) error {
+	if v == nil || v.Encryptor == nil {
+		return infraerrors.ServiceUnavailable("SUPPLY_VAULT_UNAVAILABLE", "请管理员先配置持久化加密密钥")
+	}
+	if !a.IsAntigravitySubscriptionFallback() || a.ProxyID != nil || len(a.SupportedModels) == 0 {
+		return ErrSupplierAccountInvalid
+	}
+	scope := a.supplyScope()
+	scope.Key, _ = a.Credentials["api_key"].(string)
+	if _, err := urlvalidator.ValidateURLFormat(scope.BaseURL, false); err != nil || strings.TrimSpace(scope.Key) == "" || strings.ContainsAny(scope.BaseURL, "@?#") {
+		return ErrSupplierAccountInvalid
+	}
+	for _, model := range scope.Models {
+		if !fallbackModelName.MatchString(model) || IsRetiredGeminiModel(a.Platform, model) {
+			return ErrSupplierAccountInvalid
+		}
 	}
 	return v.seal(a, scope)
 }
@@ -125,7 +154,7 @@ func (v *SupplyVault) seal(a *Account, scope supplyAuthorization) error {
 // AttachSupplyVault restores the runtime-only dependency after DB/cache reads.
 // The private field and the open key are never part of a serialized account.
 func (a *Account) AttachSupplyVault(v *SupplyVault) {
-	if a != nil && a.OwnerType == AccountOwnerTypeSupplier {
+	if a != nil && (a.OwnerType == AccountOwnerTypeSupplier || a.IsAntigravitySubscriptionFallback()) {
 		a.supplyVault = v
 	}
 }
@@ -183,7 +212,7 @@ func (a *Account) openSupplyOAuth() *supplyOAuthTokens {
 }
 
 func (a *Account) openSupply(sealed string) *supplyAuthorization {
-	if a.supplyVault == nil || a.supplyVault.Encryptor == nil || a.OwnerType != AccountOwnerTypeSupplier {
+	if a.supplyVault == nil || a.supplyVault.Encryptor == nil || (a.OwnerType != AccountOwnerTypeSupplier && !a.IsAntigravitySubscriptionFallback()) {
 		return nil
 	}
 	if a.ApprovalStatus != AccountApprovalStatusApproved || (a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now())) {

@@ -268,6 +268,7 @@ type CreateAccountInput struct {
 	Platform           string
 	Type               string
 	Credentials        map[string]any
+	SupportedModels    []string
 	Extra              map[string]any
 	ProxyID            *int64
 	ProxyAutoSelected  bool // OAuth 已选定自动代理，保存前仍需复核健康及容量
@@ -2272,6 +2273,19 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Status:      StatusActive,
 		Schedulable: true,
 	}
+	if account.getExtraBool(AntigravityFallbackKey) {
+		account.OwnerType = AccountOwnerTypePlatform
+		if !account.IsAntigravitySubscriptionFallback() {
+			return nil, ErrSupplierAccountInvalid
+		}
+		account.ApprovalStatus = AccountApprovalStatusApproved
+		account.SupportedModels = input.SupportedModels
+		account.Schedulable = false // enable only after testing the saved connection
+		account.Priority = 10000
+		account.Extra["mixed_scheduling"] = true
+		delete(account.Extra, "fallback_tested_at")
+		delete(account.Extra, "fallback_tested_model")
+	}
 	ensureAntigravityFingerprintSeed(account)
 	// 预计算固定时间重置的下次重置时间
 	if account.Extra != nil {
@@ -2353,7 +2367,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// Approved supplier accounts can be scheduled uniformly by admins (groups,
 	// proxy, priority, rate multiplier, concurrency, status), while credentials,
 	// extra metadata, account type and expiry remain owned by the supplier.
-	if account.OwnerType == AccountOwnerTypeSupplier {
+	if _, reserved := input.Extra[AntigravityFallbackKey]; reserved || (account.IsAntigravitySubscriptionFallback() && input.ProxyID != nil) {
+		return nil, ErrSupplierAccountDenied
+	}
+	if account.OwnerType == AccountOwnerTypeSupplier || account.IsAntigravitySubscriptionFallback() {
 		if account.ApprovalStatus != AccountApprovalStatusApproved {
 			return nil, ErrSupplierAccountDenied
 		}
@@ -2605,7 +2622,10 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 		for _, account := range accounts {
 			if account != nil {
-				if account.OwnerType == AccountOwnerTypeSupplier {
+				if _, reserved := input.Extra[AntigravityFallbackKey]; reserved || (account.IsAntigravitySubscriptionFallback() && input.ProxyID != nil) {
+					return nil, ErrSupplierAccountDenied
+				}
+				if account.OwnerType == AccountOwnerTypeSupplier || account.IsAntigravitySubscriptionFallback() {
 					if account.ApprovalStatus != AccountApprovalStatusApproved || len(input.Credentials) > 0 || input.Extra != nil {
 						return nil, ErrSupplierAccountDenied
 					}

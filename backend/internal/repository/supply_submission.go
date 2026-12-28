@@ -180,12 +180,15 @@ func (r *accountRepository) ChangeSupplyPool(ctx context.Context, changes []*ser
 	client := tx.Client()
 	accounts := newAccountRepositoryWithSQL(client, client, nil)
 	for _, a := range changes {
-		if a == nil || a.SupplierID == nil {
-			return service.ErrSupplierAccountDenied
+		owner := antigravityFallbackPredicate()
+		if !a.IsAntigravitySubscriptionFallback() {
+			if a == nil || a.SupplierID == nil {
+				return service.ErrSupplierAccountDenied
+			}
+			owner = dbaccount.And(dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier), dbaccount.SupplierIDEQ(*a.SupplierID))
 		}
 		current, err := client.Account.Query().Where(
-			dbaccount.IDEQ(a.ID), dbaccount.OwnerTypeEQ(service.AccountOwnerTypeSupplier),
-			dbaccount.SupplierIDEQ(*a.SupplierID), dbaccount.DeletedAtIsNil(),
+			dbaccount.IDEQ(a.ID), owner, dbaccount.DeletedAtIsNil(),
 			dbaccount.ApprovalStatusEQ(service.AccountApprovalStatusApproved),
 			dbaccount.UpdatedAtEQ(a.UpdatedAt),
 		).ForUpdate().Only(ctx)

@@ -35,6 +35,11 @@ func (r *accountRepository) writeProxyBinding(ctx context.Context, ids []int64, 
 }
 
 func (r *accountRepository) Create(ctx context.Context, a *service.Account) error {
+	if a.IsAntigravitySubscriptionFallback() {
+		if err := r.vault.ProtectAntigravityFallback(a); err != nil {
+			return err
+		}
+	}
 	if a == nil || a.ProxyID == nil || accountShouldClearProxy(a.Status, a.ApprovalStatus) {
 		return r.create(ctx, a)
 	}

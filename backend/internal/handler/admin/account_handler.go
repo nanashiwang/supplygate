@@ -100,6 +100,7 @@ type CreateAccountRequest struct {
 	Platform                string         `json:"platform" binding:"required"`
 	Type                    string         `json:"type" binding:"required,oneof=oauth setup-token apikey upstream bedrock service_account"`
 	Credentials             map[string]any `json:"credentials" binding:"required"`
+	SupportedModels         []string       `json:"supported_models"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
 	ProxyAutoSelected       bool           `json:"proxy_auto_selected,omitempty"`
@@ -546,6 +547,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			Platform:              req.Platform,
 			Type:                  req.Type,
 			Credentials:           req.Credentials,
+			SupportedModels:       req.SupportedModels,
 			Extra:                 req.Extra,
 			ProxyID:               req.ProxyID,
 			ProxyAutoSelected:     req.ProxyAutoSelected,
@@ -1219,6 +1221,7 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 				Platform:              item.Platform,
 				Type:                  item.Type,
 				Credentials:           item.Credentials,
+				SupportedModels:       item.SupportedModels,
 				Extra:                 item.Extra,
 				ProxyID:               item.ProxyID,
 				ProxyAutoSelected:     item.ProxyAutoSelected,

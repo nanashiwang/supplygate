@@ -101,6 +101,9 @@ func EffectiveAccountPoolScope(account *Account) string {
 	if account == nil {
 		return ""
 	}
+	if account.IsAntigravitySubscriptionFallback() {
+		return PoolScopeAntigravitySubscription
+	}
 	platform := strings.ToLower(strings.TrimSpace(account.Platform))
 	if platform == "" {
 		return ""

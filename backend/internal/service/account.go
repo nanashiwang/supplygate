@@ -126,7 +126,19 @@ func (a *Account) EffectiveLoadFactor() int {
 	return 1
 }
 
+// AntigravityFallbackKey opts a platform API account into the subscription
+// pool. Neither supplier ownership nor an ordinary Antigravity key qualifies.
+const AntigravityFallbackKey = "antigravity_subscription_fallback"
+
+func (a *Account) IsAntigravitySubscriptionFallback() bool {
+	return a != nil && a.OwnerType == AccountOwnerTypePlatform && a.SupplierID == nil &&
+		a.Platform == PlatformAntigravity && a.Type == AccountTypeAPIKey && a.getExtraBool(AntigravityFallbackKey)
+}
+
 func (a *Account) IsSchedulable() bool {
+	if a.IsAntigravitySubscriptionFallback() && (len(a.SupportedModels) == 0 || a.GetExtraString("fallback_tested_at") == "") {
+		return false
+	}
 	if a.OwnerType == AccountOwnerTypeSupplier {
 		// A scoped, sealed Cloud project grant is distinct from a personal login.
 		project := a.IsSupplyOAuth() ||
@@ -231,6 +243,9 @@ func (a *Account) GetCredential(key string) string {
 		if sealed, ok := a.Credentials[sealedSupplyKey]; ok {
 			value, _ := sealed.(string)
 			return a.openSupplyKey(value)
+		}
+		if a.IsAntigravitySubscriptionFallback() {
+			return ""
 		}
 	}
 	if a.Credentials == nil {
@@ -514,6 +529,14 @@ func (a *Account) GetModelMapping() map[string]string {
 }
 
 func (a *Account) resolveModelMapping(rawMapping map[string]any) map[string]string {
+	// The fallback speaks native Gemini and accepts only the approved names.
+	if a.IsAntigravitySubscriptionFallback() {
+		mapping := make(map[string]string, len(a.SupportedModels))
+		for _, model := range a.ActiveSupportedModels() {
+			mapping[model] = model
+		}
+		return mapping
+	}
 	// Only the exact models in the supplier's consent are eligible. New
 	// catalog models need not be in the built-in admin mapping.
 	if a.OwnerType == AccountOwnerTypeSupplier && a.Platform == PlatformAntigravity && a.Type == AccountTypeOAuth && len(a.SupportedModels) > 0 {
@@ -824,20 +847,20 @@ func (a *Account) GetBaseURL() string {
 	if baseURL == "" {
 		return "https://api.anthropic.com"
 	}
-	if a.Platform == PlatformAntigravity {
+	if a.Platform == PlatformAntigravity && !a.IsAntigravitySubscriptionFallback() {
 		return strings.TrimRight(baseURL, "/") + "/antigravity"
 	}
 	return baseURL
 }
 
 // GetGeminiBaseURL 返回 Gemini 兼容端点的 base URL。
-// Antigravity 平台的 APIKey 账号自动拼接 /antigravity。
+// 普通 Antigravity APIKey 使用 /antigravity 前缀，原生 Gemini 兜底直接使用配置的地址。
 func (a *Account) GetGeminiBaseURL(defaultBaseURL string) string {
 	baseURL := strings.TrimSpace(a.GetCredential("base_url"))
 	if baseURL == "" {
 		return defaultBaseURL
 	}
-	if a.Platform == PlatformAntigravity && a.Type == AccountTypeAPIKey {
+	if a.Platform == PlatformAntigravity && a.Type == AccountTypeAPIKey && !a.IsAntigravitySubscriptionFallback() {
 		return strings.TrimRight(baseURL, "/") + "/antigravity"
 	}
 	return baseURL
