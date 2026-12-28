@@ -23,7 +23,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -1373,9 +1372,11 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 		return nil, fmt.Errorf("解析请求体失败: %w", err)
 	}
 
+	// 官方客户端 requestId 格式：agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
+	conversationID := antigravity.ConversationIDForSeed(gjson.GetBytes(originalBody, "sessionId").String())
 	wrapped := map[string]any{
 		"project":     projectID,
-		"requestId":   "agent-" + uuid.New().String(),
+		"requestId":   antigravity.NewAgentRequestID(conversationID),
 		"userAgent":   "antigravity", // 固定值，与官方客户端一致
 		"requestType": "agent",
 		"model":       model,

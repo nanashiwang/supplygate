@@ -35,6 +35,23 @@ func generateStableSessionID(seed string) string {
 	return strconv.FormatInt(n, 10)
 }
 
+// ConversationIDForSeed 由会话种子派生稳定的会话 UUID（同一会话的会话 ID 保持一致）。
+func ConversationIDForSeed(seed string) string {
+	if seed == "" {
+		return uuid.New().String()
+	}
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("antigravity-conversation:"+seed)).String()
+}
+
+// NewAgentRequestID 生成官方客户端格式的 requestId：
+// agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
+func NewAgentRequestID(conversationID string) string {
+	if conversationID == "" {
+		conversationID = uuid.New().String()
+	}
+	return fmt.Sprintf("agent/%s/%d/%s/1", conversationID, time.Now().UnixMilli(), uuid.New().String())
+}
+
 // firstUserMessageText 返回首条用户消息的文本，用作会话种子。
 func firstUserMessageText(contents []GeminiContent) string {
 	for _, content := range contents {
@@ -148,15 +165,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
 	}
 
-	// 5. 构建内部请求
+	// 5. 构建内部请求（官方客户端不发送 toolConfig）
 	innerRequest := GeminiRequest{
-		Contents: contents,
-		// 总是设置 toolConfig，与官方客户端一致
-		ToolConfig: &GeminiToolConfig{
-			FunctionCallingConfig: &GeminiFunctionCallingConfig{
-				Mode: "VALIDATED",
-			},
-		},
+		Contents:  contents,
 		SessionID: generateStableSessionID(sessionSeed),
 	}
 
@@ -173,11 +184,11 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 6. 包装为 v1internal 请求
 	v1Req := V1InternalRequest{
 		Project:     projectID,
-		RequestID:   "agent-" + uuid.New().String(),
+		RequestID:   NewAgentRequestID(ConversationIDForSeed(sessionSeed)),
+		Request:     innerRequest,
+		Model:       targetModel,
 		UserAgent:   "antigravity", // 固定值，与官方客户端一致
 		RequestType: requestType,
-		Model:       targetModel,
-		Request:     innerRequest,
 	}
 
 	return json.Marshal(v1Req)

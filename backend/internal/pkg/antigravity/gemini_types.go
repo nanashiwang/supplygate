@@ -6,10 +6,10 @@ package antigravity
 type V1InternalRequest struct {
 	Project     string        `json:"project"`
 	RequestID   string        `json:"requestId"`
+	Request     GeminiRequest `json:"request"`
+	Model       string        `json:"model"`
 	UserAgent   string        `json:"userAgent"`
 	RequestType string        `json:"requestType,omitempty"`
-	Model       string        `json:"model"`
-	Request     GeminiRequest `json:"request"`
 }
 
 // GeminiRequest Gemini 请求内容

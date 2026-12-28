@@ -503,3 +503,23 @@ func TestTransformClaudeToGemini_SessionIDMatchesOfficialShape(t *testing.T) {
 	_, parseErr = strconv.ParseInt(p1.Request.SessionID, 10, 64)
 	require.NoError(t, parseErr)
 }
+
+func TestTransformClaudeToGemini_RequestIDAndNoToolConfig(t *testing.T) {
+	claudeReq := &ClaudeRequest{
+		Model: "claude-3-5-sonnet-latest",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hello"}]`)},
+		},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "gemini-2.5-flash", DefaultTransformOptions())
+	require.NoError(t, err)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(body, &raw))
+	reqID, _ := raw["requestId"].(string)
+	require.Regexp(t, `^agent/[0-9a-f-]{36}/\d+/[0-9a-f-]{36}/1$`, reqID)
+
+	var req V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &req))
+	require.Nil(t, req.Request.ToolConfig, "官方客户端不发送 toolConfig")
+}

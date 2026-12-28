@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.80 更新说明
+
+- Antigravity 请求 `requestId` 改为官方客户端格式：`agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>`，并用于主请求与原生 Gemini 转发两条路径。
+- 不再向官方发送它不会带的 `toolConfig`（`functionCallingConfig.mode=VALIDATED`）。
+
 ## v0.0.79 更新说明
 
 - 平台可为 Antigravity 订阅池配置独立的 Gemini API 兜底账号，限定可用模型。订阅账号恢复后，原会话也会重新优先使用订阅账号。
