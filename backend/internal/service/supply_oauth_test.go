@@ -269,7 +269,7 @@ func TestSupplyOAuthPreflightSubmissionAndWithdrawal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, AccountApprovalStatusApproved, a.ApprovalStatus)
 	require.False(t, a.Schedulable)
-	require.Equal(t, 1, a.Concurrency)
+	require.Equal(t, 3, a.Concurrency)
 	require.Equal(t, "oauth", a.Extra["supply_kind"])
 	require.Equal(t, input.SupportedModels, a.SupportedModels)
 	require.Equal(t, input.SupportedModels[:1], a.SupplierTestedModels)

@@ -49,12 +49,12 @@ func grantForTest() SupplierAccountInput {
 }
 
 func TestSupplyPreflightIgnoresLegacyConcurrency(t *testing.T) {
-	for _, legacy := range []string{`{}`, `{"concurrency":0}`, `{"concurrency":9999}`, `{"concurrency":"old"}`} {
+	for _, legacy := range []string{`{}`, `{"concurrency":0}`, `{"concurrency":1}`, `{"concurrency":9999}`, `{"concurrency":"old"}`} {
 		in := SupplierAccountPretestInput{SupplierAccountInput: grantForTest()}
 		require.NoError(t, json.Unmarshal([]byte(legacy), &in))
 		require.NoError(t, prepareSupplyConnection(&in.SupplierAccountInput))
 		a := supplierInputToTransientAccount(in.SupplierAccountInput, 42)
-		require.Equal(t, 1, a.Concurrency, "upstream capacity must remain operator-controlled")
+		require.Equal(t, 3, a.Concurrency, "upstream capacity must remain operator-controlled")
 	}
 }
 

@@ -135,9 +135,9 @@ const (
 	SupplierEditRequestStatusRejected = "rejected"
 	SupplierEditRequestStatusApproved = "approved"
 	supplierTestTokenTTL              = 30 * time.Minute
-	// New upstream resources start at the previous default. Only an operator
-	// can change scheduling capacity, independently of the owner's profile.
-	defaultSupplyAccountConcurrency = 1
+	// Match the account schema default for new supplies. Only operators can
+	// override capacity, and resubmissions retain the existing limit.
+	defaultSupplyAccountConcurrency = 3
 )
 
 type supplierTestTokenPayload struct {

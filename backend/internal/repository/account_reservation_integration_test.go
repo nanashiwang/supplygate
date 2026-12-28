@@ -21,6 +21,7 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 	}{
 		{"idle", 100, 100, 100, [2]int{50, 50}, [2]int{}},
 		{"saturated", 1, 1, 1, [2]int{1, 1}, [2]int{49, 49}},
+		{"supply_default", 3, 3, 3, [2]int{3, 3}, [2]int{47, 47}},
 		{"weighted", 100, 1, 3, [2]int{25, 75}, [2]int{}},
 	} {
 		s.T().Run(tc.name, func(t *testing.T) {
