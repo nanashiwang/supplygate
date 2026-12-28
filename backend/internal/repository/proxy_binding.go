@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
@@ -65,22 +66,41 @@ func (r *accountRepository) Update(ctx context.Context, a *service.Account) erro
 }
 
 func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
-	if len(ids) == 0 || updates.ProxyID == nil || *updates.ProxyID <= 0 || (updates.Status != nil && *updates.Status == service.StatusDisabled) {
+	_, editKey := updates.Credentials["api_key"]
+	if len(ids) == 0 || (updates.ProxyID == nil && !editKey) || (updates.ProxyID != nil && *updates.ProxyID <= 0) || (updates.Status != nil && *updates.Status == service.StatusDisabled) {
 		return r.bulkUpdate(ctx, ids, updates)
 	}
 	var changed int64
 	err := r.writeProxyBinding(ctx, ids, func(accounts *accountRepository) error {
-		rows, err := accounts.client.Account.Query().Where(dbaccount.IDIn(ids...), dbaccount.DeletedAtIsNil()).
-			Order(dbent.Asc(dbaccount.FieldID)).ForUpdate().Select(dbaccount.FieldID, dbaccount.FieldPlatform).All(ctx)
+		query := accounts.client.Account.Query().Where(dbaccount.IDIn(ids...), dbaccount.DeletedAtIsNil()).
+			Order(dbent.Asc(dbaccount.FieldID)).ForUpdate()
+		fields := []string{dbaccount.FieldID, dbaccount.FieldPlatform}
+		if editKey {
+			fields = append(fields, dbaccount.FieldType, dbaccount.FieldCredentials, dbaccount.FieldProxyID)
+			query.WithProxy(func(p *dbent.ProxyQuery) { p.Select(dbproxy.FieldID, dbproxy.FieldName) })
+		}
+		rows, err := query.Select(fields...).All(ctx)
 		if err != nil {
 			return err
 		}
 		targets := make([]*service.Account, 0, len(rows))
 		for _, row := range rows {
+			// A credentials-only bulk edit must not silently give a new key the
+			// old key's system IP. Moving to a different IP is checked below.
+			if editKey && row.Type == service.AccountTypeAPIKey && row.Edges.Proxy != nil &&
+				(updates.ProxyID == nil || *updates.ProxyID == row.Edges.Proxy.ID) && !service.IsSupplierScopedProxyName(row.Edges.Proxy.Name) {
+				oldKey, _ := row.Credentials["api_key"].(string)
+				newKey, _ := updates.Credentials["api_key"].(string)
+				if strings.TrimSpace(oldKey) != strings.TrimSpace(newKey) {
+					return service.ErrSupplySystemProxyFull
+				}
+			}
 			targets = append(targets, &service.Account{ID: row.ID, Platform: row.Platform})
 		}
-		if err := accounts.lockProxyBindings(ctx, *updates.ProxyID, targets, nil); err != nil {
-			return err
+		if updates.ProxyID != nil {
+			if err := accounts.lockProxyBindings(ctx, *updates.ProxyID, targets, nil); err != nil {
+				return err
+			}
 		}
 		changed, err = accounts.bulkUpdate(ctx, ids, updates)
 		return err
@@ -123,19 +143,27 @@ func (r *accountRepository) lockProxyBindings(ctx context.Context, proxyID int64
 		occupied[vendor]++
 	}
 	uses := max(p.UsedAccountCount, int64(len(bound)))
+	var additions []string
 	for _, a := range targets {
 		vendor := service.ProxyVendor(a.Platform)
 		if previous, ok := owners[a.ID]; ok {
-			if previous == vendor && !a.ProxyKeyReplaced {
+			if previous == vendor {
+				if a.ProxyKeyReplaced {
+					return service.ErrSupplySystemProxyFull
+				}
 				continue
 			}
-			occupied[previous]--
 		}
 		if vendor == "" || occupied[vendor] != 0 || uses >= service.MaxSystemProxyLifetimeUses {
 			return service.ErrSupplySystemProxyFull
 		}
 		uses++
 		occupied[vendor]++
+		additions = append(additions, vendor)
 	}
-	return nil
+	if len(additions) == 0 {
+		return nil
+	}
+	_, err = claimProxyVendors(ctx, r.sql, p.Host, additions)
+	return err
 }

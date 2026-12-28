@@ -17,6 +17,8 @@ describe('supplyProxy utils', () => {
   it('groups active proxy slots by vendor', () => {
     expect(boundProxyVendors({ gemini: 1, antigravity: 1, anthropic: 0, openai: 1 })).toBe('Google · OpenAI')
     expect(boundProxyVendors({ anthropic: 1, antigravity: 1 })).toBe('Anthropic · Google')
+    expect(boundProxyVendors(undefined, ['gemini', 'openai'])).toBe('Google · OpenAI')
+    expect(boundProxyVendors({ antigravity: 1 }, ['gemini', 'anthropic'])).toBe('Anthropic · Google')
     expect(boundProxyVendors()).toBe('')
   })
 

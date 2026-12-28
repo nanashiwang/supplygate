@@ -696,10 +696,38 @@ func TestSystemProxyPool_SupplierPreflightCannotSwitchOrStealSlot(t *testing.T) 
 	require.ErrorIs(t, err, ErrSupplySystemProxyFull)
 	repo.proxies = repo.proxies[:1]
 	current := &Account{ID: 42, Platform: PlatformGemini, ProxyID: int64Ptr(1), Proxy: &repo.proxies[0].Proxy}
-	id, _, err := svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, nil, true)
-	require.NoError(t, err, "same account may replace a key while capacity remains")
-	require.Equal(t, int64(1), *id)
-	repo.proxies[0].UsedAccountCount = MaxSystemProxyLifetimeUses
-	_, _, err = svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, id, true)
+	_, _, err = svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, nil, true)
+	require.ErrorIs(t, err, ErrSupplySystemProxyFull, "a new key cannot reuse its vendor's IP")
+	_, _, err = svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, current.ProxyID, true)
 	require.ErrorIs(t, err, ErrSupplySystemProxyFull)
+	repo.proxies[0].UsedAccountCount = MaxSystemProxyLifetimeUses
+	id, _, err := svc.resolveSupplierSystemProxy(t.Context(), PlatformGemini, current, current.ProxyID, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), *id)
+}
+
+func TestSystemProxyPool_HistoryOutlivesBinding(t *testing.T) {
+	ctx := t.Context()
+	repo := &stubSystemProxyRepo{proxies: []ProxyWithAccountCount{
+		{Proxy: Proxy{ID: 1, Status: StatusActive, Host: "192.0.2.1"}},
+		{Proxy: Proxy{ID: 2, Status: StatusActive, Host: "192.0.2.2", UsedAccountCount: 1}, UsedVendors: []string{PlatformGemini}},
+		{Proxy: Proxy{ID: 3, Status: StatusActive, Host: "192.0.2.2", Port: 9000, UsedAccountCount: 1}, UsedVendors: []string{PlatformGemini}},
+		{Proxy: Proxy{ID: 4, Status: StatusActive, Host: "192.0.2.4", UsedAccountCount: 2}, HistoryIncomplete: true},
+	}}
+	pool := NewSystemProxyPool(repo, nil)
+	_, ok, err := pool.checkBinding(ctx, 2, PlatformAntigravity, nil, false)
+	require.NoError(t, err)
+	require.False(t, ok)
+	tooMany, err := pool.PickMany(ctx, []string{PlatformOpenAI, PlatformOpenAI, PlatformOpenAI})
+	require.NoError(t, err)
+	require.Nil(t, tooMany)
+	picked, err := pool.PickMany(ctx, []string{PlatformOpenAI, PlatformAnthropic, PlatformAntigravity})
+	require.NoError(t, err)
+	require.Len(t, picked, 3)
+	require.Equal(t, int64(2), picked[0].ID)
+	require.Equal(t, int64(2), picked[1].ID)
+	require.Equal(t, int64(1), picked[2].ID)
+	blocked, err := pool.PickOne(ctx, PlatformGemini)
+	require.NoError(t, err)
+	require.Nil(t, blocked)
 }

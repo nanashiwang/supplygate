@@ -28,7 +28,7 @@ func TestRecordProxyBindingUsage(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	mock.ExpectExec("UPDATE proxies SET used_account_count = used_account_count \\+ \\$2").
+	mock.ExpectExec("UPDATE proxies p SET used_account_count = GREATEST\\(used_account_count \\+ \\$2").
 		WithArgs(int64(7), int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 

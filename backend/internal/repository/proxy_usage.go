@@ -41,7 +41,10 @@ func recordProxyBindingUsage(ctx context.Context, exec sqlExecutor, proxyID int6
 	}
 	_, err := exec.ExecContext(
 		ctx,
-		"UPDATE proxies SET used_account_count = used_account_count + $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL",
+		`UPDATE proxies p SET used_account_count = GREATEST(used_account_count + $2, (
+			SELECT used_count FROM system_proxy_ip_usage
+			WHERE ip_key = system_proxy_ip_key(p.host) AND p.name !~ '^供号#[0-9]+ · '
+		)), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
 		proxyID,
 		delta,
 	)

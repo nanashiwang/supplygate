@@ -308,6 +308,8 @@ type ProxyWithAccountCount struct {
 	Proxy
 	AccountCount          int64            `json:"account_count"`
 	PlatformAccountCounts map[string]int64 `json:"platform_account_counts,omitempty"`
+	UsedVendors           []string         `json:"used_vendors,omitempty"`
+	HistoryIncomplete     bool             `json:"history_incomplete,omitempty"`
 	LatencyMs             *int64           `json:"latency_ms,omitempty"`
 	LatencyStatus  string `json:"latency_status,omitempty"`
 	LatencyMessage string `json:"latency_message,omitempty"`
@@ -335,6 +337,8 @@ type AdminProxyWithAccountCount struct {
 	AdminProxy
 	AccountCount          int64            `json:"account_count"`
 	PlatformAccountCounts map[string]int64 `json:"platform_account_counts,omitempty"`
+	UsedVendors           []string         `json:"used_vendors,omitempty"`
+	HistoryIncomplete     bool             `json:"history_incomplete,omitempty"`
 	LatencyMs             *int64           `json:"latency_ms,omitempty"`
 	LatencyStatus  string `json:"latency_status,omitempty"`
 	LatencyMessage string `json:"latency_message,omitempty"`

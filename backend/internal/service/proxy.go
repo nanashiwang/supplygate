@@ -40,28 +40,35 @@ type ProxyWithAccountCount struct {
 	Proxy
 	AccountCount          int64
 	PlatformAccountCounts map[string]int64
+	UsageKey              string // canonical IP or hostname, shared across proxy rows
+	UsedVendors           []string
+	HistoryIncomplete     bool
 	LatencyMs             *int64
-	LatencyStatus  string
-	LatencyMessage string
-	IPAddress      string
-	Country        string
-	CountryCode    string
-	Region         string
-	City           string
-	QualityStatus  string
-	QualityScore   *int
-	QualityGrade   string
-	QualitySummary string
+	LatencyStatus         string
+	LatencyMessage        string
+	IPAddress             string
+	Country               string
+	CountryCode           string
+	Region                string
+	City                  string
+	QualityStatus         string
+	QualityScore          *int
+	QualityGrade          string
+	QualitySummary        string
 	QualityChecked        *int64
 }
 
 // EffectiveUsedAccountCount returns the proxy's cumulative valid account/key
 // binding count, falling back to AccountCount when legacy test stubs omit UsedAccountCount.
 func (p ProxyWithAccountCount) EffectiveUsedAccountCount() int64 {
-	if p.UsedAccountCount > p.AccountCount {
-		return p.UsedAccountCount
+	count := p.UsedAccountCount
+	if p.AccountCount > count {
+		count = p.AccountCount
 	}
-	return p.AccountCount
+	if int64(len(p.UsedVendors)) > count {
+		count = int64(len(p.UsedVendors))
+	}
+	return count
 }
 
 type ProxyAccountSummary struct {

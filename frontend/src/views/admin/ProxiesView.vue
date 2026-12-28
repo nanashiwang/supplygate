@@ -242,10 +242,12 @@
                 </template>
               </span>
               <span
-                v-if="row.platform_account_counts && !isSupplierScopedProxyName(row.name)"
+                v-if="(row.used_vendors?.length || row.platform_account_counts || row.history_incomplete) && !isSupplierScopedProxyName(row.name)"
                 class="basis-full text-xs text-gray-600 dark:text-gray-300"
               >
-                {{ t('admin.proxies.boundVendors', { vendors: boundProxyVendors(row.platform_account_counts) }) }}
+                {{ row.history_incomplete
+                  ? t('admin.proxies.unknownHistory')
+                  : t('admin.proxies.usedVendors', { vendors: boundProxyVendors(row.platform_account_counts, row.used_vendors) }) }}
               </span>
             </div>
           </template>

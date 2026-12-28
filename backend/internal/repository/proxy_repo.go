@@ -3,10 +3,12 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sort"
 	"strings"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
 	"github.com/Wei-Shaw/sub2api/ent/proxy"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -84,7 +86,22 @@ func (r *proxyRepository) ListByIDs(ctx context.Context, ids []int64) ([]service
 }
 
 func (r *proxyRepository) Update(ctx context.Context, proxyIn *service.Proxy) error {
-	existing, err := r.client.Proxy.Get(ctx, proxyIn.ID)
+	tx, err := r.client.Tx(ctx)
+	if errors.Is(err, dbent.ErrTxStarted) {
+		return r.update(ctx, proxyIn)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := newProxyRepositoryWithSQL(tx.Client(), tx).update(ctx, proxyIn); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *proxyRepository) update(ctx context.Context, proxyIn *service.Proxy) error {
+	existing, err := r.client.Proxy.Query().Where(proxy.IDEQ(proxyIn.ID)).ForUpdate().Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
 			return service.ErrProxyNotFound
@@ -108,20 +125,30 @@ func (r *proxyRepository) Update(ctx context.Context, proxyIn *service.Proxy) er
 	} else {
 		builder.ClearPassword()
 	}
-	// If the operator replaces the proxy endpoint (host or port), treat it as a
-	// fresh IP and reset cumulative lifetime usage to its current active bindings.
-	if existing.Host != proxyIn.Host || existing.Port != proxyIn.Port {
-		var activeCount int64
-		if err := scanSingleRow(
-			ctx,
-			r.sql,
-			"SELECT COUNT(*) FROM accounts WHERE proxy_id = $1 AND deleted_at IS NULL AND status <> $2 AND approval_status NOT IN ($3, $4)",
-			[]any{proxyIn.ID, service.StatusDisabled, service.AccountApprovalStatusReturned, service.AccountApprovalStatusRejected},
-			&activeCount,
-		); err != nil {
+	// Moving an endpoint with bound accounts consumes those vendors on the
+	// destination IP. Port and credential changes keep the existing history.
+	if !service.IsSupplierScopedProxyName(proxyIn.Name) && (existing.Host != proxyIn.Host || service.IsSupplierScopedProxyName(existing.Name)) {
+		var sameIP bool
+		if err := scanSingleRow(ctx, r.sql, "SELECT system_proxy_ip_key($1) = system_proxy_ip_key($2)",
+			[]any{existing.Host, proxyIn.Host}, &sameIP); err != nil {
 			return err
 		}
-		builder.SetUsedAccountCount(activeCount)
+		if !sameIP || service.IsSupplierScopedProxyName(existing.Name) {
+			platforms, err := r.client.Account.Query().Where(dbaccount.ProxyIDEQ(proxyIn.ID), dbaccount.DeletedAtIsNil(),
+				dbaccount.StatusNEQ(service.StatusDisabled), dbaccount.ApprovalStatusNotIn(service.AccountApprovalStatusReturned, service.AccountApprovalStatusRejected)).
+				Select(dbaccount.FieldPlatform).Strings(ctx)
+			if err != nil {
+				return err
+			}
+			for i := range platforms {
+				platforms[i] = service.ProxyVendor(platforms[i])
+			}
+			count, err := claimProxyVendors(ctx, r.client, proxyIn.Host, platforms)
+			if err != nil {
+				return err
+			}
+			builder.SetUsedAccountCount(count)
+		}
 	}
 
 	updated, err := builder.Save(ctx)
@@ -273,6 +300,9 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 		})
 	}
 
+	if err := r.attachVendorHistory(ctx, result); err != nil {
+		return nil, nil, err
+	}
 	return result, paginationResultFromTotal(total, params), nil
 }
 
@@ -465,35 +495,8 @@ func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]ser
 		return nil, err
 	}
 
-	// Get account counts
-	counts, err := r.GetAccountCountsForProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	platformCounts, err := r.GetAccountCountsByPlatformForProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Build result with account counts
-	result := make([]service.ProxyWithAccountCount, 0, len(proxies))
-	for i := range proxies {
-		proxyOut := proxyEntityToService(proxies[i])
-		if proxyOut == nil {
-			continue
-		}
-		perPlatform := platformCounts[proxyOut.ID]
-		if perPlatform == nil {
-			perPlatform = make(map[string]int64)
-		}
-		result = append(result, service.ProxyWithAccountCount{
-			Proxy:                 *proxyOut,
-			AccountCount:          counts[proxyOut.ID],
-			PlatformAccountCounts: perPlatform,
-		})
-	}
-
-	return result, nil
+	result, _, err := r.buildProxyWithAccountCountResult(ctx, proxies, pagination.PaginationParams{}, int64(len(proxies)))
+	return result, err
 }
 
 func proxyEntityToService(m *dbent.Proxy) *service.Proxy {

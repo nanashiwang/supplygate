@@ -29,6 +29,7 @@ const sampleProxies: Proxy[] = [
     status: 'active',
     account_count: 2,
     used_account_count: 3,
+    used_vendors: ['gemini', 'anthropic', 'openai'],
     created_at: '',
     updated_at: ''
   },
@@ -69,6 +70,7 @@ describe('ProxySelector', () => {
     expect(options).toHaveLength(3)
     expect(wrapper.text()).toContain('US-Node-01')
     expect(wrapper.text()).toContain('admin.proxies.lifetimeUsed')
+    expect(wrapper.text()).toContain('admin.proxies.usedVendors')
     expect(wrapper.text()).not.toContain('供号#42')
 
     // Selecting "No Proxy" under allowAuto emits PROXY_ID_CLEAR (0)
