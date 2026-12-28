@@ -1383,8 +1383,10 @@ func (s *GatewayService) SelectAccountForModelWithExclusions(ctx context.Context
 		groupID = resolvedGroupID
 		ctx = s.withGroupContext(ctx, group)
 		platform = group.Platform
+	} else if defaultPlatform := DefaultPlatformFromContext(ctx); defaultPlatform != "" {
+		// Unbound Gemini keys use the same native platform as in batch scheduling.
+		platform = defaultPlatform
 	} else {
-		// 无分组时只使用原生 anthropic 平台
 		platform = PlatformAnthropic
 	}
 
@@ -2751,12 +2753,19 @@ func (s *GatewayService) hydrateSelectedAccount(ctx context.Context, account *Ac
 	if hydrated == nil {
 		return nil, fmt.Errorf("selected gateway account %d not found during hydration", account.ID)
 	}
+	// The account details may be newer than the filtered scheduler snapshot.
+	if !MatchesPoolScopes(ctx, hydrated) {
+		return nil, ErrNoAvailableAccounts
+	}
 	return hydrated, nil
 }
 
 func (s *GatewayService) newSelectionResult(ctx context.Context, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
 	hydrated, err := s.hydrateSelectedAccount(ctx, account)
 	if err != nil {
+		if acquired && release != nil {
+			release()
+		}
 		return nil, err
 	}
 	return &AccountSelectionResult{
