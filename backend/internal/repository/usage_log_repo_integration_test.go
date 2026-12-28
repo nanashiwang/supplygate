@@ -1269,6 +1269,24 @@ func (s *UsageLogRepoSuite) TestGetAccountWindowStats() {
 	s.Require().Equal(int64(70), stats.Tokens) // (10+20) + (15+25)
 }
 
+func (s *UsageLogRepoSuite) TestGetAccountWindowStatsBatchForScheduling() {
+	user := mustCreateUser(s.T(), s.client, &service.User{Email: "scheduling-window@test.com"})
+	key := mustCreateApiKey(s.T(), s.client, &service.APIKey{UserID: user.ID, Key: "sk-scheduling-window", Name: "k"})
+	active := mustCreateAccount(s.T(), s.client, &service.Account{Name: "active"})
+	idle := mustCreateAccount(s.T(), s.client, &service.Account{Name: "idle"})
+	now := time.Now()
+	s.createUsageLog(user, key, active, 20, 10, 0.5, now.Add(-59*time.Minute))
+	s.createUsageLog(user, key, active, 10, 30, 0.6, now.Add(-time.Minute))
+	s.createUsageLog(user, key, idle, 500, 500, 0.9, now.Add(-61*time.Minute))
+
+	stats, err := s.repo.GetAccountWindowStatsBatch(s.ctx, []int64{active.ID, idle.ID}, now.Add(-time.Hour))
+	s.Require().NoError(err)
+	s.Require().Equal(int64(2), stats[active.ID].Requests)
+	s.Require().Equal(int64(70), stats[active.ID].Tokens)
+	s.Require().Zero(stats[idle.ID].Requests)
+	s.Require().Zero(stats[idle.ID].Tokens)
+}
+
 // --- GetUserUsageTrendByUserID ---
 
 func (s *UsageLogRepoSuite) TestGetUserUsageTrendByUserID() {

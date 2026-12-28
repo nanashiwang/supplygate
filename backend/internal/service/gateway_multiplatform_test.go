@@ -2473,7 +2473,7 @@ func TestGatewayService_SelectAccountWithLoadAwareness(t *testing.T) {
 		cfg.Gateway.Scheduling.StickySessionMaxWaiting = 1
 
 		concurrencyCache := &mockConcurrencyCache{
-			acquireResults: map[int64]bool{1: false},
+			acquireResults: map[int64]bool{1: false, 2: false},
 			waitCounts:     map[int64]int{1: 0},
 		}
 
@@ -2490,6 +2490,15 @@ func TestGatewayService_SelectAccountWithLoadAwareness(t *testing.T) {
 		require.NotNil(t, result)
 		require.NotNil(t, result.WaitPlan)
 		require.Equal(t, int64(1), result.Account.ID)
+		require.Equal(t, cfg.Gateway.Scheduling.StickySessionMaxWaiting, result.WaitPlan.MaxWaiting)
+
+		concurrencyCache.acquireResults[2] = true
+		result, err = svc.SelectAccountWithLoadAwareness(ctx, &groupID, sessionHash, "claude-3-5-sonnet-20241022", nil, "", 0)
+		require.NoError(t, err)
+		require.True(t, result.Acquired)
+		require.Equal(t, int64(2), result.Account.ID)
+		require.Equal(t, int64(2), cache.sessionBindings[sessionHash])
+		result.ReleaseFunc()
 	})
 
 	t.Run("模型路由-粘性账号命中", func(t *testing.T) {

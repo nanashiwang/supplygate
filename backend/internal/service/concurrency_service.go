@@ -86,6 +86,7 @@ const (
 // ConcurrencyService manages concurrent request limiting for accounts and users
 type ConcurrencyService struct {
 	cache ConcurrencyCache
+	usage schedulingUsageCache
 }
 
 // NewConcurrencyService creates a new ConcurrencyService
@@ -114,6 +115,7 @@ type AccountLoadInfo struct {
 	CurrentConcurrency int
 	WaitingCount       int
 	LoadRate           int // 0-100+ (percent)
+	recentUsage        float64
 }
 
 type UserLoadInfo struct {

@@ -3,9 +3,11 @@ package service
 import (
 	"container/heap"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -288,19 +290,27 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	if err != nil {
 		return nil, decision, err
 	}
-	if selection != nil && selection.Account != nil {
+	sticky := selection
+	// A previous response may hold server-side state on one account. Never
+	// spill a continuation onto an unrelated account just to avoid a wait.
+	if sticky == nil || (sticky.WaitPlan != nil && previousResponseID == "") {
+		if sticky != nil {
+			excluded := make(map[int64]struct{}, len(req.ExcludedIDs)+1)
+			maps.Copy(excluded, req.ExcludedIDs)
+			excluded[sticky.Account.ID] = struct{}{}
+			req.ExcludedIDs = excluded
+		}
+		selection, decision.CandidateCount, decision.TopK, decision.LoadSkew, err = s.selectByLoadBalance(ctx, req, sticky != nil)
+		if sticky != nil && (errors.Is(err, ErrNoAvailableAccounts) || errors.Is(err, ErrNoAvailableCompactAccounts) ||
+			(err == nil && (selection == nil || !selection.Acquired))) {
+			selection, err = sticky, nil
+		}
+	}
+	decision.Layer = openAIAccountScheduleLayerLoadBalance
+	if selection != nil && selection == sticky {
 		decision.Layer = openAIAccountScheduleLayerSessionSticky
 		decision.StickySessionHit = true
-		decision.SelectedAccountID = selection.Account.ID
-		decision.SelectedAccountType = selection.Account.Type
-		return selection, decision, nil
 	}
-
-	selection, candidateCount, topK, loadSkew, err := s.selectByLoadBalance(ctx, req)
-	decision.Layer = openAIAccountScheduleLayerLoadBalance
-	decision.CandidateCount = candidateCount
-	decision.TopK = topK
-	decision.LoadSkew = loadSkew
 	if err != nil {
 		return nil, decision, err
 	}
@@ -437,6 +447,9 @@ func isOpenAIAccountCandidateBetter(left openAIAccountCandidateScore, right open
 	}
 	if left.loadInfo.WaitingCount != right.loadInfo.WaitingCount {
 		return left.loadInfo.WaitingCount < right.loadInfo.WaitingCount
+	}
+	if left.loadInfo.recentUsage != right.loadInfo.recentUsage {
+		return left.loadInfo.recentUsage < right.loadInfo.recentUsage
 	}
 	return left.account.ID < right.account.ID
 }
@@ -589,6 +602,7 @@ func buildOpenAIWeightedSelectionOrder(
 func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	ctx context.Context,
 	req OpenAIAccountScheduleRequest,
+	spillover bool,
 ) (*AccountSelectionResult, int, int, float64, error) {
 	accounts, err := s.service.listSchedulableAccounts(ctx, req.GroupID)
 	if err != nil {
@@ -640,7 +654,7 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 
 	loadMap := map[int64]*AccountLoadInfo{}
 	if s.service.concurrencyService != nil {
-		if batchLoad, loadErr := s.service.concurrencyService.GetAccountsLoadBatch(ctx, loadReq); loadErr == nil {
+		if batchLoad, loadErr := s.service.concurrencyService.schedulingLoads(ctx, s.service.usageLogRepo, loadReq, true); loadErr == nil {
 			loadMap = batchLoad
 		}
 	}
@@ -760,7 +774,35 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 			groupTopK = len(pool)
 		}
 		ranked := selectTopKOpenAICandidates(pool, groupTopK)
-		return buildOpenAIWeightedSelectionOrder(ranked, req)
+		ordered := buildOpenAIWeightedSelectionOrder(ranked, req)
+		// Retain the weighted draw within otherwise equivalent candidates.
+		sort.SliceStable(ordered, func(i, j int) bool {
+			a, b := ordered[i], ordered[j]
+			if a.account.Priority != b.account.Priority {
+				return a.account.Priority < b.account.Priority
+			}
+			if a.loadInfo.LoadRate != b.loadInfo.LoadRate {
+				return a.loadInfo.LoadRate < b.loadInfo.LoadRate
+			}
+			return a.loadInfo.recentUsage < b.loadInfo.recentUsage
+		})
+		// A busy session can still use a compatible account outside the
+		// shortlist. Only search the rest after exhausting the weighted picks.
+		if spillover && len(ordered) < len(pool) {
+			seen := make(map[int64]bool, len(ordered))
+			for _, v := range ordered {
+				seen[v.account.ID] = true
+			}
+			var rest []openAIAccountCandidateScore
+			for _, v := range pool {
+				if !seen[v.account.ID] {
+					rest = append(rest, v)
+				}
+			}
+			sort.SliceStable(rest, func(i, j int) bool { return isOpenAIAccountCandidateBetter(rest[i], rest[j]) })
+			ordered = append(ordered, rest...)
+		}
+		return ordered
 	}
 	sortCompactRetryCandidates := func(pool []openAIAccountCandidateScore) []openAIAccountCandidateScore {
 		if len(pool) == 0 {
@@ -820,9 +862,12 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	}
 
 	compactBlocked := false
-	for i := 0; i < len(selectionOrder); i++ {
-		candidate := selectionOrder[i]
-		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, candidate.account, req.RequestedModel, false)
+	attempts := make([]accountWithLoad, 0, len(selectionOrder))
+	for _, candidate := range selectionOrder {
+		attempts = append(attempts, accountWithLoad{account: candidate.account, loadInfo: candidate.loadInfo})
+	}
+	for account, limit := range schedulingAttempts(attempts, req.RequireCompact) {
+		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, account, req.RequestedModel, false)
 		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 			continue
 		}
@@ -834,7 +879,10 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 			compactBlocked = true
 			continue
 		}
-		result, acquireErr := s.service.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
+		if fresh.Concurrency != account.Concurrency {
+			limit = fresh.Concurrency
+		}
+		result, acquireErr := s.service.tryAcquireAccountSlot(ctx, fresh.ID, limit)
 		if acquireErr != nil {
 			return nil, candidateCount, topK, loadSkew, acquireErr
 		}
@@ -1085,7 +1133,7 @@ func (s *OpenAIGatewayService) selectSchedulerCandidate(
 		if requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE {
 			effectiveExcludedIDs := cloneExcludedAccountIDs(excludedIDs)
 			for {
-				selection, err := s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, effectiveExcludedIDs, requireCompact)
+				selection, err := s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, effectiveExcludedIDs, requireCompact, strings.TrimSpace(previousResponseID) != "")
 				if err != nil {
 					return nil, decision, err
 				}
@@ -1110,7 +1158,7 @@ func (s *OpenAIGatewayService) selectSchedulerCandidate(
 
 		effectiveExcludedIDs := cloneExcludedAccountIDs(excludedIDs)
 		for {
-			selection, err := s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, effectiveExcludedIDs, requireCompact)
+			selection, err := s.selectAccountWithLoadAwareness(ctx, groupID, sessionHash, requestedModel, effectiveExcludedIDs, requireCompact, strings.TrimSpace(previousResponseID) != "")
 			if err != nil {
 				return nil, decision, err
 			}
