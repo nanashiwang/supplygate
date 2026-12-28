@@ -254,7 +254,7 @@ func TestAntigravitySupplyLastProxySlot(t *testing.T) {
 				OwnerType: service.AccountOwnerTypeSupplier, SupplierID: &profile.ID, Status: service.StatusActive,
 				ApprovalStatus: service.AccountApprovalStatusApproved, Concurrency: 1, Priority: 50, ProxyID: &p.ID, Proxy: p,
 				Credentials:     map[string]any{"base_url": "https://cloudcode-pa.googleapis.com", "supply_authorization_v1": "sealed"},
-				SupportedModels: []string{"gemini-4-argon"}, Extra: map[string]any{"supply_mode": "subscription", "supply_channel": "Antigravity", "supply_proxy_mode": "system"},
+				SupportedModels: []string{"gemini-4-neon"}, Extra: map[string]any{"supply_mode": "subscription", "supply_channel": "Antigravity", "supply_proxy_mode": "system"},
 			}
 			<-start
 			done <- result{a, accounts.SubmitSupply(ctx, a, nil)}

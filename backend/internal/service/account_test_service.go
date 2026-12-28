@@ -897,6 +897,9 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 			}
 		}
 	}
+	if IsRetiredGeminiModel(account.Platform, modelID) || IsRetiredGeminiModel(account.Platform, testModelID) {
+		return s.sendErrorAndEnd(c, "该 Gemini 模型已下架，请选择其他模型")
+	}
 
 	// Set SSE headers
 	c.Writer.Header().Set("Content-Type", "text/event-stream")

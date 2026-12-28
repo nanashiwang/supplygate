@@ -43,7 +43,7 @@ func TestSupplyGeminiSubscription(t *testing.T) {
 			s.geminiSubscription = newSupplyGemini(g, s.oauth.store, s.vault)
 			s.oauth = nil // No AI Studio web client is required.
 			q := sampleQuote()
-			q.Auth, q.Mode, q.Channel, q.Platform, q.BaseURL, q.Model = "gemini_oauth", SupplyModeSubscription, "Gemini", PlatformGemini, geminicli.GeminiCliBaseURL, "gemini-4-argon"
+			q.Auth, q.Mode, q.Channel, q.Platform, q.BaseURL, q.Model = "gemini_oauth", SupplyModeSubscription, "Gemini", PlatformGemini, geminicli.GeminiCliBaseURL, "gemini-4-neon"
 			q.Discount = floatPtr(0.29)
 			rev := submitCatalog(t, s, 0, q)
 			key := q

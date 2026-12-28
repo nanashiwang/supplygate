@@ -1901,7 +1901,10 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 		}
 
 		var models []geminicli.Model
-		for requestedModel := range mapping {
+		for requestedModel, target := range mapping {
+			if service.IsRetiredGeminiModel(account.Platform, requestedModel) || service.IsRetiredGeminiModel(account.Platform, target) {
+				continue
+			}
 			var found bool
 			for _, dm := range geminicli.DefaultModels {
 				if dm.ID == requestedModel {

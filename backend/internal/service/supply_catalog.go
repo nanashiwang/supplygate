@@ -306,6 +306,9 @@ func normalizeQuote(q *SupplyQuote) error {
 	if q.Model != "" && (len(q.Model) > 100 || !supplyModelName.MatchString(q.Model)) {
 		return errors.New("请使用不超过 100 个字符的具体模型标识")
 	}
+	if IsRetiredGeminiModel(q.Platform, q.Model) {
+		return errors.New("该 Gemini 模型已下架，请移除该行或选择其他模型")
+	}
 	if q.Platform != "" && q.Platform != PlatformOpenAI && q.Platform != PlatformAnthropic && q.Platform != PlatformGemini && q.Platform != PlatformAntigravity {
 		return errors.New("接口协议无效")
 	}
@@ -616,7 +619,8 @@ func (s *SupplierService) checkSupplyDispatch(ctx context.Context, a *Account) e
 	if a.SupplyMode() == "" && a.SupplyChannel() == "" {
 		return nil
 	}
-	if len(a.SupportedModels) == 0 ||
+	models := a.ActiveSupportedModels()
+	if len(models) == 0 ||
 		(a.IsSupplyProject() && s.oauth == nil) || (a.IsSupplyGeminiSubscription() && s.geminiSubscription == nil) ||
 		(a.Type == AccountTypeOAuth && a.Platform == PlatformAntigravity && s.antigravity == nil) {
 		return ErrSupplyQuoteUnavailable
@@ -625,7 +629,7 @@ func (s *SupplierService) checkSupplyDispatch(ctx context.Context, a *Account) e
 	if err != nil {
 		return err
 	}
-	for _, model := range a.SupportedModels {
+	for _, model := range models {
 		if idx.findAccountOffer(a, model) == nil {
 			return ErrSupplyQuoteUnavailable
 		}

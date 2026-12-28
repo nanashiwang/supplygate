@@ -4,11 +4,46 @@ package handler
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGeminiRetiredModelsNotForwarded(t *testing.T) {
+	h := &GatewayHandler{} // No upstream or scheduler should be contacted.
+	for _, model := range []string{"gemini-4", "gemini-4-argon"} {
+		for _, action := range []string{"", ":generateContent", ":streamGenerateContent", "/countTokens"} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{Group: &service.Group{Platform: service.PlatformGemini}})
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1})
+			if action == "" {
+				c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+model, nil)
+				c.Params = gin.Params{{Key: "model", Value: model}}
+				h.GeminiV1BetaGetModel(c)
+			} else {
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/"+model+action, nil)
+				c.Params = gin.Params{{Key: "modelAction", Value: "/" + model + action}}
+				h.GeminiV1BetaModels(c)
+			}
+			require.Equal(t, http.StatusNotFound, rec.Code)
+			require.Contains(t, rec.Body.String(), "NOT_FOUND")
+		}
+	}
+}
+
+func TestFilterGeminiModelList(t *testing.T) {
+	body := []byte(`{"models":[{"name":"models/gemini-4"},{"name":"models/gemini-4-argon"},
+		{"name":"models/gemini-4-neon","inputTokenLimit":123},{"name":"gemini-4-carbon"},
+		{"name":"models/gemini-4-hydrogen"}],"nextPageToken":"page2"}`)
+	require.JSONEq(t, `{"models":[{"name":"models/gemini-4-neon","inputTokenLimit":123},
+		{"name":"gemini-4-carbon"},{"name":"models/gemini-4-hydrogen"}],"nextPageToken":"page2"}`,
+		string(filterGeminiModelList(body)))
+}
 
 // TestGeminiV1BetaHandler_PlatformRoutingInvariant 文档化并验证 Handler 层的平台路由逻辑不变量
 // 该测试确保 gemini 和 antigravity 平台的路由逻辑符合预期

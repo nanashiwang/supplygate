@@ -275,7 +275,7 @@ func supplierSupportedModels(account Account, current *SupplierAccountPricingRev
 		}
 		for _, model := range pricing.Models {
 			model = strings.TrimSpace(model)
-			if model == "" {
+			if model == "" || IsRetiredGeminiModel(platform, model) {
 				continue
 			}
 			if _, wild := splitWildcardSuffix(model); wild {

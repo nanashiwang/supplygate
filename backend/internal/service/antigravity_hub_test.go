@@ -64,7 +64,56 @@ func TestAntigravityGemini4Hub(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	require.Equal(t, "gemini-4-argon", antigravityHubModel("gemini-4-argon", ""))
+	require.Equal(t, "gemini-3.8-flash", antigravityHubModel("gemini-3.8-flash", ""))
+}
+
+func TestRetiredGeminiModelScope(t *testing.T) {
+	for _, platform := range []string{PlatformGemini, PlatformAntigravity} {
+		a := Account{Platform: platform, Credentials: map[string]any{
+			"model_mapping": map[string]any{"gemini-*": "gemini-4-neon", "alias": "gemini-4-argon"},
+		}}
+		for _, model := range []string{"gemini-4", "GEMINI-4-ARGON", " models/gemini-4 "} {
+			require.False(t, a.IsModelSupported(model))
+			require.Empty(t, mapAntigravityModel(&a, model))
+			q := sampleQuote()
+			q.Platform, q.Model = platform, model
+			require.Error(t, normalizeQuote(&q))
+		}
+		require.False(t, a.IsModelSupported("alias"))
+		require.Empty(t, mapAntigravityModel(&a, "alias"))
+		for _, id := range []string{"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon-preview"} {
+			require.True(t, a.IsModelSupported(id))
+		}
+	}
+	require.False(t, IsRetiredGeminiModel(PlatformOpenAI, "gemini-4"))
+}
+
+func TestRetiredGeminiModelsPreserveExistingGrant(t *testing.T) {
+	svc, _, _, _ := antigravitySupplyFixture(t)
+	market, err := svc.SupplyMarket(t.Context())
+	require.NoError(t, err)
+	q := market.Offers[0]
+	q.Model, q.Manual = "gemini-4-neon", q.Base
+	submitCatalog(t, svc, market.Revision, q)
+	account := Account{OwnerType: AccountOwnerTypeSupplier, SupplierID: int64Ptr(42), Platform: q.Platform,
+		Type: AccountTypeOAuth, ApprovalStatus: AccountApprovalStatusApproved,
+		SupportedModels: []string{"gemini-4-argon", q.Model, "gemini-4"},
+		Extra:           map[string]any{"supply_mode": q.Mode, "supply_channel": q.Channel},
+		Credentials:     map[string]any{"base_url": q.BaseURL},
+	}
+	account.AttachSupplyVault(svc.vault)
+	require.NoError(t, svc.vault.protectOAuth(&account, &supplyOAuthTokens{
+		OAuthType: "antigravity", Access: "fixture", Refresh: "fixture-rt",
+	}))
+	require.NoError(t, svc.checkSupplyDispatch(t.Context(), &account))
+	require.Equal(t, []string{q.Model}, account.ActiveSupportedModels())
+	require.Equal(t, map[string]string{q.Model: q.Model}, account.GetModelMapping())
+	gateway := GatewayService{accountRepo: &modelsListAccountRepoStub{all: []Account{account}}}
+	require.Equal(t, []string{q.Model}, gateway.GetAvailableModels(t.Context(), nil, ""))
+	require.NotNil(t, account.openSupplyOAuth())
+	account.SupportedModels = []string{"gemini-4-argon"}
+	require.Nil(t, account.openSupplyOAuth())
+	require.ErrorIs(t, svc.checkSupplyDispatch(t.Context(), &account), ErrSupplyQuoteUnavailable)
 }
 
 func TestAntigravityNoticeRejectedBeforeStreamingOrBilling(t *testing.T) {

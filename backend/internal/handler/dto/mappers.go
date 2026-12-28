@@ -230,7 +230,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		ApprovedAt:                    a.ApprovedAt,
 		ApprovedBy:                    a.ApprovedBy,
 		RejectReason:                  a.RejectReason,
-		SupportedModels:               a.SupportedModels,
+		SupportedModels:               a.ActiveSupportedModels(),
 		SupplierTestedAt:              a.SupplierTestedAt,
 		SupplierTestedModels:          a.SupplierTestedModels,
 		SupplierEditRequestStatus:     a.SupplierEditRequestStatus,

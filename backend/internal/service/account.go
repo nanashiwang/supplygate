@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -517,7 +518,7 @@ func (a *Account) resolveModelMapping(rawMapping map[string]any) map[string]stri
 	// catalog models need not be in the built-in admin mapping.
 	if a.OwnerType == AccountOwnerTypeSupplier && a.Platform == PlatformAntigravity && a.Type == AccountTypeOAuth && len(a.SupportedModels) > 0 {
 		mapping := make(map[string]string, len(a.SupportedModels))
-		for _, model := range a.SupportedModels {
+		for _, model := range a.ActiveSupportedModels() {
 			mapped := domain.DefaultAntigravityModelMapping[model]
 			if mapped == "" {
 				mapped = model
@@ -657,15 +658,42 @@ func resolveRequestedModelInMapping(mapping map[string]string, requestedModel st
 	return matchWildcardMappingResult(mapping, requestedModel)
 }
 
+// IsRetiredGeminiModel matches exact Google model IDs, including AI Studio resource names.
+func IsRetiredGeminiModel(platform, model string) bool {
+	if platform != PlatformGemini && platform != PlatformAntigravity {
+		return false
+	}
+	id := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	return id == "gemini-4" || id == "gemini-4-argon"
+}
+
+// ActiveSupportedModels leaves the original list intact. The supplier vault
+// verifies the entire ordered list when opening an existing authorization.
+func (a *Account) ActiveSupportedModels() []string {
+	if a.Platform != PlatformGemini && a.Platform != PlatformAntigravity {
+		return a.SupportedModels
+	}
+	return slices.DeleteFunc(slices.Clone(a.SupportedModels), func(model string) bool {
+		return IsRetiredGeminiModel(a.Platform, model)
+	})
+}
+
 // IsModelSupported 检查模型是否在 model_mapping 中（支持通配符）
 // 如果未配置 mapping，返回 true（允许所有模型）
 func (a *Account) IsModelSupported(requestedModel string) bool {
+	if IsRetiredGeminiModel(a.Platform, requestedModel) {
+		return false
+	}
 	if len(a.SupportedModels) > 0 && !modelListSupportsRequestedModel(a.SupportedModels, requestedModel) {
 		return false
 	}
 	mapping := a.GetModelMapping()
 	if len(mapping) == 0 {
 		return true // 无映射 = 允许所有
+	}
+	if a.Platform == PlatformGemini || a.Platform == PlatformAntigravity {
+		target, matched := a.ResolveMappedModel(requestedModel)
+		return matched && !IsRetiredGeminiModel(a.Platform, target)
 	}
 	if mappingSupportsRequestedModel(mapping, requestedModel) {
 		return true

@@ -185,7 +185,7 @@ describe('Supply module views', () => {
 
   async function subscriptionForm(channel: string) {
     const { pinia, router, i18n } = await createTestEnv('/supplier/supply?mode=subscription&channel=' + channel)
-    const models = ['gemini-3.8-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium']
+    const models = ['gemini-3.8-flash', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium']
     mocks.market.mockResolvedValueOnce({
       ...sampleMarket,
       offers: [...sampleMarket.offers, ...models.flatMap(model => [
@@ -199,7 +199,7 @@ describe('Supply module views', () => {
     await flushPromises()
     expect(wrapper.find('#supply-keys').exists()).toBe(false)
     expect(wrapper.text()).toContain('29%')
-    expect(wrapper.findAll('input[type=checkbox]:not([required])')).toHaveLength(6)
+    expect(wrapper.findAll('input[type=checkbox]:not([required])')).toHaveLength(5)
     return wrapper
   }
 
@@ -207,7 +207,7 @@ describe('Supply module views', () => {
     const w = await subscriptionForm('Antigravity')
     const picker = w.get<HTMLSelectElement>('[data-antigravity-test-model]')
     expect(picker.element.value).toBe('gemini-4-carbon')
-    expect(picker.findAll('option')).toHaveLength(6)
+    expect(picker.findAll('option')).toHaveLength(5)
     await w.get('input[value="gemini-4-carbon"]').setValue(false)
     expect(picker.element.value).toBe('gemini-4-neon')
     expect(picker.text()).not.toContain('gemini-4-carbon')

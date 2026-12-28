@@ -236,6 +236,9 @@ func prepareSupplyParameters(input *SupplierAccountInput, key string) error {
 	}
 	input.SupportedModels = models
 	for _, model := range input.SupportedModels {
+		if IsRetiredGeminiModel(input.Platform, model) {
+			return ErrSupplyQuoteUnavailable
+		}
 		if !supplyModelName.MatchString(model) || strings.Contains(model, key) {
 			return supplierAccountInvalid("请填写具体的模型标识")
 		}

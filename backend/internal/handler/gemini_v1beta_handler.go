@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -85,7 +87,30 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		c.JSON(http.StatusOK, gemini.FallbackModelsList())
 		return
 	}
+	if res.StatusCode == http.StatusOK {
+		res.Body = filterGeminiModelList(res.Body)
+	}
 	writeUpstreamResponse(c, res)
+}
+
+// AI Studio can advertise models outside the local catalog. Remove only
+// retired entries, preserving pagination and model-specific fields.
+func filterGeminiModelList(body []byte) []byte {
+	models := gjson.GetBytes(body, "models").Array()
+	for i := len(models) - 1; i >= 0; i-- {
+		if service.IsRetiredGeminiModel(service.PlatformGemini, models[i].Get("name").String()) {
+			body, _ = sjson.DeleteBytes(body, "models."+strconv.Itoa(i))
+		}
+	}
+	return body
+}
+
+func rejectRetiredGeminiModel(c *gin.Context, model string) bool {
+	if !service.IsRetiredGeminiModel(service.PlatformGemini, model) {
+		return false
+	}
+	googleError(c, http.StatusNotFound, "Gemini model is no longer available")
+	return true
 }
 
 // GeminiV1BetaGetModel proxies:
@@ -106,6 +131,9 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 	modelName := strings.TrimSpace(c.Param("model"))
 	if modelName == "" {
 		googleError(c, http.StatusBadRequest, "Missing model in URL")
+		return
+	}
+	if rejectRetiredGeminiModel(c, modelName) {
 		return
 	}
 
@@ -181,6 +209,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	modelName, action, err := parseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
 	if err != nil {
 		googleError(c, http.StatusNotFound, err.Error())
+		return
+	}
+	if rejectRetiredGeminiModel(c, modelName) {
 		return
 	}
 

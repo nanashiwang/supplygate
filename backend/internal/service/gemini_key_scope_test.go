@@ -18,7 +18,7 @@ func (r *geminiPoolKeyRepo) Create(ctx context.Context, key *APIKey) error {
 }
 
 func TestGeminiAdminKeySupplyPools(t *testing.T) {
-	const model = "gemini-4-argon"
+	const model = "gemini-4-neon"
 	supply, _ := sampleCatalog()
 	supply.geminiSubscription, supply.antigravity = &supplyOAuth{}, &supplyAntigravity{}
 	g := sampleQuote()

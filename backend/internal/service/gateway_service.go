@@ -9470,13 +9470,16 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		mapping := acc.GetModelMapping()
 		if len(mapping) > 0 {
 			hasAnyMapping = true
-			for model := range mapping {
+			for model, target := range mapping {
+				if IsRetiredGeminiModel(acc.Platform, model) || IsRetiredGeminiModel(acc.Platform, target) {
+					continue
+				}
 				modelSet[model] = struct{}{}
 			}
 		}
 		if len(acc.SupportedModels) > 0 {
 			hasAnyMapping = true
-			for _, model := range acc.SupportedModels {
+			for _, model := range acc.ActiveSupportedModels() {
 				if trimmed := strings.TrimSpace(model); trimmed != "" {
 					modelSet[trimmed] = struct{}{}
 				}

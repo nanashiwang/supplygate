@@ -502,6 +502,9 @@ func (c *Channel) SupportedModels() []SupportedModel {
 	}
 
 	add := func(platform, displayName string, pricing *ChannelModelPricing) {
+		if IsRetiredGeminiModel(platform, displayName) {
+			return
+		}
 		key := dedupKey{platform: platform, name: strings.ToLower(displayName)}
 		if _, ok := seen[key]; ok {
 			return

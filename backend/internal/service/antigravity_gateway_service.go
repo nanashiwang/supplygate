@@ -978,7 +978,7 @@ func (s *AntigravityGatewayService) applyErrorPolicy(p antigravityRetryLoopParam
 // 完全依赖映射配置：账户映射（通配符）→ 默认映射兜底（DefaultAntigravityModelMapping）
 // 注意：返回空字符串表示模型不被支持，调度时会过滤掉该账号
 func mapAntigravityModel(account *Account, requestedModel string) string {
-	if account == nil {
+	if account == nil || IsRetiredGeminiModel(account.Platform, requestedModel) {
 		return ""
 	}
 
@@ -990,6 +990,9 @@ func mapAntigravityModel(account *Account, requestedModel string) string {
 
 	// 通过映射表查询（支持精确匹配 + 通配符）
 	mapped := account.GetMappedModel(requestedModel)
+	if IsRetiredGeminiModel(account.Platform, mapped) {
+		return ""
+	}
 
 	// 判断是否映射成功（mapped != requestedModel 说明找到了映射规则）
 	if mapped != requestedModel {

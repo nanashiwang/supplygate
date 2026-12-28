@@ -78,7 +78,7 @@ func TestBuildSchedulerMetadataAccount_AntigravityWithoutOptionalProfile(t *test
 		ID: 42, Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,
 		OwnerType: service.AccountOwnerTypeSupplier, ApprovalStatus: service.AccountApprovalStatusApproved,
 		Status: service.StatusActive, Schedulable: true,
-		SupportedModels: []string{"gemini-4-argon"},
+		SupportedModels: []string{"gemini-4-neon"},
 		Credentials: map[string]any{
 			"base_url":                "https://cloudcode-pa.googleapis.com",
 			"supply_authorization_v1": "sealed-fixture",
@@ -90,7 +90,7 @@ func TestBuildSchedulerMetadataAccount_AntigravityWithoutOptionalProfile(t *test
 	require.Equal(t, map[string]any{"supply_project_metadata": "true"}, got.Credentials)
 	require.True(t, got.IsSchedulable())
 	require.True(t, got.IsMixedSchedulingEnabled())
-	require.True(t, got.IsModelSupported("gemini-4-argon"))
+	require.True(t, got.IsModelSupported("gemini-4-neon"))
 	require.False(t, got.IsModelSupported("gemini-4-carbon"))
 	require.Equal(t, service.PoolScopeAntigravitySubscription, service.EffectiveAccountPoolScope(&got))
 	require.NotContains(t, account.Credentials, "supply_project_metadata")
