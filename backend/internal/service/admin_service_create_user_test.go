@@ -143,7 +143,7 @@ func TestDefaultCallerConcurrency(t *testing.T) {
 		svc := &adminServiceImpl{settingService: settings}
 		u := &User{Role: RoleUser}
 		require.NoError(t, svc.assignWorkspaceRole(t.Context(), u, RoleKeyAdmin))
-		require.Equal(t, 100, u.GatewayConcurrency())
+		require.Equal(t, 10000, u.GatewayConcurrency())
 	}
 }
 

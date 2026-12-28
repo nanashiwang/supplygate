@@ -247,7 +247,7 @@ func TestCreateAccountConcurrency(t *testing.T) {
 	for _, tc := range []struct {
 		limit *int
 		want  int
-	}{{nil, 100}, {new(0), 0}, {new(7), 7}} {
+	}{{nil, 10000}, {new(0), 0}, {new(7), 7}} {
 		a, err := svc.CreateAccount(t.Context(), &CreateAccountInput{
 			Name: "test", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 			ProxyID: int64Ptr(ProxyIDClear), SkipDefaultGroupBind: true, Concurrency: tc.limit,

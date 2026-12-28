@@ -21,7 +21,7 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 	}{
 		{"idle", 100, 100, 100, [2]int{50, 50}, [2]int{}},
 		{"saturated", 1, 1, 1, [2]int{1, 1}, [2]int{49, 49}},
-		{"supply_default", service.DefaultConcurrency, 100, 100, [2]int{100, 100}, [2]int{1, 1}},
+		{"balanced_queues", 100, 100, 100, [2]int{100, 100}, [2]int{1, 1}},
 		{"weighted", 100, 1, 3, [2]int{25, 75}, [2]int{}},
 	} {
 		s.T().Run(tc.name, func(t *testing.T) {
@@ -83,6 +83,45 @@ func (s *ConcurrencyCacheSuite) TestReserveAccountBurst() {
 			}
 		})
 	}
+}
+
+func (s *ConcurrencyCacheSuite) TestDefaultConcurrencyBoundary() {
+	t := s.T()
+	const limit = service.DefaultConcurrency
+	const accountID, userID = 701, 42
+	// Seed live slots in bulk so the boundary check needs no huge goroutine burst.
+	now, err := s.rdb.Time(s.ctx).Result()
+	require.NoError(t, err)
+	slots := make([]redis.Z, limit-1)
+	for i := range slots {
+		slots[i] = redis.Z{Score: float64(now.Unix()), Member: fmt.Sprintf("live-%d", i)}
+	}
+	for _, key := range []string{accountSlotKey(accountID), userSlotKey(userID)} {
+		require.NoError(t, s.rdb.ZAdd(s.ctx, key, slots...).Err())
+	}
+
+	cache := s.cache.(service.AccountReservationCache)
+	pool := []service.AccountScheduleCandidate{{ID: accountID, MaxConcurrency: limit, LoadFactor: limit, MaxWaiting: 1}}
+	pick, err := cache.ReserveAccount(s.ctx, pool, "last")
+	require.NoError(t, err)
+	require.True(t, pick.Acquired)
+	pick, err = cache.ReserveAccount(s.ctx, pool, "overflow")
+	require.NoError(t, err)
+	require.True(t, pick.Queued)
+	active, err := s.cache.GetAccountConcurrency(s.ctx, accountID)
+	require.NoError(t, err)
+	require.Equal(t, 10000, active)
+
+	ok, err := s.cache.AcquireUserSlot(s.ctx, userID, limit, "last")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = s.cache.AcquireUserSlot(s.ctx, userID, limit, "overflow")
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.NoError(t, s.cache.ReleaseUserSlot(s.ctx, userID, "last"))
+	ok, err = s.cache.AcquireUserSlot(s.ctx, userID, limit, "overflow")
+	require.NoError(t, err)
+	require.True(t, ok)
 }
 
 func (s *ConcurrencyCacheSuite) TestReserveAccountAdmission() {

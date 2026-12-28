@@ -1,7 +1,7 @@
 package domain
 
 // DefaultConcurrency is the initial request limit per upstream account or API caller.
-const DefaultConcurrency = 100
+const DefaultConcurrency = 10000
 
 // Status constants
 const (
