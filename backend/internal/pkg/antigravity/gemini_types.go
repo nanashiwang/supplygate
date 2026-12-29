@@ -1,5 +1,7 @@
 package antigravity
 
+import "encoding/json"
+
 // Gemini v1internal 请求/响应类型定义
 
 // V1InternalRequest v1internal 请求包装
@@ -95,6 +97,21 @@ type GeminiFunctionDecl struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
+	// rawParameters 非空时原样输出 parameters，用于保留官方内置工具声明的原始字段顺序与类型大小写。
+	rawParameters json.RawMessage
+}
+
+// MarshalJSON 在存在原始参数时按键序 name, description, parameters 输出声明。
+func (d GeminiFunctionDecl) MarshalJSON() ([]byte, error) {
+	if len(d.rawParameters) > 0 {
+		return json.Marshal(struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description,omitempty"`
+			Parameters  json.RawMessage `json:"parameters,omitempty"`
+		}{Name: d.Name, Description: d.Description, Parameters: d.rawParameters})
+	}
+	type alias GeminiFunctionDecl
+	return json.Marshal(alias(d))
 }
 
 // GeminiGoogleSearch Gemini Google 搜索工具

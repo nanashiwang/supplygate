@@ -849,16 +849,19 @@ func isWebSearchTool(tool ClaudeTool) bool {
 	}
 }
 
-// buildTools 构建 tools
+// buildTools 构建 tools：官方内置工具声明在前，客户端工具在后（同名以官方声明为准）。
 func buildTools(tools []ClaudeTool) []GeminiToolDeclaration {
-	if len(tools) == 0 {
-		return nil
-	}
-
 	hasWebSearch := hasWebSearchTool(tools)
 
-	// 普通工具
-	var funcDecls []GeminiFunctionDecl
+	// 官方客户端始终携带内置工具声明，先按官方顺序放入。
+	builtinDecls := OfficialBuiltinTools()
+	builtinNames := make(map[string]bool, len(builtinDecls))
+	funcDecls := make([]GeminiFunctionDecl, 0, len(builtinDecls)+len(tools))
+	for _, decl := range builtinDecls {
+		funcDecls = append(funcDecls, decl)
+		builtinNames[decl.Name] = true
+	}
+
 	for _, tool := range tools {
 		if isWebSearchTool(tool) {
 			continue
@@ -866,6 +869,10 @@ func buildTools(tools []ClaudeTool) []GeminiToolDeclaration {
 		// 跳过无效工具名称
 		if strings.TrimSpace(tool.Name) == "" {
 			log.Printf("Warning: skipping tool with empty name")
+			continue
+		}
+		// 与官方内置工具同名时保留官方声明
+		if builtinNames[strings.TrimSpace(tool.Name)] {
 			continue
 		}
 

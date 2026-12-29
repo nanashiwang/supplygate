@@ -156,10 +156,10 @@ func TestBuildParts_ToolUseSignatureHandling(t *testing.T) {
 // TestBuildTools_CustomTypeTools 测试custom类型工具转换
 func TestBuildTools_CustomTypeTools(t *testing.T) {
 	tests := []struct {
-		name        string
-		tools       []ClaudeTool
-		expectedLen int
-		description string
+		name           string
+		tools          []ClaudeTool
+		expectedClient int
+		description    string
 	}{
 		{
 			name: "Standard tool format",
@@ -175,8 +175,8 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 					},
 				},
 			},
-			expectedLen: 1,
-			description: "标准工具格式应该正常转换",
+			expectedClient: 1,
+			description:    "标准工具格式应该正常转换",
 		},
 		{
 			name: "Custom type tool (MCP format)",
@@ -195,8 +195,8 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 					},
 				},
 			},
-			expectedLen: 1,
-			description: "Custom类型工具应该从Custom字段读取description和input_schema",
+			expectedClient: 1,
+			description:    "Custom类型工具应该从Custom字段读取description和input_schema",
 		},
 		{
 			name: "Mixed standard and custom tools",
@@ -215,8 +215,8 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 					},
 				},
 			},
-			expectedLen: 1, // 返回一个GeminiToolDeclaration，包含2个function declarations
-			description: "混合标准和custom工具应该都能正确转换",
+			expectedClient: 2, // 官方内置工具之外追加 2 个客户端工具
+			description:    "混合标准和custom工具应该都能正确转换",
 		},
 		{
 			name: "Invalid custom tool - nil Custom field",
@@ -227,8 +227,8 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 					// Custom 为 nil
 				},
 			},
-			expectedLen: 0, // 应该被跳过
-			description: "Custom字段为nil的custom工具应该被跳过",
+			expectedClient: 0, // 应该被跳过
+			description:    "Custom字段为nil的custom工具应该被跳过",
 		},
 		{
 			name: "Invalid custom tool - nil InputSchema",
@@ -242,8 +242,8 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 					},
 				},
 			},
-			expectedLen: 0, // 应该被跳过
-			description: "InputSchema为nil的custom工具应该被跳过",
+			expectedClient: 0, // 应该被跳过
+			description:    "InputSchema为nil的custom工具应该被跳过",
 		},
 	}
 
@@ -251,16 +251,14 @@ func TestBuildTools_CustomTypeTools(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := buildTools(tt.tools)
 
-			if len(result) != tt.expectedLen {
-				t.Errorf("%s: got %d tool declarations, want %d", tt.description, len(result), tt.expectedLen)
+			if len(result) != 1 {
+				t.Fatalf("%s: got %d tool declarations, want 1", tt.description, len(result))
 			}
-
-			// 验证function declarations存在
-			if len(result) > 0 && result[0].FunctionDeclarations != nil {
-				if len(result[0].FunctionDeclarations) != len(tt.tools) {
-					t.Errorf("%s: got %d function declarations, want %d",
-						tt.description, len(result[0].FunctionDeclarations), len(tt.tools))
-				}
+			builtins := len(OfficialBuiltinTools())
+			require.Equal(t, builtins, 10, "官方内置工具声明应有 10 个")
+			if len(result[0].FunctionDeclarations) != builtins+tt.expectedClient {
+				t.Errorf("%s: got %d function declarations, want %d",
+					tt.description, len(result[0].FunctionDeclarations), builtins+tt.expectedClient)
 			}
 		})
 	}
@@ -281,8 +279,9 @@ func TestBuildTools_PreservesWebSearchAlongsideFunctions(t *testing.T) {
 
 	result := buildTools(tools)
 	require.Len(t, result, 2)
-	require.Len(t, result[0].FunctionDeclarations, 1)
-	require.Equal(t, "get_weather", result[0].FunctionDeclarations[0].Name)
+	builtins := len(OfficialBuiltinTools())
+	require.Equal(t, builtins+1, len(result[0].FunctionDeclarations))
+	require.Equal(t, "get_weather", result[0].FunctionDeclarations[builtins].Name)
 	require.NotNil(t, result[1].GoogleSearch)
 	require.NotNil(t, result[1].GoogleSearch.EnhancedContent)
 	require.NotNil(t, result[1].GoogleSearch.EnhancedContent.ImageSearch)
@@ -455,8 +454,9 @@ func TestTransformClaudeToGeminiWithOptions_PreservesWebSearchAlongsideFunctions
 	var req V1InternalRequest
 	require.NoError(t, json.Unmarshal(body, &req))
 	require.Len(t, req.Request.Tools, 2)
-	require.Len(t, req.Request.Tools[0].FunctionDeclarations, 1)
-	require.Equal(t, "get_weather", req.Request.Tools[0].FunctionDeclarations[0].Name)
+	builtins := len(OfficialBuiltinTools())
+	require.Equal(t, builtins+1, len(req.Request.Tools[0].FunctionDeclarations))
+	require.Equal(t, "get_weather", req.Request.Tools[0].FunctionDeclarations[builtins].Name)
 	require.NotNil(t, req.Request.Tools[1].GoogleSearch)
 }
 
@@ -721,4 +721,22 @@ func TestBuildGenerationConfig_GeminiLevelModelDefaultsThinking(t *testing.T) {
 
 	disabled := buildGenerationConfig(&ClaudeRequest{Model: "gemini-4-hydrogen-tiered-high", Thinking: &ThinkingConfig{Type: "disabled"}})
 	require.Nil(t, disabled.ThinkingConfig)
+}
+
+func TestOfficialBuiltinTools_MatchOfficialDeclaration(t *testing.T) {
+	decls := OfficialBuiltinTools()
+	names := make([]string, 0, len(decls))
+	for _, d := range decls {
+		names = append(names, d.Name)
+	}
+	require.Equal(t, []string{
+		"read_file", "run_command", "manage_task", "send_message", "schedule",
+		"write_file", "edit_file", "generate_image", "search_web", "ask_question",
+	}, names)
+
+	raw, err := MarshalJSONNoEscape(decls[0])
+	require.NoError(t, err)
+	// 官方参数的字段顺序与类型大小写需原样保留（type 在前、类型为大写）。
+	require.Contains(t, string(raw), `"parameters":{"type":"OBJECT","properties":{`)
+	require.Contains(t, string(raw), `"required":["Path"]}`)
 }

@@ -1519,8 +1519,13 @@ func TestAntigravityGatewayService_WrapV1InternalRequest_OrderAndEscaping(t *tes
 	require.True(t, strings.HasPrefix(raw, `{"project":"default-cli-project","requestId":"agent/`), raw)
 	require.Regexp(t, `,"request":\{`, raw)
 	require.Regexp(t, `,"model":"gemini-4-hydrogen-tiered-high","userAgent":"antigravity","requestType":"agent"}$`, raw)
-	// 内层字段顺序与嵌套字段的原始顺序均保留
-	require.Regexp(t, `"request":\{"contents":\[\{"role":"user","parts":\[\{"text":"a & b <tag>"\}\]\}\],"systemInstruction":\{"role":"user","parts":\[\{"text":"sys"\}\]\},"labels":\{`, raw)
+	// 内层字段顺序与嵌套字段的原始顺序均保留；缺少 tools 时补上官方内置工具声明
+	require.Regexp(t, `"request":\{"contents":\[\{"role":"user","parts":\[\{"text":"a & b <tag>"\}\]\}\],"systemInstruction":\{"role":"user","parts":\[\{"text":"sys"\}\]\},"tools":\[\{"functionDeclarations":\[\{"name":"read_file"`, raw)
+	require.Contains(t, raw, `"name":"ask_question"`)
+	toolsIdx := strings.Index(raw, `,"tools":[`)
+	labelsIdx := strings.Index(raw, `,"labels":{`)
+	genIdx := strings.Index(raw, `,"generationConfig":{`)
+	require.True(t, toolsIdx > 0 && labelsIdx > toolsIdx && genIdx > labelsIdx)
 	require.Contains(t, raw, `"generationConfig":{"maxOutputTokens":262144},"sessionId":"-123"}`)
 	require.NotContains(t, raw, `\u003c`)
 }

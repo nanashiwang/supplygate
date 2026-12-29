@@ -1,5 +1,11 @@
 # 星池运营与对账手册
 
+## v0.0.89 更新说明
+
+- 对齐官方 Antigravity 2.39.0 客户端内置工具声明：`tools` 始终包含官方 10 个内置函数（`read_file`、`run_command`、`manage_task`、`send_message`、`schedule`、`write_file`、`edit_file`、`generate_image`、`search_web`、`ask_question`），参数顺序与类型大小写与抓包原文逐字节一致。
+- 客户端自带工具追加在官方内置工具之后（同名保留官方声明）；`run_command` 描述按运行环境填充 OS 与 Shell。
+- Gemini 透传请求缺少 `tools` 时补上官方内置工具声明。
+
 ## v0.0.88 更新说明
 
 - 再次抓取官方 Antigravity 2.39.0 流量核对：`systemInstruction` 去掉非官方的“静默边界”和 `[SYSTEM_PROMPT_END]` 标记，无用户 system prompt 时与官方提示词完全一致。

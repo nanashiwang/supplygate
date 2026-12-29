@@ -1449,6 +1449,10 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 		}
 		inner["labels"] = labelsJSON
 	}
+	// 官方客户端始终携带内置工具声明；Gemini 透传请求缺少 tools 时补上。
+	if _, exists := inner["tools"]; !exists {
+		inner["tools"] = antigravity.OfficialToolsJSON()
+	}
 
 	// 内层字段顺序与官方客户端一致：contents, systemInstruction, tools, labels, generationConfig, sessionId。
 	innerBody, err := marshalOrderedJSON(inner, []string{
