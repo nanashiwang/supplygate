@@ -40,7 +40,14 @@ func ConversationIDForSeed(seed string) string {
 	if seed == "" {
 		return uuid.New().String()
 	}
-	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("antigravity-conversation:"+seed)).String()
+	// 官方客户端会话 UUID 为 v4（随机）形态；这里用 SHA-256 派生但写入 v4 版本位，
+	// 既保证同一会话稳定，又保持与官方一致的 UUID 版本/变体格式。
+	h := sha256.Sum256([]byte("antigravity-conversation:" + seed))
+	var u uuid.UUID
+	copy(u[:], h[:16])
+	u[6] = (u[6] & 0x0f) | 0x40
+	u[8] = (u[8] & 0x3f) | 0x80
+	return u.String()
 }
 
 // AgentRequestMeta 官方客户端主请求的 requestId 与 labels 共用的会话/轨迹标识。
@@ -292,7 +299,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		RequestType: requestType,
 	}
 
-	return json.Marshal(v1Req)
+	return MarshalJSONNoEscape(v1Req)
 }
 
 // antigravityIdentity Antigravity identity 提示词
@@ -465,6 +472,17 @@ func buildSystemInstruction(system json.RawMessage, modelName string, opts Trans
 
 	if len(parts) == 0 {
 		return nil
+	}
+
+	// 官方客户端 systemInstruction 只有一个 text part；把分段内容合并为单个 part。
+	if len(parts) > 1 {
+		texts := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if part.Text != "" {
+				texts = append(texts, part.Text)
+			}
+		}
+		parts = []GeminiPart{{Text: strings.Join(texts, "\n")}}
 	}
 
 	return &GeminiContent{

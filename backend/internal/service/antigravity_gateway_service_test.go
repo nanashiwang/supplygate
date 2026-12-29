@@ -1508,3 +1508,19 @@ func generateLargeUnwrapJSON(minSize int) []byte {
 	b, _ := json.Marshal(outer)
 	return b
 }
+
+func TestAntigravityGatewayService_WrapV1InternalRequest_OrderAndEscaping(t *testing.T) {
+	svc := &AntigravityGatewayService{}
+	inner := []byte(`{"contents":[{"role":"user","parts":[{"text":"a & b <tag>"}]}],"systemInstruction":{"role":"user","parts":[{"text":"sys"}]},"generationConfig":{"maxOutputTokens":262144},"sessionId":"-123"}`)
+	body, err := svc.wrapV1InternalRequest("default-cli-project", "gemini-4-hydrogen-tiered-high", inner)
+	require.NoError(t, err)
+	raw := string(body)
+
+	require.True(t, strings.HasPrefix(raw, `{"project":"default-cli-project","requestId":"agent/`), raw)
+	require.Regexp(t, `,"request":\{`, raw)
+	require.Regexp(t, `,"model":"gemini-4-hydrogen-tiered-high","userAgent":"antigravity","requestType":"agent"}$`, raw)
+	// 内层字段顺序与嵌套字段的原始顺序均保留
+	require.Regexp(t, `"request":\{"contents":\[\{"role":"user","parts":\[\{"text":"a & b <tag>"\}\]\}\],"systemInstruction":\{"role":"user","parts":\[\{"text":"sys"\}\]\},"labels":\{`, raw)
+	require.Contains(t, raw, `"generationConfig":{"maxOutputTokens":262144},"sessionId":"-123"}`)
+	require.NotContains(t, raw, `\u003c`)
+}

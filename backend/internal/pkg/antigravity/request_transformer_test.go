@@ -628,3 +628,40 @@ func TestNewCheckpointRequest_OfficialShape(t *testing.T) {
 	require.Contains(t, rawStr, `"thinkingLevel":"LOW"`)
 	require.NotContains(t, rawStr, `"labels"`)
 }
+
+func TestTransformClaudeToGemini_RawJSONMatchesOfficialEscaping(t *testing.T) {
+	claudeReq := &ClaudeRequest{
+		Model: "claude-3-5-sonnet-latest",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"a & b <tag>"}]`)},
+		},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "gemini-4-hydrogen-tiered-high", DefaultTransformOptions())
+	require.NoError(t, err)
+	raw := string(body)
+	require.Contains(t, raw, "<USER_REQUEST>")
+	require.Contains(t, raw, "</USER_REQUEST>")
+	require.NotContains(t, raw, `\u003c`)
+	require.NotContains(t, raw, `\u0026`)
+
+	var req V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &req))
+	require.Len(t, req.Request.SystemInstruction.Parts, 1, "官方 systemInstruction 为单个 text part")
+}
+
+func TestConversationIDForSeed_IsUUIDv4Shape(t *testing.T) {
+	id := ConversationIDForSeed("session-seed")
+	require.Len(t, id, 36)
+	require.Equal(t, byte('4'), id[14], "会话 UUID 版本位应为 v4: %s", id)
+	require.Contains(t, "89ab", string(id[19]))
+	require.Equal(t, id, ConversationIDForSeed("session-seed"))
+	require.NotEqual(t, id, ConversationIDForSeed("other-seed"))
+}
+
+func TestNewCheckpointRequest_RawJSONNoHTMLEscaping(t *testing.T) {
+	body, err := NewCheckpointRequest("project-1", "-1", "a & b <tag>")
+	require.NoError(t, err)
+	raw := string(body)
+	require.Contains(t, raw, `"text":"a & b <tag>"`)
+	require.NotContains(t, raw, `\u003c`)
+}

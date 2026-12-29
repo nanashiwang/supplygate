@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -59,5 +58,5 @@ func NewCheckpointRequest(projectID, sessionID, userText string) ([]byte, error)
 		UserAgent:   "antigravity",
 		RequestType: "checkpoint",
 	}
-	return json.Marshal(req)
+	return MarshalJSONNoEscape(req)
 }

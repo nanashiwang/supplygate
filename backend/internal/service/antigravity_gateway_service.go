@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1428,34 +1429,100 @@ func injectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
 		}
 	}
 
-	return json.Marshal(request)
+	return antigravity.MarshalJSONNoEscape(request)
 }
 
 // wrapV1InternalRequest 包装请求为 v1internal 格式
 func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model string, originalBody []byte) ([]byte, error) {
-	var request any
-	if err := json.Unmarshal(originalBody, &request); err != nil {
+	var inner map[string]json.RawMessage
+	if err := json.Unmarshal(originalBody, &inner); err != nil {
 		return nil, fmt.Errorf("解析请求体失败: %w", err)
 	}
 
 	// 官方客户端 requestId 格式：agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
 	conversationID := antigravity.ConversationIDForSeed(gjson.GetBytes(originalBody, "sessionId").String())
 	meta := antigravity.NewAgentRequestMeta(conversationID)
-	if requestMap, ok := request.(map[string]any); ok {
-		if _, exists := requestMap["labels"]; !exists {
-			requestMap["labels"] = meta.Labels()
+	if _, exists := inner["labels"]; !exists {
+		labelsJSON, err := antigravity.MarshalJSONNoEscape(meta.Labels())
+		if err != nil {
+			return nil, err
 		}
-	}
-	wrapped := map[string]any{
-		"project":     projectID,
-		"requestId":   meta.RequestID,
-		"userAgent":   "antigravity", // 固定值，与官方客户端一致
-		"requestType": "agent",
-		"model":       model,
-		"request":     request,
+		inner["labels"] = labelsJSON
 	}
 
-	return json.Marshal(wrapped)
+	// 内层字段顺序与官方客户端一致：contents, systemInstruction, tools, labels, generationConfig, sessionId。
+	innerBody, err := marshalOrderedJSON(inner, []string{
+		"contents", "systemInstruction", "tools", "labels", "generationConfig",
+		"toolConfig", "safetySettings", "sessionId",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 顶层字段顺序与官方客户端一致：project, requestId, request, model, userAgent, requestType。
+	wrapped := struct {
+		Project     string          `json:"project"`
+		RequestID   string          `json:"requestId"`
+		Request     json.RawMessage `json:"request"`
+		Model       string          `json:"model"`
+		UserAgent   string          `json:"userAgent"`
+		RequestType string          `json:"requestType"`
+	}{
+		Project:     projectID,
+		RequestID:   meta.RequestID,
+		Request:     innerBody,
+		Model:       model,
+		UserAgent:   "antigravity", // 固定值，与官方客户端一致
+		RequestType: "agent",
+	}
+	return antigravity.MarshalJSONNoEscape(wrapped)
+}
+
+// marshalOrderedJSON 按给定字段顺序序列化 JSON 对象，未列出的字段按字典序追加在后；
+// 各字段值保持原始 JSON 字节，避免嵌套字段被重新排序或转义。
+func marshalOrderedJSON(m map[string]json.RawMessage, preferred []string) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	written := 0
+	seen := make(map[string]bool, len(m))
+	writeEntry := func(key string, value json.RawMessage) error {
+		if written > 0 {
+			buf.WriteByte(',')
+		}
+		keyBytes, err := antigravity.MarshalJSONNoEscape(key)
+		if err != nil {
+			return err
+		}
+		buf.Write(keyBytes)
+		buf.WriteByte(':')
+		buf.Write(value)
+		written++
+		return nil
+	}
+	for _, key := range preferred {
+		value, ok := m[key]
+		if !ok {
+			continue
+		}
+		seen[key] = true
+		if err := writeEntry(key, value); err != nil {
+			return nil, err
+		}
+	}
+	rest := make([]string, 0)
+	for key := range m {
+		if !seen[key] {
+			rest = append(rest, key)
+		}
+	}
+	sort.Strings(rest)
+	for _, key := range rest {
+		if err := writeEntry(key, m[key]); err != nil {
+			return nil, err
+		}
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // unwrapV1InternalResponse 解包 v1internal 响应
@@ -4272,7 +4339,7 @@ func filterEmptyPartsFromGeminiRequest(body []byte) ([]byte, error) {
 	}
 
 	payload["contents"] = filtered
-	return json.Marshal(payload)
+	return antigravity.MarshalJSONNoEscape(payload)
 }
 
 // ForwardUpstream 使用 base_url + /v1/messages + 双 header 认证透传上游 Claude 请求
