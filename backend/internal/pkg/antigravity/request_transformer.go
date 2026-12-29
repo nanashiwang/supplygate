@@ -197,8 +197,12 @@ func FirstClaudeUserText(messages []ClaudeMessage) string {
 }
 
 // wrapUserContents 对齐官方客户端：用户文本包在 <USER_REQUEST> 中，最后一条用户消息附加本地时间元数据。
-func wrapUserContents(contents []GeminiContent) []GeminiContent {
-	now := time.Now().Format(time.RFC3339)
+func wrapUserContents(contents []GeminiContent, loc *time.Location) []GeminiContent {
+	nowTime := time.Now()
+	if loc != nil {
+		nowTime = nowTime.In(loc)
+	}
+	now := nowTime.Format(time.RFC3339)
 	lastUser := -1
 	lastPart := -1
 	for i := range contents {
@@ -230,6 +234,8 @@ type TransformOptions struct {
 	// 为空时使用默认模板（包含 [IDENTITY_PATCH] 及 SYSTEM_PROMPT_BEGIN 标记）。
 	IdentityPatch string
 	EnableMCPXML  bool
+	// Timezone 可选：写入 <ADDITIONAL_METADATA> 本地时间使用的时区；为空时使用进程本地时区。
+	Timezone *time.Location
 }
 
 func DefaultTransformOptions() TransformOptions {
@@ -327,7 +333,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	tools := buildTools(claudeReq.Tools)
 
 	// 官方客户端把用户输入包在 <USER_REQUEST> 标签中，并在最后一条用户消息后附加当前时间元数据。
-	contents = wrapUserContents(contents)
+	contents = wrapUserContents(contents, opts.Timezone)
 
 	requestMeta := NewAgentRequestMeta(conversationID)
 

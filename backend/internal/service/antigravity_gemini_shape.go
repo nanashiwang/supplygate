@@ -28,11 +28,17 @@ var (
 // ensureGeminiRequestShape 对齐官方客户端：systemInstruction 始终为 role=user 的单个对象，
 // 用户文本包在 <USER_REQUEST> 中并附加本地时间元数据。
 func ensureGeminiRequestShape(body []byte) ([]byte, error) {
+	return ensureGeminiRequestShapeWithLocation(body, nil)
+}
+
+// ensureGeminiRequestShapeWithLocation 同 ensureGeminiRequestShape，并指定
+// <ADDITIONAL_METADATA> 本地时间使用的时区（为空时使用进程本地时区）。
+func ensureGeminiRequestShapeWithLocation(body []byte, loc *time.Location) ([]byte, error) {
 	updated, err := ensureGeminiSystemInstruction(body)
 	if err != nil {
 		return nil, err
 	}
-	return wrapGeminiUserContents(updated)
+	return wrapGeminiUserContents(updated, loc)
 }
 
 // ensureGeminiSystemInstruction 确保 systemInstruction 带有 role=user，并在缺少身份提示词时注入。
@@ -99,7 +105,7 @@ func ensureGeminiSystemInstruction(body []byte) ([]byte, error) {
 
 // wrapGeminiUserContents 对齐官方客户端：用户文本包在 <USER_REQUEST> 中，
 // 最后一条用户文本附加本地时间元数据；同时把 contents 的键序修正为 role, parts。
-func wrapGeminiUserContents(body []byte) ([]byte, error) {
+func wrapGeminiUserContents(body []byte, loc *time.Location) ([]byte, error) {
 	contents := gjson.GetBytes(body, "contents")
 	if !contents.Exists() || !contents.IsArray() {
 		return body, nil
@@ -115,7 +121,11 @@ func wrapGeminiUserContents(body []byte) ([]byte, error) {
 	array := contents.Array()
 	parsed := make([]parsedContent, len(array))
 	lastContent, lastPart := -1, -1
-	now := time.Now().Format(time.RFC3339)
+	nowTime := time.Now()
+	if loc != nil {
+		nowTime = nowTime.In(loc)
+	}
+	now := nowTime.Format(time.RFC3339)
 
 	for i, content := range array {
 		var fields map[string]json.RawMessage

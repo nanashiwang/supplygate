@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -147,4 +148,12 @@ func TestWrapV1InternalRequest_SessionScopeAvoidsCrossAccountCollision(t *testin
 	require.NotEqual(t, gjson.GetBytes(a1, "request.sessionId").String(), gjson.GetBytes(a2, "request.sessionId").String())
 	require.NotEqual(t, gjson.GetBytes(a1, "request.labels.cascade_id").String(), gjson.GetBytes(a2, "request.labels.cascade_id").String())
 	require.Equal(t, gjson.GetBytes(a1, "request.sessionId").String(), gjson.GetBytes(a1Again, "request.sessionId").String())
+}
+
+func TestEnsureGeminiRequestShapeWithLocation_UsesAccountTimezone(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+	loc := time.FixedZone("Test/Minus0700", -7*3600)
+	out, err := ensureGeminiRequestShapeWithLocation(body, loc)
+	require.NoError(t, err)
+	require.Contains(t, string(out), "-07:00.\\n</ADDITIONAL_METADATA>")
 }

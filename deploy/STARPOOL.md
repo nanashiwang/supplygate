@@ -1,3 +1,8 @@
+## v0.0.93 更新说明
+
+- 账号本地时区与出口 IP 对齐：`<ADDITIONAL_METADATA>` 的本地时间优先使用账号 Extra 的 `antigravity_timezone`（IANA 时区或 `±HH:MM` 偏移），未配置时按账号绑定代理的出口国家推断（读取代理出口信息缓存），最后回退服务器时区；主路径与 Gemini 兼容路径一致。
+- 账号已绑定代理但代理缺失、ID 不一致或非 active 时改为直接失败，不再静默直连，避免出口 IP 漂移到服务器 IP。
+
 ## v0.0.92 更新说明
 
 - `labels.model_enum` 按实际 wire 模型映射官方目录枚举值（hydrogen/neon/carbon/helium/3.8-flash/Claude 等），不再固定为 `MODEL_PLACEHOLDER_M530`；未知模型回退默认值。

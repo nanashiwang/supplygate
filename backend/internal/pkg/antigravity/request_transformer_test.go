@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -767,4 +768,20 @@ func TestLabelsForModelUsesWireModelEnum(t *testing.T) {
 	meta := AgentRequestMeta{ConversationID: "c", TrajectoryID: "t"}
 	require.Equal(t, "MODEL_PLACEHOLDER_M532", meta.LabelsForModel("gemini-4-neon-high")["model_enum"])
 	require.Equal(t, "MODEL_PLACEHOLDER_M530", meta.Labels()["model_enum"])
+}
+
+func TestTransformClaudeToGemini_UsesAccountTimezone(t *testing.T) {
+	loc := time.FixedZone("Test/Plus0530", 5*3600+30*60)
+	req := &ClaudeRequest{
+		Model: "gemini-4-hydrogen-tiered-high",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hello"}]`)},
+		},
+	}
+	opts := DefaultTransformOptions()
+	opts.Timezone = loc
+	body, err := TransformClaudeToGeminiWithOptions(req, "project-1", "gemini-4-hydrogen-tiered-high", opts)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "The current local time is: ")
+	require.Contains(t, string(body), "+05:30.\\n</ADDITIONAL_METADATA>")
 }

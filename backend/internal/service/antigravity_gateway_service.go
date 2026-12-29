@@ -949,14 +949,16 @@ func logPrefix(sessionID, accountName string) string {
 
 // AntigravityGatewayService 处理 Antigravity 平台的 API 转发
 type AntigravityGatewayService struct {
-	accountRepo       AccountRepository
-	tokenProvider     *AntigravityTokenProvider
-	rateLimitService  *RateLimitService
-	httpUpstream      HTTPUpstream
-	settingService    *SettingService
-	cache             GatewayCache // 用于模型级限流时清除粘性会话绑定
-	schedulerSnapshot *SchedulerSnapshotService
-	internal500Cache  Internal500CounterCache // INTERNAL 500 渐进惩罚计数器
+	accountRepo        AccountRepository
+	tokenProvider      *AntigravityTokenProvider
+	rateLimitService   *RateLimitService
+	httpUpstream       HTTPUpstream
+	settingService     *SettingService
+	cache              GatewayCache // 用于模型级限流时清除粘性会话绑定
+	schedulerSnapshot  *SchedulerSnapshotService
+	internal500Cache   Internal500CounterCache // INTERNAL 500 渐进惩罚计数器
+	proxyLatencyCache  ProxyLatencyCache       // 代理出口信息缓存，用于对齐账号时区
+	proxyTimezoneCache antigravityProxyTimezoneCache
 
 	checkpointEnabled bool
 	checkpointMu      sync.Mutex
@@ -972,6 +974,7 @@ func NewAntigravityGatewayService(
 	httpUpstream HTTPUpstream,
 	settingService *SettingService,
 	internal500Cache Internal500CounterCache,
+	proxyLatencyCache ProxyLatencyCache,
 ) *AntigravityGatewayService {
 	return &AntigravityGatewayService{
 		accountRepo:       accountRepo,
@@ -982,6 +985,7 @@ func NewAntigravityGatewayService(
 		cache:             cache,
 		schedulerSnapshot: schedulerSnapshot,
 		internal500Cache:  internal500Cache,
+		proxyLatencyCache: proxyLatencyCache,
 		checkpointEnabled: true,
 		checkpointSent:    make(map[string]time.Time),
 	}
@@ -1192,10 +1196,10 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 		return nil, fmt.Errorf("构建请求失败: %w", err)
 	}
 
-	// 代理 URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	// 代理 URL：已绑定代理不可用时失败，避免静默回退到服务器出口 IP
+	proxyURL, err := AntigravityProxyURL(account)
+	if err != nil {
+		return nil, err
 	}
 
 	// 复用网关请求构建，临时供货授权不自动重试。
@@ -1602,16 +1606,17 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	// 获取 project_id（部分账户类型可能没有）
 	projectID := strings.TrimSpace(account.GetCredential("project_id"))
 
-	// 代理 URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	// 代理 URL：已绑定代理不可用时失败，避免静默回退到服务器出口 IP
+	proxyURL, err := AntigravityProxyURL(account)
+	if err != nil {
+		return nil, err
 	}
 
 	// 获取转换选项
 	// Antigravity 上游要求必须包含身份提示词，否则会返回 429
 	transformOpts := s.getClaudeTransformOptions(ctx)
 	transformOpts.EnableIdentityPatch = true // 强制启用，Antigravity 上游必需
+	transformOpts.Timezone = s.AntigravityTimezone(ctx, account)
 
 	// 转换 Claude 请求为 Gemini 格式
 	geminiBody, err := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, mappedModel, transformOpts)
@@ -2353,14 +2358,14 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	// 获取 project_id（部分账户类型可能没有）
 	projectID := strings.TrimSpace(account.GetCredential("project_id"))
 
-	// 代理 URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	// 代理 URL：已绑定代理不可用时失败，避免静默回退到服务器出口 IP
+	proxyURL, err := AntigravityProxyURL(account)
+	if err != nil {
+		return nil, err
 	}
 
 	// Antigravity 上游要求必须包含身份提示词，并按官方客户端补齐 systemInstruction 与用户内容格式。
-	injectedBody, err := ensureGeminiRequestShape(body)
+	injectedBody, err := ensureGeminiRequestShapeWithLocation(body, s.AntigravityTimezone(ctx, account))
 	if err != nil {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Invalid request body")
 	}
@@ -4381,10 +4386,10 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		req.Header.Set("anthropic-beta", v)
 	}
 
-	// 代理 URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	// 代理 URL：已绑定代理不可用时失败，避免静默回退到服务器出口 IP
+	proxyURL, err := AntigravityProxyURL(account)
+	if err != nil {
+		return nil, err
 	}
 
 	// 发送请求
