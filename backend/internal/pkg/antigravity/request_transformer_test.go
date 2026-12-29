@@ -702,8 +702,23 @@ func TestTransformClaudeToGemini_SystemInstructionUsesOfficialPrompt(t *testing.
 	require.NoError(t, json.Unmarshal(body, &req))
 	require.Len(t, req.Request.SystemInstruction.Parts, 1)
 	text := req.Request.SystemInstruction.Parts[0].Text
-	require.Contains(t, text, "<terminal_sandbox>")
-	require.Contains(t, text, "<user_information>")
-	require.Contains(t, text, "Conversation ID: "+ConversationIDForSeed("user-42"))
+	require.Equal(t, renderOfficialSystemInstruction(ConversationIDForSeed("user-42")), text, "无用户 system prompt 时应与官方 systemInstruction 完全一致")
 	require.NotContains(t, text, "{{")
+	require.NotContains(t, text, "SYSTEM_PROMPT_END")
+	require.NotContains(t, text, "internal initialization logs")
+}
+
+func TestBuildGenerationConfig_GeminiLevelModelDefaultsThinking(t *testing.T) {
+	cfg := buildGenerationConfig(&ClaudeRequest{Model: "gemini-4-hydrogen-tiered-high"})
+	require.NotNil(t, cfg.ThinkingConfig)
+	require.True(t, cfg.ThinkingConfig.IncludeThoughts)
+	require.Equal(t, "HIGH", cfg.ThinkingConfig.ThinkingLevel)
+	require.Equal(t, 0, cfg.ThinkingConfig.ThinkingBudget)
+
+	low := buildGenerationConfig(&ClaudeRequest{Model: "gemini-4-hydrogen-tiered-low"})
+	require.NotNil(t, low.ThinkingConfig)
+	require.Equal(t, "LOW", low.ThinkingConfig.ThinkingLevel)
+
+	disabled := buildGenerationConfig(&ClaudeRequest{Model: "gemini-4-hydrogen-tiered-high", Thinking: &ThinkingConfig{Type: "disabled"}})
+	require.Nil(t, disabled.ThinkingConfig)
 }

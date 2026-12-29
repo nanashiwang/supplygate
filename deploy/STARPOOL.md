@@ -1,5 +1,11 @@
 # 星池运营与对账手册
 
+## v0.0.88 更新说明
+
+- 再次抓取官方 Antigravity 2.39.0 流量核对：`systemInstruction` 去掉非官方的“静默边界”和 `[SYSTEM_PROMPT_END]` 标记，无用户 system prompt 时与官方提示词完全一致。
+- 对带 `thinkingLevel` 的模型（Gemini 3.5/3.8/4、Helium），客户端未指定 thinking 时按模型档位补全官方 `thinkingConfig`（`includeThoughts: true` + `thinkingLevel`）。
+- 其余字段（顶层/内层顺序、`labels`、`generationConfig`、`contents`、`requestId`、原始 JSON 转义、checkpoint 请求）复核与官方一致。
+
 ## v0.0.87 更新说明
 
 - 默认注入的 Antigravity `systemInstruction` 改为官方 2.39.0 客户端抓包的完整提示词原文（`<identity>`、`<terminal_sandbox>`、`<artifacts>`、`<guidelines>`、`<work_efficiently>`、`<communication_style>`、`<slash_commands>`、`<messaging>`、`<user_information>`），替代此前的简版身份提示词。
