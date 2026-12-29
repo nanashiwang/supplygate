@@ -785,3 +785,42 @@ func TestTransformClaudeToGemini_UsesAccountTimezone(t *testing.T) {
 	require.Contains(t, string(body), "The current local time is: ")
 	require.Contains(t, string(body), "+05:30.\\n</ADDITIONAL_METADATA>")
 }
+
+func TestTransformClaudeToGemini_MultiTurnTrajectoryFields(t *testing.T) {
+	req1 := &ClaudeRequest{
+		Model: "gemini-4-hydrogen-tiered-high",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"first"}]`)},
+		},
+	}
+	body1, err := TransformClaudeToGemini(req1, "project-1", "gemini-4-hydrogen-tiered-high")
+	require.NoError(t, err)
+	var out1 V1InternalRequest
+	require.NoError(t, json.Unmarshal(body1, &out1))
+
+	req2 := &ClaudeRequest{
+		Model: "gemini-4-hydrogen-tiered-high",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"first"}]`)},
+			{Role: "assistant", Content: json.RawMessage(`[{"type":"text","text":"reply"}]`)},
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"second"}]`)},
+		},
+	}
+	body2, err := TransformClaudeToGemini(req2, "project-1", "gemini-4-hydrogen-tiered-high")
+	require.NoError(t, err)
+	var out2 V1InternalRequest
+	require.NoError(t, json.Unmarshal(body2, &out2))
+
+	require.Equal(t, out1.Request.Labels["cascade_id"], out2.Request.Labels["cascade_id"])
+	require.Equal(t, out1.Request.Labels["trajectory_id"], out2.Request.Labels["trajectory_id"])
+	require.Equal(t, out1.Request.SessionID, out2.Request.SessionID)
+	require.NotContains(t, out1.Request.Labels, "last_execution_id")
+	require.Equal(t, "0", out1.Request.Labels["last_step_index"])
+	require.Equal(t, out1.Request.Labels["trajectory_id"]+"-0", out1.Request.Labels["request_id"])
+	require.True(t, strings.HasSuffix(out1.RequestID, "/1"))
+
+	require.Equal(t, "2", out2.Request.Labels["last_step_index"])
+	require.Equal(t, out2.Request.Labels["trajectory_id"]+"-1", out2.Request.Labels["request_id"])
+	require.NotEmpty(t, out2.Request.Labels["last_execution_id"])
+	require.True(t, strings.HasSuffix(out2.RequestID, "/3"))
+}

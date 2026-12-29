@@ -50,25 +50,112 @@ func ConversationIDForSeed(seed string) string {
 	return u.String()
 }
 
-// AgentRequestMeta 官方客户端主请求的 requestId 与 labels 共用的会话/轨迹标识。
-type AgentRequestMeta struct {
-	ConversationID string
-	TrajectoryID   string
-	RequestID      string
+// TrajectoryIDForConversation 由会话 UUID 派生稳定的轨迹 UUID。
+// 官方客户端同一会话的所有轮次共用同一个 trajectory_id。
+func TrajectoryIDForConversation(conversationID string) string {
+	if conversationID == "" {
+		return uuid.New().String()
+	}
+	h := sha256.Sum256([]byte("antigravity-trajectory:" + conversationID))
+	var u uuid.UUID
+	copy(u[:], h[:16])
+	u[6] = (u[6] & 0x0f) | 0x40
+	u[8] = (u[8] & 0x3f) | 0x80
+	return u.String()
 }
 
-// NewAgentRequestMeta 生成官方客户端格式的 requestId：
-// agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>，并返回 labels 要用的 UUID。
+// ExecutionIDForConversationStep 由会话与步骤号派生稳定的执行 UUID，
+// 用于多轮请求 labels 中的 last_execution_id。
+func ExecutionIDForConversationStep(conversationID string, step int) string {
+	h := sha256.Sum256([]byte("antigravity-execution:" + conversationID + ":" + strconv.Itoa(step)))
+	var u uuid.UUID
+	copy(u[:], h[:16])
+	u[6] = (u[6] & 0x0f) | 0x40
+	u[8] = (u[8] & 0x3f) | 0x80
+	return u.String()
+}
+
+// AgentRequestMeta 官方客户端主请求的 requestId 与 labels 共用的会话/轨迹标识。
+type AgentRequestMeta struct {
+	ConversationID  string
+	TrajectoryID    string
+	RequestID       string
+	StepIndex       int
+	RequestIndex    int
+	LastExecutionID string
+}
+
+// NewAgentRequestMeta 生成单轮请求的官方客户端元数据。
 func NewAgentRequestMeta(conversationID string) AgentRequestMeta {
+	return NewAgentRequestMetaForTurn(conversationID, 1, 1)
+}
+
+// NewAgentRequestMetaForTurn 按会话轮次生成官方客户端元数据：
+//   - contentsCount 为本次请求携带的 contents 条数，last_step_index = contentsCount-1，
+//     requestId 末尾步骤号 = last_step_index+1；
+//   - userTurnCount 为用户轮次数，labels.request_id 后缀 = userTurnCount-1；
+//   - 非首轮请求附带 last_execution_id。
+func NewAgentRequestMetaForTurn(conversationID string, contentsCount, userTurnCount int) AgentRequestMeta {
 	if conversationID == "" {
 		conversationID = uuid.New().String()
 	}
-	trajectoryID := uuid.New().String()
-	return AgentRequestMeta{
-		ConversationID: conversationID,
-		TrajectoryID:   trajectoryID,
-		RequestID:      fmt.Sprintf("agent/%s/%d/%s/1", conversationID, time.Now().UnixMilli(), trajectoryID),
+	stepIndex := contentsCount - 1
+	if stepIndex < 0 {
+		stepIndex = 0
 	}
+	requestIndex := userTurnCount - 1
+	if requestIndex < 0 {
+		requestIndex = 0
+	}
+	trajectoryID := TrajectoryIDForConversation(conversationID)
+	lastExecutionID := ""
+	if stepIndex > 0 {
+		prevStep := stepIndex - 2
+		if prevStep < 0 {
+			prevStep = 0
+		}
+		lastExecutionID = ExecutionIDForConversationStep(conversationID, prevStep)
+	}
+	return AgentRequestMeta{
+		ConversationID:  conversationID,
+		TrajectoryID:    trajectoryID,
+		RequestID:       fmt.Sprintf("agent/%s/%d/%s/%d", conversationID, time.Now().UnixMilli(), trajectoryID, stepIndex+1),
+		StepIndex:       stepIndex,
+		RequestIndex:    requestIndex,
+		LastExecutionID: lastExecutionID,
+	}
+}
+
+// TurnCounts 统计 contents 条数与用户轮次数，用于多轮轨迹字段。
+func TurnCounts(contents []GeminiContent) (contentsCount, userTurnCount int) {
+	contentsCount = len(contents)
+	for _, content := range contents {
+		if content.Role != "user" {
+			continue
+		}
+		for _, part := range content.Parts {
+			if part.Thought || part.FunctionCall != nil || part.FunctionResponse != nil || part.InlineData != nil {
+				continue
+			}
+			if strings.TrimSpace(part.Text) != "" {
+				userTurnCount++
+				break
+			}
+		}
+	}
+	return contentsCount, userTurnCount
+}
+
+// TurnCountsFromRawContents 从原始 contents JSON 统计条数与用户轮次数。
+func TurnCountsFromRawContents(raw json.RawMessage) (contentsCount, userTurnCount int) {
+	if len(raw) == 0 {
+		return 0, 0
+	}
+	var contents []GeminiContent
+	if err := json.Unmarshal(raw, &contents); err != nil {
+		return 0, 0
+	}
+	return TurnCounts(contents)
 }
 
 // defaultModelEnum 与官方客户端抓包一致的模型枚举默认值（gemini-4-hydrogen-tiered-high）。
@@ -134,11 +221,11 @@ func (m AgentRequestMeta) Labels() map[string]string {
 
 // LabelsForModel 返回官方客户端主请求携带的 labels 字段，model_enum 与实际 wire 模型一致。
 func (m AgentRequestMeta) LabelsForModel(model string) map[string]string {
-	return map[string]string{
+	labels := map[string]string{
 		"cascade_id":               m.ConversationID,
-		"last_step_index":          "0",
+		"last_step_index":          strconv.Itoa(m.StepIndex),
 		"model_enum":               ModelEnumForModel(model),
-		"request_id":               m.TrajectoryID + "-0",
+		"request_id":               m.TrajectoryID + "-" + strconv.Itoa(m.RequestIndex),
 		"root_cascade_id":          m.ConversationID,
 		"trajectory_id":            m.TrajectoryID,
 		"trajectory_source":        "CORTEX_TRAJECTORY_SOURCE_AGENT_API",
@@ -146,6 +233,10 @@ func (m AgentRequestMeta) LabelsForModel(model string) map[string]string {
 		"used_claude_conservative": "false",
 		"used_non_gemini_model":    "false",
 	}
+	if m.LastExecutionID != "" {
+		labels["last_execution_id"] = m.LastExecutionID
+	}
+	return labels
 }
 
 // NewAgentRequestID 生成官方客户端格式的 requestId：
@@ -335,7 +426,8 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 官方客户端把用户输入包在 <USER_REQUEST> 标签中，并在最后一条用户消息后附加当前时间元数据。
 	contents = wrapUserContents(contents, opts.Timezone)
 
-	requestMeta := NewAgentRequestMeta(conversationID)
+	contentsCount, userTurnCount := TurnCounts(contents)
+	requestMeta := NewAgentRequestMetaForTurn(conversationID, contentsCount, userTurnCount)
 
 	// 5. 构建内部请求（官方客户端不发送 toolConfig）
 	innerRequest := GeminiRequest{

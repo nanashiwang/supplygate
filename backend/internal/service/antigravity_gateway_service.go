@@ -1423,7 +1423,8 @@ func (s *AntigravityGatewayService) wrapV1InternalRequestWithScope(projectID, mo
 		}
 	}
 	conversationID := antigravity.ConversationIDForSeed(sessionSeed)
-	meta := antigravity.NewAgentRequestMeta(conversationID)
+	contentsCount, userTurnCount := antigravity.TurnCountsFromRawContents(json.RawMessage(gjson.GetBytes(originalBody, "contents").Raw))
+	meta := antigravity.NewAgentRequestMetaForTurn(conversationID, contentsCount, userTurnCount)
 	if _, exists := inner["labels"]; !exists {
 		labelsJSON, err := antigravity.MarshalJSONNoEscape(meta.LabelsForModel(model))
 		if err != nil {

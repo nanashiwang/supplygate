@@ -157,3 +157,27 @@ func TestEnsureGeminiRequestShapeWithLocation_UsesAccountTimezone(t *testing.T) 
 	require.NoError(t, err)
 	require.Contains(t, string(out), "-07:00.\\n</ADDITIONAL_METADATA>")
 }
+
+func TestWrapV1InternalRequest_MultiTurnTrajectoryFields(t *testing.T) {
+	svc := &AntigravityGatewayService{}
+	first := []byte(`{"contents":[{"role":"user","parts":[{"text":"first"}]}]}`)
+	second := []byte(`{"contents":[{"role":"user","parts":[{"text":"first"}]},{"role":"model","parts":[{"text":"reply"}]},{"role":"user","parts":[{"text":"second"}]}]}`)
+
+	out1, err := svc.wrapV1InternalRequestWithScope("p", "gemini-4-hydrogen-tiered-high", first, "antigravity-account:1")
+	require.NoError(t, err)
+	out2, err := svc.wrapV1InternalRequestWithScope("p", "gemini-4-hydrogen-tiered-high", second, "antigravity-account:1")
+	require.NoError(t, err)
+
+	require.Equal(t, gjson.GetBytes(out1, "request.labels.cascade_id").String(), gjson.GetBytes(out2, "request.labels.cascade_id").String())
+	require.Equal(t, gjson.GetBytes(out1, "request.labels.trajectory_id").String(), gjson.GetBytes(out2, "request.labels.trajectory_id").String())
+	require.Equal(t, gjson.GetBytes(out1, "request.sessionId").String(), gjson.GetBytes(out2, "request.sessionId").String())
+
+	require.False(t, gjson.GetBytes(out1, "request.labels.last_execution_id").Exists())
+	require.Equal(t, "0", gjson.GetBytes(out1, "request.labels.last_step_index").String())
+	require.True(t, strings.HasSuffix(gjson.GetBytes(out1, "requestId").String(), "/1"))
+
+	require.Equal(t, "2", gjson.GetBytes(out2, "request.labels.last_step_index").String())
+	require.Equal(t, gjson.GetBytes(out2, "request.labels.trajectory_id").String()+"-1", gjson.GetBytes(out2, "request.labels.request_id").String())
+	require.NotEmpty(t, gjson.GetBytes(out2, "request.labels.last_execution_id").String())
+	require.True(t, strings.HasSuffix(gjson.GetBytes(out2, "requestId").String(), "/3"))
+}

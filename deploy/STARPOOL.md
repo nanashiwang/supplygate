@@ -1,3 +1,8 @@
+## v0.0.94 更新说明
+
+- 对齐官方客户端多轮对话轨迹字段：同一会话内 `cascade_id`、`root_cascade_id`、`trajectory_id`、`sessionId` 保持稳定；`last_step_index` 按 contents 条数递增（首轮 0，之后 2、4…），`requestId` 末尾步骤号为 `last_step_index+1`，`labels.request_id` 后缀按用户轮次递增（-0、-1、-2…）；第二轮起附带 `last_execution_id`。
+- 主路径（Claude→Gemini）与 Gemini 兼容路径统一使用同一套多轮元数据计算。
+
 ## v0.0.93 更新说明
 
 - 账号本地时区与出口 IP 对齐：`<ADDITIONAL_METADATA>` 的本地时间优先使用账号 Extra 的 `antigravity_timezone`（IANA 时区或 `±HH:MM` 偏移），未配置时按账号绑定代理的出口国家推断（读取代理出口信息缓存），最后回退服务器时区；主路径与 Gemini 兼容路径一致。
