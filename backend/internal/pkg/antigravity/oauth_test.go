@@ -699,7 +699,7 @@ func TestConstants_值正确(t *testing.T) {
 		t.Errorf("RedirectURI 不匹配: got %s", RedirectURI)
 	}
 	t.Setenv("ANTIGRAVITY_USER_AGENT_VERSION", " ")
-	if GetUserAgent() != "antigravity/hub/2.42.0 (aidev_client; os_type="+runtime.GOOS+"; arch="+runtime.GOARCH+"; cl=1047352452; datacollection_opt_in=false)" {
+	if GetUserAgent() != "antigravity/hub/2.39.0 (aidev_client; os_type="+runtime.GOOS+"; arch="+runtime.GOARCH+"; cl=1038497264; datacollection_opt_in=false)" {
 		t.Errorf("UserAgent 不匹配: got %s", GetUserAgent())
 	}
 	t.Setenv("ANTIGRAVITY_USER_AGENT_VERSION", "2.0.0\r\nx-bad")

@@ -55,8 +55,8 @@ const (
 
 // Sub2API 的 Hub 版本和构建号必须配套更新。自定义版本没有已知构建号。
 const (
-	defaultUserAgentVersion = "2.42.0"
-	defaultUserAgentBuildCL = "1047352452"
+	defaultUserAgentVersion = "2.39.0"
+	defaultUserAgentBuildCL = "1038497264"
 )
 
 var clientVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)

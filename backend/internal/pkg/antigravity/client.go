@@ -868,7 +868,6 @@ func (c *Client) SetUserSettings(ctx context.Context, accessToken string) (*SetU
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "*/*")
 	req.Header.Set("User-Agent", c.userAgentValue())
 	req.Host = "daily-cloudcode-pa.googleapis.com"
 
@@ -910,7 +909,6 @@ func (c *Client) FetchUserInfo(ctx context.Context, accessToken, projectID strin
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "*/*")
 	req.Header.Set("User-Agent", c.userAgentValue())
 	req.Host = "daily-cloudcode-pa.googleapis.com"
 

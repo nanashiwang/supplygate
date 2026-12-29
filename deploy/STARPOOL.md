@@ -1,5 +1,11 @@
 # 星池运营与对账手册
 
+## v0.0.84 更新说明
+
+- Antigravity 默认 User-Agent 版本对齐抓包中的官方客户端：`antigravity/hub/2.39.0`，构建号 `cl=1038497264`。
+- `fetchUserInfo`、`setUserSettings` 不再发送官方没有的 `Accept: */*` 请求头。
+- Claude 转 Gemini 请求不再默认附带 `stopSequences`，与官方抓包的 `generationConfig` 保持一致。
+
 ## v0.0.83 更新说明
 
 - Antigravity `streamGenerateContent` 请求体不再做 gzip 压缩，也不发送 `Content-Encoding: gzip`，与官方客户端抓包一致。
