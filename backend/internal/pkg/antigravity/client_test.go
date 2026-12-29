@@ -3,7 +3,6 @@
 package antigravity
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -72,17 +71,12 @@ func TestNewAPIRequestWithURL_流式请求(t *testing.T) {
 	if req.URL.String() != expectedURL {
 		t.Errorf("URL 不匹配: got %s, want %s", req.URL.String(), expectedURL)
 	}
-	if req.Header.Get("Content-Encoding") != "gzip" {
-		t.Fatal("stream request is missing gzip encoding")
+	if ce := req.Header.Get("Content-Encoding"); ce != "" {
+		t.Fatalf("stream request should not be compressed, got Content-Encoding %q", ce)
 	}
-	reader, err := gzip.NewReader(req.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	decoded, err := io.ReadAll(reader)
-	if err != nil || string(decoded) != string(body) {
-		t.Fatalf("invalid stream request body: %q, err=%v", decoded, err)
+	raw, err := io.ReadAll(req.Body)
+	if err != nil || string(raw) != string(body) {
+		t.Fatalf("invalid stream request body: %q, err=%v", raw, err)
 	}
 }
 

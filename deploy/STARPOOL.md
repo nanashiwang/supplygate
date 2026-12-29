@@ -1,5 +1,9 @@
 # 星池运营与对账手册
 
+## v0.0.83 更新说明
+
+- Antigravity `streamGenerateContent` 请求体不再做 gzip 压缩，也不发送 `Content-Encoding: gzip`，与官方客户端抓包一致。
+
 ## v0.0.82 更新说明
 
 - Antigravity 主请求补上官方客户端的 `labels` 字段，会话、轨迹 UUID 与 `requestId` 保持一致，含 `model_enum`、`trajectory_source` 等 10 个键。
