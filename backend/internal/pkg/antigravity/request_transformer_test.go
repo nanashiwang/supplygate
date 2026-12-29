@@ -2,6 +2,8 @@ package antigravity
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -664,4 +666,44 @@ func TestNewCheckpointRequest_RawJSONNoHTMLEscaping(t *testing.T) {
 	raw := string(body)
 	require.Contains(t, raw, `"text":"a & b <tag>"`)
 	require.NotContains(t, raw, `\u003c`)
+}
+
+func TestRenderOfficialSystemInstruction_MatchesOfficialPrompt(t *testing.T) {
+	id := ConversationIDForSeed("session-seed")
+	text := renderOfficialSystemInstruction(id)
+	require.NotContains(t, text, "{{")
+	for _, section := range []string{
+		"<identity>", "</identity>", "<terminal_sandbox>", "</terminal_sandbox>",
+		"<artifacts>", "</artifacts>", "<guidelines>", "</guidelines>",
+		"<work_efficiently>", "</work_efficiently>", "<communication_style>", "</communication_style>",
+		"<slash_commands>", "</slash_commands>", "<messaging>", "</messaging>",
+		"<user_information>", "</user_information>",
+	} {
+		require.Contains(t, text, section)
+	}
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	appDataDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	require.Contains(t, text, "App Data Directory: "+appDataDir)
+	require.Contains(t, text, "Conversation ID: "+id)
+	require.Contains(t, text, "Artifact Directory Path: "+filepath.Join(appDataDir, "brain", id))
+}
+
+func TestTransformClaudeToGemini_SystemInstructionUsesOfficialPrompt(t *testing.T) {
+	claudeReq := &ClaudeRequest{
+		Model:     "gemini-4-hydrogen-tiered-high",
+		MaxTokens: 1024,
+		Messages:  []ClaudeMessage{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		Metadata:  &ClaudeMetadata{UserID: "user-42"},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "gemini-4-hydrogen-tiered-high", DefaultTransformOptions())
+	require.NoError(t, err)
+	var req V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &req))
+	require.Len(t, req.Request.SystemInstruction.Parts, 1)
+	text := req.Request.SystemInstruction.Parts[0].Text
+	require.Contains(t, text, "<terminal_sandbox>")
+	require.Contains(t, text, "<user_information>")
+	require.Contains(t, text, "Conversation ID: "+ConversationIDForSeed("user-42"))
+	require.NotContains(t, text, "{{")
 }

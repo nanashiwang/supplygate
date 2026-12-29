@@ -239,8 +239,15 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		return nil, fmt.Errorf("build contents: %w", err)
 	}
 
+	// 优先用 metadata.user_id 作为会话种子，其次用首条用户消息，同一会话得到相同 sessionId
+	sessionSeed := strings.TrimSpace(firstUserMessageText(contents))
+	if claudeReq.Metadata != nil && strings.TrimSpace(claudeReq.Metadata.UserID) != "" {
+		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
+	}
+	conversationID := ConversationIDForSeed(sessionSeed)
+
 	// 2. 构建 systemInstruction（使用 targetModel 而非原始请求模型，确保身份注入基于最终模型）
-	systemInstruction := buildSystemInstruction(claudeReq.System, targetModel, opts, claudeReq.Tools)
+	systemInstruction := buildSystemInstruction(claudeReq.System, targetModel, opts, claudeReq.Tools, conversationID)
 
 	// 3. 构建 generationConfig
 	reqForConfig := claudeReq
@@ -261,16 +268,10 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 4. 构建 tools
 	tools := buildTools(claudeReq.Tools)
 
-	// 优先用 metadata.user_id 作为会话种子，其次用首条用户消息，同一会话得到相同 sessionId
-	sessionSeed := strings.TrimSpace(firstUserMessageText(contents))
-	if claudeReq.Metadata != nil && strings.TrimSpace(claudeReq.Metadata.UserID) != "" {
-		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
-	}
-
 	// 官方客户端把用户输入包在 <USER_REQUEST> 标签中，并在最后一条用户消息后附加当前时间元数据。
 	contents = wrapUserContents(contents)
 
-	requestMeta := NewAgentRequestMeta(ConversationIDForSeed(sessionSeed))
+	requestMeta := NewAgentRequestMeta(conversationID)
 
 	// 5. 构建内部请求（官方客户端不发送 toolConfig）
 	innerRequest := GeminiRequest{
@@ -302,23 +303,13 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	return MarshalJSONNoEscape(v1Req)
 }
 
-// antigravityIdentity Antigravity identity 提示词
-const antigravityIdentity = `<identity>
-You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.
-You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.
-The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags. Along with each USER request, we will attach additional metadata about their current state, such as what files they have open and where their cursor is.
-This information may or may not be relevant to the coding task, it is up for you to decide.
-</identity>
-<communication_style>
-- **Proactiveness**. As an agent, you are allowed to be proactive, but only in the course of completing the user's task. For example, if the user asks you to add a new component, you can edit the code, verify build and test statuses, and take any other obvious follow-up actions, such as performing additional research. However, avoid surprising the user. For example, if the user asks HOW to approach something, you should answer their question and instead of jumping into editing a file.</communication_style>`
-
-func defaultIdentityPatch(_ string) string {
-	return antigravityIdentity
+func defaultIdentityPatch(conversationID string) string {
+	return renderOfficialSystemInstruction(conversationID)
 }
 
-// GetDefaultIdentityPatch 返回默认的 Antigravity 身份提示词
+// GetDefaultIdentityPatch 返回默认的 Antigravity 身份提示词（官方客户端 systemInstruction 内容）
 func GetDefaultIdentityPatch() string {
-	return antigravityIdentity
+	return renderOfficialSystemInstruction(uuid.New().String())
 }
 
 // modelInfo 模型信息
@@ -403,7 +394,7 @@ func filterOpenCodePrompt(text string) string {
 }
 
 // buildSystemInstruction 构建 systemInstruction（与 Antigravity-Manager 保持一致）
-func buildSystemInstruction(system json.RawMessage, modelName string, opts TransformOptions, tools []ClaudeTool) *GeminiContent {
+func buildSystemInstruction(system json.RawMessage, modelName string, opts TransformOptions, tools []ClaudeTool, conversationID string) *GeminiContent {
 	var parts []GeminiPart
 
 	// 先解析用户的 system prompt，检测是否已包含 Antigravity identity
@@ -448,7 +439,7 @@ func buildSystemInstruction(system json.RawMessage, modelName string, opts Trans
 	if opts.EnableIdentityPatch && !userHasAntigravityIdentity {
 		identityPatch := strings.TrimSpace(opts.IdentityPatch)
 		if identityPatch == "" {
-			identityPatch = defaultIdentityPatch(modelName)
+			identityPatch = defaultIdentityPatch(conversationID)
 		}
 		parts = append(parts, GeminiPart{Text: identityPatch})
 

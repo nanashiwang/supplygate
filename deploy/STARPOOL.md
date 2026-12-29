@@ -1,5 +1,10 @@
 # 星池运营与对账手册
 
+## v0.0.87 更新说明
+
+- 默认注入的 Antigravity `systemInstruction` 改为官方 2.39.0 客户端抓包的完整提示词原文（`<identity>`、`<terminal_sandbox>`、`<artifacts>`、`<guidelines>`、`<work_efficiently>`、`<communication_style>`、`<slash_commands>`、`<messaging>`、`<user_information>`），替代此前的简版身份提示词。
+- 提示词内随环境变化的 OS、App Data 目录、会话 ID 与产物目录按运行环境与会话动态填充；用户自定义身份提示词配置仍优先。
+
 ## v0.0.86 更新说明
 
 - 再次抓取官方 Antigravity 2.39.0 流量核对，修复请求体原始 JSON 文本与官方不一致：`<`、`&` 等字符不再被转义为 `\u003c`/`\u0026`。
