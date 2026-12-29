@@ -1398,6 +1398,12 @@ func extractTextFromSSEResponse(respBody []byte) string {
 
 // wrapV1InternalRequest 包装请求为 v1internal 格式
 func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model string, originalBody []byte) ([]byte, error) {
+	return s.wrapV1InternalRequestWithScope(projectID, model, originalBody, "")
+}
+
+// wrapV1InternalRequestWithScope 包装请求为 v1internal 格式；sessionScope 用于给自动派生的
+// 会话种子增加账号维度，避免不同用户发送相同首句时派生出相同的 sessionId。
+func (s *AntigravityGatewayService) wrapV1InternalRequestWithScope(projectID, model string, originalBody []byte, sessionScope string) ([]byte, error) {
 	var inner map[string]json.RawMessage
 	if err := json.Unmarshal(originalBody, &inner); err != nil {
 		return nil, fmt.Errorf("解析请求体失败: %w", err)
@@ -1408,11 +1414,14 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 	sessionSeed := strings.TrimSpace(gjson.GetBytes(originalBody, "sessionId").String())
 	if sessionSeed == "" {
 		sessionSeed = antigravity.FirstUserTextFromRawContents(json.RawMessage(gjson.GetBytes(originalBody, "contents").Raw))
+		if sessionSeed != "" && sessionScope != "" {
+			sessionSeed = sessionScope + "\n" + sessionSeed
+		}
 	}
 	conversationID := antigravity.ConversationIDForSeed(sessionSeed)
 	meta := antigravity.NewAgentRequestMeta(conversationID)
 	if _, exists := inner["labels"]; !exists {
-		labelsJSON, err := antigravity.MarshalJSONNoEscape(meta.Labels())
+		labelsJSON, err := antigravity.MarshalJSONNoEscape(meta.LabelsForModel(model))
 		if err != nil {
 			return nil, err
 		}
@@ -2365,7 +2374,8 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	}
 
 	// 包装请求
-	wrappedBody, err := s.wrapV1InternalRequest(projectID, mappedModel, injectedBody)
+	sessionScope := fmt.Sprintf("antigravity-account:%d", account.ID)
+	wrappedBody, err := s.wrapV1InternalRequestWithScope(projectID, mappedModel, injectedBody, sessionScope)
 	if err != nil {
 		return nil, s.writeGoogleError(c, http.StatusInternalServerError, "Failed to build upstream request")
 	}
@@ -2437,7 +2447,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 			if fallbackModel != "" && fallbackModel != mappedModel {
 				logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Model not found (%s), retrying with fallback model %s (account: %s)", mappedModel, fallbackModel, account.Name)
 
-				fallbackWrapped, err := s.wrapV1InternalRequest(projectID, fallbackModel, injectedBody)
+				fallbackWrapped, err := s.wrapV1InternalRequestWithScope(projectID, fallbackModel, injectedBody, sessionScope)
 				if err == nil {
 					fallbackReq, err := antigravity.NewAPIRequest(ctx, upstreamAction, accessToken, fallbackWrapped)
 					if err == nil {
@@ -2480,7 +2490,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 			logger.LegacyPrintf("service.antigravity_gateway", "Antigravity Gemini account %d: detected signature-related 400, retrying with cleaned thought signatures", account.ID)
 
 			cleanedInjectedBody := CleanGeminiNativeThoughtSignatures(injectedBody)
-			retryWrappedBody, wrapErr := s.wrapV1InternalRequest(projectID, mappedModel, cleanedInjectedBody)
+			retryWrappedBody, wrapErr := s.wrapV1InternalRequestWithScope(projectID, mappedModel, cleanedInjectedBody, sessionScope)
 			if wrapErr == nil {
 				retryResult, retryErr := s.antigravityRetryLoop(antigravityRetryLoopParams{
 					ctx:             ctx,

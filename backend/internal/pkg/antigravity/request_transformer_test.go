@@ -552,7 +552,7 @@ func TestTransformClaudeToGemini_LabelsAndFieldOrder(t *testing.T) {
 	require.Equal(t, trajID, labels["trajectory_id"])
 	require.Equal(t, trajID+"-0", labels["request_id"])
 	require.Equal(t, "0", labels["last_step_index"])
-	require.Equal(t, "MODEL_PLACEHOLDER_M530", labels["model_enum"])
+	require.Equal(t, "MODEL_GOOGLE_GEMINI_2_5_FLASH", labels["model_enum"])
 	require.Equal(t, "CORTEX_TRAJECTORY_SOURCE_AGENT_API", labels["trajectory_source"])
 	require.Equal(t, "false", labels["used_claude"])
 	require.Equal(t, "false", labels["used_claude_conservative"])
@@ -739,4 +739,32 @@ func TestOfficialBuiltinTools_MatchOfficialDeclaration(t *testing.T) {
 	// 官方参数的字段顺序与类型大小写需原样保留（type 在前、类型为大写）。
 	require.Contains(t, string(raw), `"parameters":{"type":"OBJECT","properties":{`)
 	require.Contains(t, string(raw), `"required":["Path"]}`)
+}
+
+func TestModelEnumForModel(t *testing.T) {
+	cases := map[string]string{
+		"gemini-4-hydrogen-tiered-high":  "MODEL_PLACEHOLDER_M530",
+		"gemini-4-hydrogen-tiered-xhigh": "MODEL_PLACEHOLDER_M531",
+		"gemini-4-hydrogen-high":         "MODEL_PLACEHOLDER_M525",
+		"gemini-4-neon-high":             "MODEL_PLACEHOLDER_M532",
+		"gemini-4-neon-medium":           "MODEL_PLACEHOLDER_M533",
+		"gemini-4-carbon-high":           "MODEL_PLACEHOLDER_M427",
+		"gemini-4-carbon-medium":         "MODEL_PLACEHOLDER_M437",
+		"gemini-4-carbon-low":            "MODEL_PLACEHOLDER_M438",
+		"gemini-helium-high":             "MODEL_PLACEHOLDER_M556",
+		"gemini-helium-tiered-high":      "MODEL_PLACEHOLDER_M561",
+		"gemini-helium-tiered-xhigh":     "MODEL_PLACEHOLDER_M562",
+		"gemini-3.8-flash-tiered":        "MODEL_PLACEHOLDER_M322",
+		"gemini-3.5-flash-lite":          "MODEL_PLACEHOLDER_M198",
+		"unknown-model":                  "MODEL_PLACEHOLDER_M530",
+	}
+	for model, want := range cases {
+		require.Equal(t, want, ModelEnumForModel(model), model)
+	}
+}
+
+func TestLabelsForModelUsesWireModelEnum(t *testing.T) {
+	meta := AgentRequestMeta{ConversationID: "c", TrajectoryID: "t"}
+	require.Equal(t, "MODEL_PLACEHOLDER_M532", meta.LabelsForModel("gemini-4-neon-high")["model_enum"])
+	require.Equal(t, "MODEL_PLACEHOLDER_M530", meta.Labels()["model_enum"])
 }

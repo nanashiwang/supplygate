@@ -71,15 +71,73 @@ func NewAgentRequestMeta(conversationID string) AgentRequestMeta {
 	}
 }
 
-// defaultModelEnum 与官方客户端抓包一致的模型枚举占位值。
+// defaultModelEnum 与官方客户端抓包一致的模型枚举默认值（gemini-4-hydrogen-tiered-high）。
 const defaultModelEnum = "MODEL_PLACEHOLDER_M530"
 
-// Labels 返回官方客户端主请求携带的 labels 字段。
+// wireModelEnums 官方客户端模型目录中的 wire 模型 ID 与 labels.model_enum 的对应关系。
+var wireModelEnums = map[string]string{
+	"claude-opus-5-5-high":           "MODEL_PLACEHOLDER_M402",
+	"claude-opus-5-5-low":            "MODEL_PLACEHOLDER_M400",
+	"claude-opus-5-5-medium":         "MODEL_PLACEHOLDER_M401",
+	"claude-sonnet-5-5-high":         "MODEL_PLACEHOLDER_M405",
+	"claude-sonnet-5-5-low":          "MODEL_PLACEHOLDER_M403",
+	"claude-sonnet-5-5-medium":       "MODEL_PLACEHOLDER_M404",
+	"gemini-2.5-flash":               "MODEL_GOOGLE_GEMINI_2_5_FLASH",
+	"gemini-2.5-flash-lite":          "MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE",
+	"gemini-2.5-flash-thinking":      "MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING",
+	"gemini-3-flash":                 "MODEL_PLACEHOLDER_M18",
+	"gemini-3.1-flash-image":         "MODEL_PLACEHOLDER_M21",
+	"gemini-3.1-flash-lite":          "MODEL_PLACEHOLDER_M50",
+	"gemini-3.5-flash-lite":          "MODEL_PLACEHOLDER_M198",
+	"gemini-3.8-flash-tiered":        "MODEL_PLACEHOLDER_M322",
+	"gemini-4-carbon-high":           "MODEL_PLACEHOLDER_M427",
+	"gemini-4-carbon-medium":         "MODEL_PLACEHOLDER_M437",
+	"gemini-4-carbon-low":            "MODEL_PLACEHOLDER_M438",
+	"gemini-4-hydrogen-high":         "MODEL_PLACEHOLDER_M525",
+	"gemini-4-hydrogen-medium":       "MODEL_PLACEHOLDER_M526",
+	"gemini-4-hydrogen-low":          "MODEL_PLACEHOLDER_M527",
+	"gemini-4-hydrogen-xhigh":        "MODEL_PLACEHOLDER_M528",
+	"gemini-4-hydrogen-tiered-high":  "MODEL_PLACEHOLDER_M530",
+	"gemini-4-hydrogen-tiered-xhigh": "MODEL_PLACEHOLDER_M531",
+	"gemini-4-hydrogen-sonar":        "MODEL_PLACEHOLDER_M578",
+	"gemini-4-neon-high":             "MODEL_PLACEHOLDER_M532",
+	"gemini-4-neon-medium":           "MODEL_PLACEHOLDER_M533",
+	"gemini-4-neon-low":              "MODEL_PLACEHOLDER_M534",
+	"gemini-4-neon-xhigh":            "MODEL_PLACEHOLDER_M535",
+	"gemini-helium-high":             "MODEL_PLACEHOLDER_M556",
+	"gemini-helium-medium":           "MODEL_PLACEHOLDER_M557",
+	"gemini-helium-low":              "MODEL_PLACEHOLDER_M558",
+	"gemini-helium-xhigh":            "MODEL_PLACEHOLDER_M559",
+	"gemini-helium-tiered-high":      "MODEL_PLACEHOLDER_M561",
+	"gemini-helium-tiered-xhigh":     "MODEL_PLACEHOLDER_M562",
+	"gemini-nano-banana-3":           "MODEL_PLACEHOLDER_M470",
+	"gemini-pro-orchestrator":        "MODEL_PLACEHOLDER_M667",
+	"gemini-pro-orchestrator-neon":   "MODEL_PLACEHOLDER_M537",
+	"gemini-flash-worker-agy":        "MODEL_PLACEHOLDER_M669",
+	"tab_flash_lite_preview":         "MODEL_PLACEHOLDER_M19",
+	"tab_jump_flash_lite_preview":    "MODEL_PLACEHOLDER_M28",
+}
+
+// ModelEnumForModel 返回官方客户端对指定 wire 模型使用的 labels.model_enum；
+// 未知模型回退到默认占位值。
+func ModelEnumForModel(model string) string {
+	if enum, ok := wireModelEnums[strings.TrimSpace(model)]; ok {
+		return enum
+	}
+	return defaultModelEnum
+}
+
+// Labels 返回官方客户端主请求携带的 labels 字段（使用默认 model_enum）。
 func (m AgentRequestMeta) Labels() map[string]string {
+	return m.LabelsForModel("")
+}
+
+// LabelsForModel 返回官方客户端主请求携带的 labels 字段，model_enum 与实际 wire 模型一致。
+func (m AgentRequestMeta) LabelsForModel(model string) map[string]string {
 	return map[string]string{
 		"cascade_id":               m.ConversationID,
 		"last_step_index":          "0",
-		"model_enum":               defaultModelEnum,
+		"model_enum":               ModelEnumForModel(model),
 		"request_id":               m.TrajectoryID + "-0",
 		"root_cascade_id":          m.ConversationID,
 		"trajectory_id":            m.TrajectoryID,
@@ -276,7 +334,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// 5. 构建内部请求（官方客户端不发送 toolConfig）
 	innerRequest := GeminiRequest{
 		Contents:  contents,
-		Labels:    requestMeta.Labels(),
+		Labels:    requestMeta.LabelsForModel(targetModel),
 		SessionID: generateStableSessionID(sessionSeed),
 	}
 

@@ -119,3 +119,32 @@ func TestCleanGeminiRequest_PreservesOrderAndEscaping(t *testing.T) {
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(cleaned, &payload))
 }
+
+func TestWrapV1InternalRequest_ModelEnumMatchesModel(t *testing.T) {
+	svc := &AntigravityGatewayService{}
+	inner := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+
+	out, err := svc.wrapV1InternalRequest("p", "gemini-4-neon-high", inner)
+	require.NoError(t, err)
+	require.Equal(t, "MODEL_PLACEHOLDER_M532", gjson.GetBytes(out, "request.labels.model_enum").String())
+
+	out, err = svc.wrapV1InternalRequest("p", "gemini-4-carbon-medium", inner)
+	require.NoError(t, err)
+	require.Equal(t, "MODEL_PLACEHOLDER_M437", gjson.GetBytes(out, "request.labels.model_enum").String())
+}
+
+func TestWrapV1InternalRequest_SessionScopeAvoidsCrossAccountCollision(t *testing.T) {
+	svc := &AntigravityGatewayService{}
+	inner := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+
+	a1, err := svc.wrapV1InternalRequestWithScope("p", "gemini-4-hydrogen-tiered-high", inner, "antigravity-account:1")
+	require.NoError(t, err)
+	a2, err := svc.wrapV1InternalRequestWithScope("p", "gemini-4-hydrogen-tiered-high", inner, "antigravity-account:2")
+	require.NoError(t, err)
+	a1Again, err := svc.wrapV1InternalRequestWithScope("p", "gemini-4-hydrogen-tiered-high", inner, "antigravity-account:1")
+	require.NoError(t, err)
+
+	require.NotEqual(t, gjson.GetBytes(a1, "request.sessionId").String(), gjson.GetBytes(a2, "request.sessionId").String())
+	require.NotEqual(t, gjson.GetBytes(a1, "request.labels.cascade_id").String(), gjson.GetBytes(a2, "request.labels.cascade_id").String())
+	require.Equal(t, gjson.GetBytes(a1, "request.sessionId").String(), gjson.GetBytes(a1Again, "request.sessionId").String())
+}

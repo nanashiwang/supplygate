@@ -1,3 +1,8 @@
+## v0.0.92 更新说明
+
+- `labels.model_enum` 按实际 wire 模型映射官方目录枚举值（hydrogen/neon/carbon/helium/3.8-flash/Claude 等），不再固定为 `MODEL_PLACEHOLDER_M530`；未知模型回退默认值。
+- Gemini 兼容路径自动派生 `sessionId` 时在会话种子中混入账号维度，避免不同用户发送相同首句派生出相同会话标识；同一账号同一会话仍保持稳定。
+
 ## v0.0.91 更新说明
 
 - 对齐官方客户端 Gemini 兼容路径的 wire 模型名：`gemini-4-hydrogen` 高档位改为 `gemini-4-hydrogen-tiered-high`（`xhigh` 对应 `gemini-4-hydrogen-tiered-xhigh`），`low`/`medium` 仍使用非 tiered 档位名。
