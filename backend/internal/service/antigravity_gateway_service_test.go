@@ -1526,6 +1526,6 @@ func TestAntigravityGatewayService_WrapV1InternalRequest_OrderAndEscaping(t *tes
 	labelsIdx := strings.Index(raw, `,"labels":{`)
 	genIdx := strings.Index(raw, `,"generationConfig":{`)
 	require.True(t, toolsIdx > 0 && labelsIdx > toolsIdx && genIdx > labelsIdx)
-	require.Contains(t, raw, `"generationConfig":{"maxOutputTokens":262144},"sessionId":"-123"}`)
+	require.Contains(t, raw, `"generationConfig":{"maxOutputTokens":262144,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"HIGH"}},"sessionId":"-123"}`)
 	require.NotContains(t, raw, `\u003c`)
 }

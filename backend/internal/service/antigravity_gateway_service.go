@@ -25,6 +25,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -1385,53 +1386,6 @@ func extractTextFromSSEResponse(respBody []byte) string {
 	return strings.Join(texts, "")
 }
 
-// injectIdentityPatchToGeminiRequest 为 Gemini 格式请求注入身份提示词
-// 如果请求中已包含 "You are Antigravity" 则不重复注入
-func injectIdentityPatchToGeminiRequest(body []byte) ([]byte, error) {
-	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
-		return nil, fmt.Errorf("解析 Gemini 请求失败: %w", err)
-	}
-
-	// 检查现有 systemInstruction 是否已包含身份提示词
-	if sysInst, ok := request["systemInstruction"].(map[string]any); ok {
-		if parts, ok := sysInst["parts"].([]any); ok {
-			for _, part := range parts {
-				if partMap, ok := part.(map[string]any); ok {
-					if text, ok := partMap["text"].(string); ok {
-						if strings.Contains(text, "You are Antigravity") {
-							// 已包含身份提示词，直接返回原始请求
-							return body, nil
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// 获取默认身份提示词
-	identityPatch := antigravity.GetDefaultIdentityPatch()
-
-	// 构建新的 systemInstruction
-	newPart := map[string]any{"text": identityPatch}
-
-	if existing, ok := request["systemInstruction"].(map[string]any); ok {
-		// 已有 systemInstruction，在开头插入身份提示词
-		if parts, ok := existing["parts"].([]any); ok {
-			existing["parts"] = append([]any{newPart}, parts...)
-		} else {
-			existing["parts"] = []any{newPart}
-		}
-	} else {
-		// 没有 systemInstruction，创建新的
-		request["systemInstruction"] = map[string]any{
-			"parts": []any{newPart},
-		}
-	}
-
-	return antigravity.MarshalJSONNoEscape(request)
-}
-
 // wrapV1InternalRequest 包装请求为 v1internal 格式
 func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model string, originalBody []byte) ([]byte, error) {
 	var inner map[string]json.RawMessage
@@ -1440,7 +1394,12 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 	}
 
 	// 官方客户端 requestId 格式：agent/<会话UUID>/<毫秒时间戳>/<轨迹UUID>/<步骤号>
-	conversationID := antigravity.ConversationIDForSeed(gjson.GetBytes(originalBody, "sessionId").String())
+	// sessionId 缺失时用首条用户文本派生稳定会话标识，保证同一会话的 labels/sessionId 不变。
+	sessionSeed := strings.TrimSpace(gjson.GetBytes(originalBody, "sessionId").String())
+	if sessionSeed == "" {
+		sessionSeed = antigravity.FirstUserTextFromRawContents(json.RawMessage(gjson.GetBytes(originalBody, "contents").Raw))
+	}
+	conversationID := antigravity.ConversationIDForSeed(sessionSeed)
 	meta := antigravity.NewAgentRequestMeta(conversationID)
 	if _, exists := inner["labels"]; !exists {
 		labelsJSON, err := antigravity.MarshalJSONNoEscape(meta.Labels())
@@ -1448,6 +1407,18 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 			return nil, err
 		}
 		inner["labels"] = labelsJSON
+	}
+	// 官方客户端始终携带 sessionId；Gemini 透传请求缺少时按会话种子补齐。
+	if _, exists := inner["sessionId"]; !exists {
+		sessionIDJSON, err := antigravity.MarshalJSONNoEscape(antigravity.SessionIDForSeed(sessionSeed))
+		if err != nil {
+			return nil, err
+		}
+		inner["sessionId"] = sessionIDJSON
+	}
+	// 官方客户端对带 thinkingLevel 的模型始终发送 thinkingConfig；透传请求缺少时补全默认档位。
+	if err := applyGeminiGenerationDefaults(inner, model); err != nil {
+		return nil, err
 	}
 	// 官方客户端始终携带内置工具声明；Gemini 透传请求缺少 tools 时补上。
 	if _, exists := inner["tools"]; !exists {
@@ -2369,8 +2340,8 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		proxyURL = account.Proxy.URL()
 	}
 
-	// Antigravity 上游要求必须包含身份提示词，注入到请求中
-	injectedBody, err := injectIdentityPatchToGeminiRequest(body)
+	// Antigravity 上游要求必须包含身份提示词，并按官方客户端补齐 systemInstruction 与用户内容格式。
+	injectedBody, err := ensureGeminiRequestShape(body)
 	if err != nil {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Invalid request body")
 	}
@@ -4244,45 +4215,44 @@ func isImageGenerationModel(model string) bool {
 
 // cleanGeminiRequest 清理 Gemini 请求体中的 Schema
 func cleanGeminiRequest(body []byte) ([]byte, error) {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, err
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.Exists() || !tools.IsArray() {
+		return body, nil
 	}
 
+	// 只替换 tools 中需要清理的 parameters 原始值，避免整体 map 往返破坏字段顺序与 <、& 字面量。
+	updated := body
 	modified := false
-
-	// 1. 清理 Tools
-	if tools, ok := payload["tools"].([]any); ok && len(tools) > 0 {
-		for _, t := range tools {
-			toolMap, ok := t.(map[string]any)
-			if !ok {
+	for i, tool := range tools.Array() {
+		if !tool.IsObject() {
+			continue
+		}
+		for _, declarationsKey := range []string{"functionDeclarations", "function_declarations"} {
+			declarations := gjson.Get(tool.Raw, declarationsKey)
+			if !declarations.Exists() || !declarations.IsArray() {
 				continue
 			}
-
-			// function_declarations (snake_case) or functionDeclarations (camelCase)
-			var funcs []any
-			if f, ok := toolMap["functionDeclarations"].([]any); ok {
-				funcs = f
-			} else if f, ok := toolMap["function_declarations"].([]any); ok {
-				funcs = f
-			}
-
-			if len(funcs) == 0 {
-				continue
-			}
-
-			for _, f := range funcs {
-				funcMap, ok := f.(map[string]any)
-				if !ok {
+			for j, declaration := range declarations.Array() {
+				parameters := gjson.Get(declaration.Raw, "parameters")
+				if !parameters.Exists() || !parameters.IsObject() {
 					continue
 				}
-
-				if params, ok := funcMap["parameters"].(map[string]any); ok {
-					antigravity.DeepCleanUndefined(params)
-					cleaned := antigravity.CleanJSONSchema(params)
-					funcMap["parameters"] = cleaned
-					modified = true
+				var params map[string]any
+				if err := json.Unmarshal([]byte(parameters.Raw), &params); err != nil {
+					continue
 				}
+				antigravity.DeepCleanUndefined(params)
+				cleaned := antigravity.CleanJSONSchema(params)
+				cleanedRaw, err := antigravity.MarshalJSONNoEscape(cleaned)
+				if err != nil {
+					return nil, err
+				}
+				path := fmt.Sprintf("tools.%d.%s.%d.parameters", i, declarationsKey, j)
+				updated, err = sjson.SetRawBytes(updated, path, cleanedRaw)
+				if err != nil {
+					return nil, err
+				}
+				modified = true
 			}
 		}
 	}
@@ -4290,8 +4260,7 @@ func cleanGeminiRequest(body []byte) ([]byte, error) {
 	if !modified {
 		return body, nil
 	}
-
-	return json.Marshal(payload)
+	return updated, nil
 }
 
 // filterEmptyPartsFromGeminiRequest 过滤掉 parts 为空的消息

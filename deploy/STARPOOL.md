@@ -1,3 +1,10 @@
+## v0.0.90 更新说明
+
+- 对齐官方客户端 Gemini 兼容路径（`/v1beta/models`）：`systemInstruction` 始终带 `role: "user"`，用户文本包在 `<USER_REQUEST>` 中并在最后一条用户消息附加本地时间元数据，`contents` 字段顺序修正为 `role, parts`。
+- Gemini 透传请求缺少 `sessionId` 时按首条用户文本派生稳定会话标识补齐，同一会话的 `labels` 与 `sessionId` 保持一致。
+- 对带 `thinkingLevel` 的模型，Gemini 透传请求缺少 `thinkingConfig` 时按模型档位补全 `includeThoughts: true` 与 `thinkingLevel`。
+- 清理 Gemini 工具 schema 时只替换 `parameters` 原始值，避免整体重新序列化破坏字段顺序与 `<`、`&` 字面量。
+
 # 星池运营与对账手册
 
 ## v0.0.89 更新说明
