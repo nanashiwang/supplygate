@@ -1,5 +1,11 @@
 # 星池运营与对账手册
 
+## v0.0.85 更新说明
+
+- Antigravity 用户输入按官方客户端格式包在 `<USER_REQUEST>` 标签中，并在最后一条用户消息后附加当前本地时间元数据。
+- 新版 Gemini 模型（Gemini 3.5/3.8/4、Helium）的思考配置改用 `thinkingLevel`，输出上限提升到官方使用的 262144。
+- 主请求前按官方客户端发送一次 `checkpoint` 会话标题生成请求（`gemini-3.5-flash-lite`，`requestType=checkpoint`，同会话 `sessionId`），失败不影响主请求。
+
 ## v0.0.84 更新说明
 
 - Antigravity 默认 User-Agent 版本对齐抓包中的官方客户端：`antigravity/hub/2.39.0`，构建号 `cl=1038497264`。

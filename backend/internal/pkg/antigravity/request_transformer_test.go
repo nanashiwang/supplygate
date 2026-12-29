@@ -566,3 +566,65 @@ func TestTransformClaudeToGemini_LabelsAndFieldOrder(t *testing.T) {
 		last = idx
 	}
 }
+
+func TestBuildGenerationConfig_Gemini4UsesThinkingLevelAndMaxOutput(t *testing.T) {
+	req := &ClaudeRequest{
+		Model:    "gemini-4-hydrogen-tiered-high",
+		Thinking: &ThinkingConfig{Type: "enabled", BudgetTokens: 24576},
+	}
+	cfg := buildGenerationConfig(req)
+	require.NotNil(t, cfg.ThinkingConfig)
+	require.Equal(t, "HIGH", cfg.ThinkingConfig.ThinkingLevel)
+	require.Equal(t, 0, cfg.ThinkingConfig.ThinkingBudget)
+	require.Equal(t, 262144, cfg.MaxOutputTokens)
+
+	low := buildGenerationConfig(&ClaudeRequest{
+		Model:    "gemini-4-hydrogen-tiered-high",
+		Thinking: &ThinkingConfig{Type: "enabled", BudgetTokens: 1024},
+	})
+	require.Equal(t, "LOW", low.ThinkingConfig.ThinkingLevel)
+}
+
+func TestTransformClaudeToGemini_WrapsUserRequestAndMetadata(t *testing.T) {
+	claudeReq := &ClaudeRequest{
+		Model: "claude-3-5-sonnet-latest",
+		Messages: []ClaudeMessage{
+			{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"say hi"}]`)},
+		},
+	}
+	body, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "gemini-4-hydrogen-tiered-high", DefaultTransformOptions())
+	require.NoError(t, err)
+
+	var req V1InternalRequest
+	require.NoError(t, json.Unmarshal(body, &req))
+	require.Len(t, req.Request.Contents, 1)
+	text := req.Request.Contents[0].Parts[0].Text
+	require.Contains(t, text, "<USER_REQUEST>\nsay hi\n</USER_REQUEST>")
+	require.Contains(t, text, "<ADDITIONAL_METADATA>\nThe current local time is: ")
+	require.Contains(t, text, "\n</ADDITIONAL_METADATA>")
+	require.NotContains(t, req.RequestID, "checkpoint")
+}
+
+func TestNewCheckpointRequest_OfficialShape(t *testing.T) {
+	body, err := NewCheckpointRequest("project-1", "-6519614617997470589", "say hi")
+	require.NoError(t, err)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(body, &raw))
+	reqID, _ := raw["requestId"].(string)
+	require.Regexp(t, `^checkpoint/[0-9a-f-]{36}$`, reqID)
+	require.Equal(t, "checkpoint", raw["requestType"])
+	require.Equal(t, CheckpointModel, raw["model"])
+	require.Equal(t, "antigravity", raw["userAgent"])
+
+	rawStr := string(body)
+	order := []string{`"project"`, `"requestId"`, `"request"`, `"contents"`, `"systemInstruction"`, `"generationConfig"`, `"sessionId"`, `"model"`, `"userAgent"`, `"requestType"`}
+	last := -1
+	for _, key := range order {
+		idx := strings.Index(rawStr, key)
+		require.Greater(t, idx, last, "checkpoint 字段顺序不对: %s", key)
+		last = idx
+	}
+	require.Contains(t, rawStr, `"thinkingLevel":"LOW"`)
+	require.NotContains(t, rawStr, `"labels"`)
+}

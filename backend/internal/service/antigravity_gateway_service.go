@@ -140,6 +140,7 @@ type antigravityRetryLoopParams struct {
 	isStickySession bool   // 是否为粘性会话（用于账号切换时的缓存计费判断）
 	groupID         int64  // 用于模型级限流时清除粘性会话
 	sessionHash     string // 用于模型级限流时清除粘性会话
+	checkpointBody  []byte // 官方客户端主请求前的 checkpoint（标题生成）请求体
 }
 
 // antigravityRetryLoopResult 重试循环的结果
@@ -550,6 +551,61 @@ func (s *AntigravityGatewayService) handleSingleAccountRetryInPlace(
 }
 
 // antigravityRetryLoop 执行带 URL fallback 的重试循环
+// checkpointBodyFor 为会话生成一次官方 checkpoint 标题请求体；同一账号同一会话只生成一次。
+func (s *AntigravityGatewayService) checkpointBodyFor(account *Account, projectID, sessionID, userText string) []byte {
+	if !s.checkpointEnabled || account == nil || sessionID == "" || strings.TrimSpace(userText) == "" {
+		return nil
+	}
+	key := fmt.Sprintf("%d:%s", account.ID, sessionID)
+	now := time.Now()
+	s.checkpointMu.Lock()
+	if s.checkpointSent == nil {
+		s.checkpointSent = make(map[string]time.Time)
+	}
+	if sentAt, ok := s.checkpointSent[key]; ok && now.Sub(sentAt) < 30*time.Minute {
+		s.checkpointMu.Unlock()
+		return nil
+	}
+	s.checkpointSent[key] = now
+	if len(s.checkpointSent) > 2048 {
+		for k, v := range s.checkpointSent {
+			if now.Sub(v) >= 30*time.Minute {
+				delete(s.checkpointSent, k)
+			}
+		}
+	}
+	s.checkpointMu.Unlock()
+
+	body, err := antigravity.NewCheckpointRequest(projectID, sessionID, userText)
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
+// sendCheckpointRequest 异步发送 checkpoint 请求，失败不影响主请求。
+func (s *AntigravityGatewayService) sendCheckpointRequest(ctx context.Context, account *Account, proxyURL, accessToken, baseURL string, body []byte) {
+	if len(body) == 0 || baseURL == "" {
+		return
+	}
+	go func() {
+		reqCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		req, err := antigravity.NewAPIRequestWithURL(reqCtx, baseURL, "streamGenerateContent", accessToken, body)
+		if err != nil {
+			return
+		}
+		resp, err := doAntigravityRequest(s.httpUpstream, req, account, proxyURL)
+		if err != nil || resp == nil {
+			return
+		}
+		if resp.Body != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			_ = resp.Body.Close()
+		}
+	}()
+}
+
 func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopParams) (*antigravityRetryLoopResult, error) {
 	// 预检查：模型限流 + overages 启用 + 积分未耗尽 → 直接注入 AI Credits
 	overagesInjected := false
@@ -605,6 +661,10 @@ func (s *AntigravityGatewayService) antigravityRetryLoop(p antigravityRetryLoopP
 		return nil, errors.New("no antigravity forward base url configured")
 	}
 	availableURLs := []string{baseURL}
+
+	if len(p.checkpointBody) > 0 {
+		s.sendCheckpointRequest(p.ctx, p.account, p.proxyURL, p.accessToken, baseURL, p.checkpointBody)
+	}
 
 	var resp *http.Response
 	var usedBaseURL string
@@ -895,6 +955,10 @@ type AntigravityGatewayService struct {
 	cache             GatewayCache // 用于模型级限流时清除粘性会话绑定
 	schedulerSnapshot *SchedulerSnapshotService
 	internal500Cache  Internal500CounterCache // INTERNAL 500 渐进惩罚计数器
+
+	checkpointEnabled bool
+	checkpointMu      sync.Mutex
+	checkpointSent    map[string]time.Time
 }
 
 func NewAntigravityGatewayService(
@@ -916,6 +980,8 @@ func NewAntigravityGatewayService(
 		cache:             cache,
 		schedulerSnapshot: schedulerSnapshot,
 		internal500Cache:  internal500Cache,
+		checkpointEnabled: true,
+		checkpointSent:    make(map[string]time.Time),
 	}
 }
 
@@ -1492,6 +1558,9 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
 
+	// 官方客户端在主请求前发送 checkpoint 标题生成请求
+	checkpointBody := s.checkpointBodyFor(account, projectID, gjson.GetBytes(geminiBody, "request.sessionId").String(), antigravity.FirstClaudeUserText(claudeReq.Messages))
+
 	// Antigravity 上游只支持流式请求，统一使用 streamGenerateContent
 	// 如果客户端请求非流式，在响应处理阶段会收集完整流式响应后转换返回
 	action := "streamGenerateContent"
@@ -1514,6 +1583,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		isStickySession: isStickySession, // Forward 由上层判断粘性会话
 		groupID:         0,               // Forward 方法没有 groupID，由上层处理粘性会话清除
 		sessionHash:     "",              // Forward 方法没有 sessionHash，由上层处理粘性会话清除
+		checkpointBody:  checkpointBody,
 	})
 	if err != nil {
 		// 检查是否是账号切换信号，转换为 UpstreamFailoverError 让 Handler 切换账号
@@ -2248,6 +2318,13 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		return nil, s.writeGoogleError(c, http.StatusInternalServerError, "Failed to build upstream request")
 	}
 
+	// 官方客户端在主请求前发送 checkpoint 标题生成请求
+	var geminiReq struct {
+		Contents []antigravity.GeminiContent `json:"contents"`
+	}
+	_ = json.Unmarshal(body, &geminiReq)
+	checkpointBody := s.checkpointBodyFor(account, projectID, gjson.GetBytes(wrappedBody, "request.sessionId").String(), antigravity.FirstUserText(geminiReq.Contents))
+
 	// Antigravity 上游只支持流式请求，统一使用 streamGenerateContent
 	// 如果客户端请求非流式，在响应处理阶段会收集完整流式响应后返回
 	upstreamAction := "streamGenerateContent"
@@ -2270,6 +2347,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		isStickySession: isStickySession, // ForwardGemini 由上层判断粘性会话
 		groupID:         0,               // ForwardGemini 方法没有 groupID，由上层处理粘性会话清除
 		sessionHash:     "",              // ForwardGemini 方法没有 sessionHash，由上层处理粘性会话清除
+		checkpointBody:  checkpointBody,
 	})
 	if err != nil {
 		// 检查是否是账号切换信号，转换为 UpstreamFailoverError 让 Handler 切换账号

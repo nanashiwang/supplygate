@@ -101,6 +101,64 @@ func firstUserMessageText(contents []GeminiContent) string {
 	return ""
 }
 
+// FirstUserText 返回首条用户消息文本，供 checkpoint 等场景使用。
+func FirstUserText(contents []GeminiContent) string {
+	return firstUserMessageText(contents)
+}
+
+// FirstClaudeUserText 从 Claude 请求消息中提取首条用户文本。
+func FirstClaudeUserText(messages []ClaudeMessage) string {
+	for _, msg := range messages {
+		if msg.Role != "user" {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(msg.Content, &text); err == nil {
+			if strings.TrimSpace(text) != "" {
+				return text
+			}
+			continue
+		}
+		var blocks []ContentBlock
+		if err := json.Unmarshal(msg.Content, &blocks); err == nil {
+			for _, block := range blocks {
+				if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+					return block.Text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// wrapUserContents 对齐官方客户端：用户文本包在 <USER_REQUEST> 中，最后一条用户消息附加本地时间元数据。
+func wrapUserContents(contents []GeminiContent) []GeminiContent {
+	now := time.Now().Format(time.RFC3339)
+	lastUser := -1
+	lastPart := -1
+	for i := range contents {
+		if contents[i].Role != "user" {
+			continue
+		}
+		for j := range contents[i].Parts {
+			part := &contents[i].Parts[j]
+			if part.Text == "" || part.Thought || part.FunctionCall != nil || part.FunctionResponse != nil || part.InlineData != nil {
+				continue
+			}
+			if !strings.HasPrefix(strings.TrimSpace(part.Text), "<USER_REQUEST>") {
+				part.Text = "<USER_REQUEST>\n" + part.Text + "\n</USER_REQUEST>"
+			}
+			lastUser = i
+			lastPart = j
+		}
+	}
+	if lastUser >= 0 && lastPart >= 0 {
+		part := &contents[lastUser].Parts[lastPart]
+		part.Text += "\n<ADDITIONAL_METADATA>\nThe current local time is: " + now + ".\n</ADDITIONAL_METADATA>"
+	}
+	return contents
+}
+
 type TransformOptions struct {
 	EnableIdentityPatch bool
 	// IdentityPatch 可选：自定义注入到 systemInstruction 开头的身份防护提示词；
@@ -202,6 +260,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		sessionSeed = strings.TrimSpace(claudeReq.Metadata.UserID)
 	}
 
+	// 官方客户端把用户输入包在 <USER_REQUEST> 标签中，并在最后一条用户消息后附加当前时间元数据。
+	contents = wrapUserContents(contents)
+
 	requestMeta := NewAgentRequestMeta(ConversationIDForSeed(sessionSeed))
 
 	// 5. 构建内部请求（官方客户端不发送 toolConfig）
@@ -238,7 +299,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 const antigravityIdentity = `<identity>
 You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.
 You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.
-The USER will send you requests, which you must always prioritize addressing. Along with each USER request, we will attach additional metadata about their current state, such as what files they have open and where their cursor is.
+The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags. Along with each USER request, we will attach additional metadata about their current state, such as what files they have open and where their cursor is.
 This information may or may not be relevant to the coding task, it is up for you to decide.
 </identity>
 <communication_style>
@@ -627,18 +688,56 @@ func parseToolResultContent(content json.RawMessage, isError bool) string {
 	return string(content)
 }
 
+// usesThinkingLevel 判断模型是否使用官方客户端的 thinkingLevel 字段。
+func usesThinkingLevel(model string) bool {
+	lower := strings.ToLower(model)
+	return strings.HasPrefix(lower, "gemini-3.5") ||
+		strings.HasPrefix(lower, "gemini-3.8") ||
+		strings.HasPrefix(lower, "gemini-4") ||
+		strings.HasPrefix(lower, "gemini-helium")
+}
+
+// thinkingLevelForBudget 将 Claude thinking 预算映射为官方 thinkingLevel。
+func thinkingLevelForBudget(thinkingType string, budget int) string {
+	if thinkingType == "adaptive" {
+		return "HIGH"
+	}
+	switch {
+	case budget <= 0:
+		return "HIGH"
+	case budget >= ClaudeAdaptiveHighThinkingBudgetTokens:
+		return "HIGH"
+	case budget >= 8192:
+		return "MEDIUM"
+	default:
+		return "LOW"
+	}
+}
+
 // buildGenerationConfig 构建 generationConfig
 const (
 	defaultMaxOutputTokens    = 64000
 	maxOutputTokensUpperBound = 65000
 	maxOutputTokensClaude     = 64000
+	maxOutputTokensGemini4    = 262144
 )
 
 func maxOutputTokensLimit(model string) int {
-	if strings.HasPrefix(model, "claude-") {
+	lower := strings.ToLower(model)
+	if strings.HasPrefix(lower, "claude-") {
 		return maxOutputTokensClaude
 	}
+	if strings.HasPrefix(lower, "gemini-4") || strings.HasPrefix(lower, "gemini-helium") || strings.HasPrefix(lower, "gemini-3.8") {
+		return maxOutputTokensGemini4
+	}
 	return maxOutputTokensUpperBound
+}
+
+func defaultMaxOutputTokensFor(model string) int {
+	if maxOutputTokensLimit(model) > defaultMaxOutputTokens {
+		return maxOutputTokensLimit(model)
+	}
+	return defaultMaxOutputTokens
 }
 
 // isAntigravityOpusHighTierModel 判断是否为高阶 Opus 模型（4.6+），
@@ -652,7 +751,7 @@ func isAntigravityOpusHighTierModel(model string) bool {
 func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 	maxLimit := maxOutputTokensLimit(req.Model)
 	config := &GeminiGenerationConfig{
-		MaxOutputTokens: defaultMaxOutputTokens, // 默认最大输出
+		MaxOutputTokens: defaultMaxOutputTokensFor(req.Model), // 默认最大输出
 	}
 
 	// 如果请求中指定了 MaxTokens，使用请求值
@@ -690,7 +789,11 @@ func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 				config.MaxOutputTokens = adjusted
 			}
 		}
-		config.ThinkingConfig.ThinkingBudget = budget
+		if usesThinkingLevel(req.Model) {
+			config.ThinkingConfig.ThinkingLevel = thinkingLevelForBudget(req.Thinking.Type, budget)
+		} else {
+			config.ThinkingConfig.ThinkingBudget = budget
+		}
 	}
 
 	if config.MaxOutputTokens > maxLimit {
