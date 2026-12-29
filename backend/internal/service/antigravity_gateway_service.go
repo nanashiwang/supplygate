@@ -1101,14 +1101,24 @@ func antigravityHubModel(model, level string) string {
 	default:
 		return model
 	}
+	// 官方客户端对 gemini-4-hydrogen 的高档位使用 tiered 上游 ID。
+	base := model
+	if model == "gemini-4-hydrogen" {
+		base = "gemini-4-hydrogen-tiered"
+	}
 	level = strings.ToLower(strings.TrimSpace(level))
 	switch level {
-	case "low", "medium", "high":
+	case "low", "medium":
 		return model + "-" + level
+	case "high":
+		return base + "-high"
 	case "xhigh", "extra_high":
 		if model != "gemini-4-carbon" {
-			return model + "-xhigh"
+			return base + "-xhigh"
 		}
+	}
+	if model == "gemini-4-hydrogen" {
+		return base + "-" + defaultLevel
 	}
 	return model + "-" + defaultLevel
 }

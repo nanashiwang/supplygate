@@ -1,3 +1,7 @@
+## v0.0.91 更新说明
+
+- 对齐官方客户端 Gemini 兼容路径的 wire 模型名：`gemini-4-hydrogen` 高档位改为 `gemini-4-hydrogen-tiered-high`（`xhigh` 对应 `gemini-4-hydrogen-tiered-xhigh`），`low`/`medium` 仍使用非 tiered 档位名。
+
 ## v0.0.90 更新说明
 
 - 对齐官方客户端 Gemini 兼容路径（`/v1beta/models`）：`systemInstruction` 始终带 `role: "user"`，用户文本包在 `<USER_REQUEST>` 中并在最后一条用户消息附加本地时间元数据，`contents` 字段顺序修正为 `role, parts`。

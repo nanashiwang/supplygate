@@ -23,7 +23,9 @@ func TestAntigravityGemini4Hub(t *testing.T) {
 		stream                 bool
 	}{
 		{"gemini-4-neon", "", "gemini-4-neon-high", true},
-		{"gemini-4-hydrogen", "", "gemini-4-hydrogen-high", false},
+		{"gemini-4-hydrogen", "", "gemini-4-hydrogen-tiered-high", false},
+		{"gemini-4-hydrogen", "LOW", "gemini-4-hydrogen-low", false},
+		{"gemini-4-hydrogen", "XHIGH", "gemini-4-hydrogen-tiered-xhigh", false},
 		{"gemini-4-carbon", "", "gemini-4-carbon-medium", false},
 		{"gemini-4-carbon", "LOW", "gemini-4-carbon-low", true},
 		{"gemini-4-neon", "XHIGH", "gemini-4-neon-xhigh", false},
@@ -68,6 +70,8 @@ func TestAntigravityGemini4Hub(t *testing.T) {
 		})
 	}
 	require.Equal(t, "gemini-3.8-flash-tiered", antigravityHubModel("gemini-3.8-flash", ""))
+	require.Equal(t, "gemini-4-hydrogen-tiered-high", antigravityHubModel("gemini-4-hydrogen", "HIGH"))
+	require.Equal(t, "gemini-4-hydrogen-low", antigravityHubModel("gemini-4-hydrogen", "LOW"))
 	require.Equal(t, "gemini-3.8-flash-tiered", antigravityHubModel("gemini-3.8-flash", "LOW"))
 	require.Equal(t, "gemini-helium-medium", antigravityHubModel("gemini-helium", "MEDIUM"))
 }
