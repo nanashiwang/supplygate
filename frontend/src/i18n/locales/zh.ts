@@ -851,7 +851,7 @@ export default {
     liveAccounts: '实时在线',
     modelTrend: '模型用量分布',
     vendorTrend: '厂商用量分布',
-    hint: '近 14 天模拟用量 · 点击柱形查看当天详情',
+    hint: '近 14 天用量 · 点击柱形查看当天详情',
     measure: '用量指标',
     groupBy: '分组方式',
     model: '按模型',
