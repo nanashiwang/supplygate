@@ -1,3 +1,13 @@
+## v0.0.103 更新说明
+
+- 对齐官方 Codex CLI 0.180.0：订阅账号默认 User-Agent、`version` 请求头、账号探测版本与 OAuth token 换取/刷新 UA 统一为 `codex_cli_rs/0.180.0`；普通 `/responses` 与 WS 请求补齐 `version` 头；非官方客户端 UA 在非透传 OAuth 路径也兜底为官方 UA，`originator` 缺省为 `codex_cli_rs`（保留官方客户端自带值，不再回退 `opencode`）。
+- 防降智推理优化：模型名后缀（`-none/-low/-medium/-high/-xhigh`）在未显式指定时回写为 `reasoning.effort` 并补 `reasoning.summary: auto`；OAuth 请求默认 `include: ["reasoning.encrypted_content"]`；多轮 input 中带 `encrypted_content` 的 reasoning item 予以保留（仅移除 `rs_*` id），裸引用仍丢弃。
+- 空 `instructions` 改为填充内置官方 Codex 提示词，不再使用通用一句话提示词。
+- `session_id`/`conversation_id` 隔离值由 16 位十六进制改为确定性 UUID，与官方客户端格式一致。
+- 原生 `/responses` OAuth 请求缺少 `prompt_cache_key` 时按模型、工具、系统提示与首条用户消息派生稳定缓存键，并用于会话隔离。
+- 订阅账号绑定代理但代理缺失/非 active 时改为快速失败，不再静默直连导致出口 IP 漂移；HTTP 与 WS 路径统一接入账号 TLS 指纹模板。
+- 新增 OpenAI 订阅账号请求节奏与异常熔断（`gateway.openai_pacing`，默认 500ms 抖动间隔、并发 4、RPM 60、日上限 3000；账号 Extra 可用 `openai_*` 覆盖），403/429 命中验证码、异常流量或 HTML 挑战页时按 15 分钟 → 1 小时 → 6 小时 → 24 小时阶梯临时停用。
+
 ## v0.0.98 更新说明
 
 - 新增 Antigravity 低频元数据心跳：在后台按账号指纹种子将活跃账号分散到 6 小时周期内，低频调用官方客户端的 `loadCodeAssist` 与 `fetchAvailableModels`，复用账号代理、User-Agent 与 TLS 指纹，降低“只调用生成接口”的特征；单次调用 20 秒超时，失败按完整周期重试，不在启动时集中请求。

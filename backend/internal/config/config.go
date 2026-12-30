@@ -705,6 +705,9 @@ type GatewayConfig struct {
 	// AntigravityPacing: Antigravity 账号请求节奏（拟人化间隔 / 并发 / RPM / 日请求上限）与异常熔断配置
 	AntigravityPacing AntigravityPacingConfig `mapstructure:"antigravity_pacing"`
 
+	// OpenAIPacing: OpenAI 订阅账号请求节奏与异常熔断配置
+	OpenAIPacing OpenAIPacingConfig `mapstructure:"openai_pacing"`
+
 	// Scheduling: 账号调度相关配置
 	Scheduling GatewaySchedulingConfig `mapstructure:"scheduling"`
 
@@ -741,6 +744,18 @@ type AntigravityPacingConfig struct {
 	MaxDailyRequests int `mapstructure:"max_daily_requests"`
 	// MaxWaitMs: 因节奏限制等待的最长时间（毫秒），超过后切换账号
 	MaxWaitMs int `mapstructure:"max_wait_ms"`
+}
+
+// OpenAIPacingConfig OpenAI 订阅账号请求节奏与异常熔断配置。
+// 账号 Extra 中的 openai_* 字段可覆盖全局默认值（见 openai_pacing.go）。
+type OpenAIPacingConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	MinIntervalMs    int  `mapstructure:"min_interval_ms"`
+	JitterPercent    int  `mapstructure:"jitter_percent"`
+	MaxConcurrent    int  `mapstructure:"max_concurrent"`
+	MaxRPM           int  `mapstructure:"max_rpm"`
+	MaxDailyRequests int  `mapstructure:"max_daily_requests"`
+	MaxWaitMs        int  `mapstructure:"max_wait_ms"`
 }
 
 // UserMessageQueueConfig 用户消息串行队列配置
@@ -1759,6 +1774,13 @@ func setDefaults() {
 	viper.SetDefault("gateway.antigravity_pacing.max_rpm", 30)
 	viper.SetDefault("gateway.antigravity_pacing.max_daily_requests", 1500)
 	viper.SetDefault("gateway.antigravity_pacing.max_wait_ms", 10000)
+	viper.SetDefault("gateway.openai_pacing.enabled", true)
+	viper.SetDefault("gateway.openai_pacing.min_interval_ms", 500)
+	viper.SetDefault("gateway.openai_pacing.jitter_percent", 40)
+	viper.SetDefault("gateway.openai_pacing.max_concurrent", 4)
+	viper.SetDefault("gateway.openai_pacing.max_rpm", 60)
+	viper.SetDefault("gateway.openai_pacing.max_daily_requests", 3000)
+	viper.SetDefault("gateway.openai_pacing.max_wait_ms", 10000)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	openaiwsv2 "github.com/Wei-Shaw/sub2api/internal/service/openai_ws_v2"
 	coderws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -48,6 +49,12 @@ type openAIWSTransportMetricsDialer interface {
 	SnapshotTransportMetrics() OpenAIWSTransportMetricsSnapshot
 }
 
+// openAIWSTLSDialer 为支持 TLS 指纹伪装的 WS 拨号器可选接口。
+// 未实现该接口的拨号器（例如测试替身）会回退到普通 Dial。
+type openAIWSTLSDialer interface {
+	DialWithTLS(ctx context.Context, wsURL string, headers http.Header, proxyURL string, profile *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error)
+}
+
 func newDefaultOpenAIWSClientDialer() openAIWSClientDialer {
 	return &coderOpenAIWSClientDialer{
 		proxyClients: make(map[string]*openAIWSProxyClientEntry),
@@ -72,11 +79,6 @@ func (d *coderOpenAIWSClientDialer) Dial(
 	headers http.Header,
 	proxyURL string,
 ) (openAIWSClientConn, int, http.Header, error) {
-	targetURL := strings.TrimSpace(wsURL)
-	if targetURL == "" {
-		return nil, 0, nil, errors.New("ws url is empty")
-	}
-
 	opts := &coderws.DialOptions{
 		HTTPHeader:      cloneHeader(headers),
 		CompressionMode: coderws.CompressionContextTakeover,
@@ -87,6 +89,36 @@ func (d *coderOpenAIWSClientDialer) Dial(
 			return nil, 0, nil, err
 		}
 		opts.HTTPClient = proxyClient
+	}
+	return d.dialWithOptions(ctx, wsURL, opts)
+}
+
+func (d *coderOpenAIWSClientDialer) DialWithTLS(
+	ctx context.Context,
+	wsURL string,
+	headers http.Header,
+	proxyURL string,
+	profile *tlsfingerprint.Profile,
+) (openAIWSClientConn, int, http.Header, error) {
+	if profile == nil {
+		return d.Dial(ctx, wsURL, headers, proxyURL)
+	}
+	client, err := d.tlsHTTPClient(proxyURL, profile)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	opts := &coderws.DialOptions{
+		HTTPHeader:      cloneHeader(headers),
+		CompressionMode: coderws.CompressionContextTakeover,
+		HTTPClient:      client,
+	}
+	return d.dialWithOptions(ctx, wsURL, opts)
+}
+
+func (d *coderOpenAIWSClientDialer) dialWithOptions(ctx context.Context, wsURL string, opts *coderws.DialOptions) (openAIWSClientConn, int, http.Header, error) {
+	targetURL := strings.TrimSpace(wsURL)
+	if targetURL == "" {
+		return nil, 0, nil, errors.New("ws url is empty")
 	}
 
 	conn, resp, err := coderws.Dial(ctx, targetURL, opts)
@@ -309,4 +341,63 @@ func (c *coderOpenAIWSClientConn) Close() error {
 	_ = c.conn.Close(coderws.StatusNormalClosure, "")
 	_ = c.conn.CloseNow()
 	return nil
+}
+
+// tlsHTTPClient 返回按代理与 TLS Profile 缓存的 HTTP 客户端（仅用于 WS 握手）。
+func (d *coderOpenAIWSClientDialer) tlsHTTPClient(proxyURL string, profile *tlsfingerprint.Profile) (*http.Client, error) {
+	normalizedProxy := strings.TrimSpace(proxyURL)
+	profileKey := profile.CacheKey()
+	cacheKey := "tls|" + normalizedProxy + "|" + profileKey
+	now := time.Now().UnixNano()
+
+	d.proxyMu.Lock()
+	defer d.proxyMu.Unlock()
+	if entry, ok := d.proxyClients[cacheKey]; ok && entry != nil && entry.client != nil {
+		entry.lastUsedUnixNano = now
+		d.proxyHits.Add(1)
+		return entry.client, nil
+	}
+	d.cleanupProxyClientsLocked(now)
+	client, err := buildOpenAIWSTLSHTTPClient(normalizedProxy, profile)
+	if err != nil {
+		return nil, err
+	}
+	d.proxyClients[cacheKey] = &openAIWSProxyClientEntry{
+		client:           client,
+		lastUsedUnixNano: now,
+	}
+	d.ensureProxyClientCapacityLocked()
+	d.proxyMisses.Add(1)
+	return client, nil
+}
+
+func buildOpenAIWSTLSHTTPClient(proxyURL string, profile *tlsfingerprint.Profile) (*http.Client, error) {
+	p := tlsfingerprint.HTTP1OnlyProfile(profile)
+	transport := &http.Transport{
+		MaxIdleConns:        openAIWSProxyTransportMaxIdleConns,
+		MaxIdleConnsPerHost: openAIWSProxyTransportMaxIdleConnsPerHost,
+		IdleConnTimeout:     openAIWSProxyTransportIdleConnTimeout,
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   false,
+	}
+	if strings.TrimSpace(proxyURL) == "" {
+		dialer := tlsfingerprint.NewDialer(p, nil)
+		transport.DialTLSContext = dialer.DialTLSContext
+		return &http.Client{Transport: transport}, nil
+	}
+	parsedProxyURL, err := url.Parse(proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proxy url: %w", err)
+	}
+	switch strings.ToLower(parsedProxyURL.Scheme) {
+	case "socks5", "socks5h":
+		dialer := tlsfingerprint.NewSOCKS5ProxyDialer(p, parsedProxyURL)
+		transport.DialTLSContext = dialer.DialTLSContext
+	case "http", "https":
+		dialer := tlsfingerprint.NewHTTPProxyDialer(p, parsedProxyURL)
+		transport.DialTLSContext = dialer.DialTLSContext
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme for ws tls fingerprint: %s", parsedProxyURL.Scheme)
+	}
+	return &http.Client{Transport: transport}, nil
 }

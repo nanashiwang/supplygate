@@ -24,9 +24,9 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
-	"github.com/cespare/xxhash/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -40,7 +40,7 @@ const (
 	// OpenAI Platform API for API Key accounts (fallback)
 	openaiPlatformAPIURL   = "https://api.openai.com/v1/responses"
 	openaiStickySessionTTL = time.Hour // 粘性会话TTL
-	codexCLIUserAgent      = "codex_cli_rs/0.125.0"
+	codexCLIUserAgent      = "codex_cli_rs/0.180.0"
 	// codex_cli_only 拒绝时单个请求头日志长度上限（字符）
 	codexCLIOnlyHeaderValueMaxBytes = 256
 
@@ -54,7 +54,7 @@ const (
 	openAIWSRetryBackoffMaxDefault     = 2 * time.Second
 	openAIWSRetryJitterRatioDefault    = 0.2
 	openAICompactSessionSeedKey        = "openai_compact_session_seed"
-	codexCLIVersion                    = "0.125.0"
+	codexCLIVersion                    = "0.180.0"
 	// Codex 限额快照仅用于后台展示/诊断，不需要每个成功请求都立即落库。
 	openAICodexSnapshotPersistMinInterval = 30 * time.Second
 )
@@ -337,6 +337,9 @@ type OpenAIGatewayService struct {
 	supplierRepo          SupplierRepository
 	balanceNotifyService  *BalanceNotifyService
 	settingService        *SettingService
+	tlsFPProfileService   *TLSFingerprintProfileService
+	pacingCache           AntigravityPacingCache
+	pacingGate            antigravityPacingGate
 
 	openaiWSPoolOnce              sync.Once
 	openaiWSStateStoreOnce        sync.Once
@@ -378,6 +381,8 @@ func NewOpenAIGatewayService(
 	channelService *ChannelService,
 	balanceNotifyService *BalanceNotifyService,
 	settingService *SettingService,
+	tlsFPProfileService *TLSFingerprintProfileService,
+	pacingCache AntigravityPacingCache,
 	optionalSupplierRepo ...SupplierRepository,
 ) *OpenAIGatewayService {
 	var supplierRepo SupplierRepository
@@ -415,11 +420,21 @@ func NewOpenAIGatewayService(
 		supplierRepo:          supplierRepo,
 		balanceNotifyService:  balanceNotifyService,
 		settingService:        settingService,
+		tlsFPProfileService:   tlsFPProfileService,
+		pacingCache:           pacingCache,
 		responseHeaderFilter:  compileResponseHeaderFilter(cfg),
 		codexSnapshotThrottle: newAccountWriteThrottle(openAICodexSnapshotPersistMinInterval),
 	}
 	svc.logOpenAIWSModeBootstrap()
 	return svc
+}
+
+// resolveOpenAITLSProfile 解析账号的 TLS 指纹模板；未配置时返回 nil（走默认传输）。
+func (s *OpenAIGatewayService) resolveOpenAITLSProfile(account *Account) *tlsfingerprint.Profile {
+	if s == nil || s.tlsFPProfileService == nil {
+		return nil
+	}
+	return s.tlsFPProfileService.ResolveTLSProfile(account)
 }
 
 // ResolveChannelMapping 解析渠道级模型映射（代理到 ChannelService）
@@ -914,10 +929,26 @@ func isolateOpenAISessionID(apiKeyID int64, raw string) string {
 	if raw == "" {
 		return ""
 	}
-	h := xxhash.New()
-	_, _ = fmt.Fprintf(h, "k%d:", apiKeyID)
-	_, _ = h.WriteString(raw)
-	return fmt.Sprintf("%016x", h.Sum64())
+	// 官方 Codex 的 session_id / conversation_id 为 UUID 形式，这里输出确定性的
+	// UUID，既保证跨用户隔离，又避免十六进制短串这种非官方指纹。
+	return generateSessionUUID(fmt.Sprintf("k%d:%s", apiKeyID, raw))
+}
+
+// ErrOpenAIProxyUnavailable 表示 OpenAI 账号已绑定代理但代理不可用。
+// 此时必须失败而不是静默直连，避免出口 IP 漂移到服务器 IP 触发风控/降智。
+var ErrOpenAIProxyUnavailable = errors.New("openai account proxy is bound but unavailable")
+
+// OpenAIProxyURL 返回账号应使用的代理 URL。
+// 未绑定代理时返回空字符串（直连）；已绑定但代理缺失、ID 不一致或非 active 时返回错误。
+func OpenAIProxyURL(account *Account) (string, error) {
+	if account == nil || account.ProxyID == nil || *account.ProxyID <= 0 {
+		return "", nil
+	}
+	proxy := account.Proxy
+	if proxy == nil || proxy.ID != *account.ProxyID || !proxy.IsActive() {
+		return "", ErrOpenAIProxyUnavailable
+	}
+	return proxy.URL(), nil
 }
 
 func logCodexCLIOnlyDetection(ctx context.Context, c *gin.Context, account *Account, apiKeyID int64, result CodexClientRestrictionDetectionResult, body []byte) {
@@ -1229,13 +1260,22 @@ func (s *OpenAIGatewayService) GenerateSessionHashWithFallback(c *gin.Context, b
 func resolveOpenAIUpstreamOriginator(c *gin.Context, isOfficialClient bool) string {
 	if c != nil {
 		if originator := strings.TrimSpace(c.GetHeader("originator")); originator != "" {
-			return originator
+			if isOfficialClient || isOpenAIOfficialOriginator(originator) {
+				return originator
+			}
 		}
 	}
-	if isOfficialClient {
-		return "codex_cli_rs"
+	// OAuth 订阅账号只向上游呈现官方 Codex originator，避免 opencode 等
+	// 第三方客户端标识触发降智或风控。
+	return "codex_cli_rs"
+}
+
+func isOpenAIOfficialOriginator(originator string) bool {
+	lower := strings.ToLower(strings.TrimSpace(originator))
+	if lower == "" {
+		return false
 	}
-	return "opencode"
+	return strings.Contains(lower, "codex")
 }
 
 // BindStickySession sets session -> account binding with standard TTL.
@@ -2009,6 +2049,26 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
 	}
 
+	pacingRelease, pacingErr := s.acquireOpenAIPacing(ctx, account)
+	if pacingErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			Platform:           account.Platform,
+			AccountID:          account.ID,
+			AccountName:        account.Name,
+			UpstreamStatusCode: 0,
+			Kind:               "pacing_limit",
+			Message:            pacingErr.Error(),
+		})
+		return nil, &UpstreamFailoverError{
+			StatusCode:   http.StatusTooManyRequests,
+			ResponseBody: []byte(`{"error":{"type":"rate_limit_error","message":"openai account request pacing limit reached"}}`),
+		}
+	}
+	defer pacingRelease()
+
 	originalBody := body
 	reqModel, reqStream, promptCacheKey := extractOpenAIRequestMetaFromBody(body)
 	originalModel := reqModel
@@ -2238,6 +2298,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// 上游可识别的 Codex/GPT 系列。API Key 账号则应保留原始/映射后的模型名，
 	// 以兼容自定义 base_url 的 OpenAI-compatible 上游。
 	if model, ok := reqBody["model"].(string); ok {
+		if account.Type == AccountTypeOAuth && !isCompactRequest && !compactMapped && applyCodexOAuthReasoningDefaults(reqBody, model) {
+			bodyModified = true
+			disablePatch()
+		}
 		if !compactMapped {
 			upstreamModel = normalizeOpenAIModelForUpstream(account, model)
 			if upstreamModel != "" && upstreamModel != model {
@@ -2292,6 +2356,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey
+		}
+		if promptCacheKey == "" && !isCompactRequest && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+			if seedBytes, marshalErr := json.Marshal(reqBody); marshalErr == nil {
+				if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(seedBytes)); derived != "" {
+					promptCacheKey = derived
+					reqBody["prompt_cache_key"] = derived
+					bodyModified = true
+					disablePatch()
+				}
+			}
 		}
 	}
 
@@ -2690,15 +2764,15 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, err
 		}
 
-		// Get proxy URL
-		proxyURL := ""
-		if account.ProxyID != nil && account.Proxy != nil {
-			proxyURL = account.Proxy.URL()
+		// Get proxy URL（绑定代理但不可用时快速失败，避免直连导致出口 IP 漂移）
+		proxyURL, proxyErr := OpenAIProxyURL(account)
+		if proxyErr != nil {
+			return nil, proxyErr
 		}
 
 		// Send request
 		upstreamStart := time.Now()
-		resp, err := s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+		resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.resolveOpenAITLSProfile(account))
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 		if err != nil {
 			// Ensure the client receives an error response (handlers assume Forward writes on non-failover errors).
@@ -2727,6 +2801,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
+			if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, respBody); anomaly {
+				s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+			}
 			upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 			upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 			upstreamCode := extractUpstreamErrorCode(respBody)
@@ -2773,6 +2850,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return s.handleErrorResponse(ctx, resp, c, account, body)
 		}
 		defer func() { _ = resp.Body.Close() }()
+		s.resetOpenAIAnomaly(ctx, account.ID)
 
 		// Handle normal response
 		var usage *OpenAIUsage
@@ -2980,9 +3058,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		return nil, err
 	}
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, proxyErr := OpenAIProxyURL(account)
+	if proxyErr != nil {
+		return nil, proxyErr
 	}
 
 	setOpsUpstreamRequestBody(c, body)
@@ -2991,7 +3069,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	}
 
 	upstreamStart := time.Now()
-	resp, err := s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+	resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.resolveOpenAITLSProfile(account))
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 	if err != nil {
 		safeErr := sanitizeUpstreamErrorMessage(err.Error())
@@ -3023,6 +3101,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 		return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, body)
 	}
+	s.resetOpenAIAnomaly(ctx, account.ID)
 
 	var usage *OpenAIUsage
 	var firstTokenMs *int
@@ -3167,11 +3246,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		// 先保存客户端原始值，再做 compact 补充，避免后续统一隔离时读到已处理的值。
 		clientSessionID := strings.TrimSpace(req.Header.Get("session_id"))
 		clientConversationID := strings.TrimSpace(req.Header.Get("conversation_id"))
+		if req.Header.Get("version") == "" {
+			req.Header.Set("version", codexCLIVersion)
+		}
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
-			if req.Header.Get("version") == "" {
-				req.Header.Set("version", codexCLIVersion)
-			}
 			if clientSessionID == "" {
 				clientSessionID = resolveOpenAICompactSessionID(c)
 			}
@@ -3236,6 +3315,9 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	requestBody []byte,
 ) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, body); anomaly {
+		s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+	}
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -3279,6 +3361,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	requestBody []byte,
 ) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, body); anomaly {
+		s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+	}
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -3889,11 +3974,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 			req.Header.Set("originator", resolveOpenAIUpstreamOriginator(c, isCodexCLI))
 		}
 		apiKeyID := getAPIKeyIDFromContext(c)
+		if req.Header.Get("version") == "" {
+			req.Header.Set("version", codexCLIVersion)
+		}
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
-			if req.Header.Get("version") == "" {
-				req.Header.Set("version", codexCLIVersion)
-			}
 			compactSession := resolveOpenAICompactSessionID(c)
 			req.Header.Set("session_id", isolateOpenAISessionID(apiKeyID, compactSession))
 		} else {
@@ -3917,6 +4002,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	// 若开启 ForceCodexCLI，则强制将上游 User-Agent 伪装为 Codex CLI。
 	// 用于网关未透传/改写 User-Agent 时，仍能命中 Codex 侧识别逻辑。
 	if s.cfg != nil && s.cfg.Gateway.ForceCodexCLI {
+		req.Header.Set("user-agent", codexCLIUserAgent)
+	}
+	// OAuth 订阅账号：对非 Codex 官方 UA 统一兜底为官方 Codex UA，
+	// 与透传/WS 路径保持一致，避免第三方客户端 UA 触发降智或风控。
+	if account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(req.Header.Get("user-agent")) {
 		req.Header.Set("user-agent", codexCLIUserAgent)
 	}
 

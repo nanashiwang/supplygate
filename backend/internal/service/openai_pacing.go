@@ -1,0 +1,268 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+)
+
+// OpenAI 订阅账号请求节奏与异常熔断。
+//
+// 与 Antigravity 的节奏控制共用跨实例缓存与进程内并发闸门，但使用独立的
+// 配置项与账号 Extra 覆盖键（openai_*），避免两套平台的默认值互相影响。
+// 账号 ID 全局唯一，因此缓存 key 不会与 Antigravity 账号冲突。
+
+const (
+	openAIPacingEnabledExtraKey     = "openai_pacing_enabled"
+	openAIPacingMinIntervalExtraKey = "openai_min_interval_ms"
+	openAIPacingJitterExtraKey      = "openai_jitter_percent"
+	openAIPacingMaxConcurrentKey    = "openai_max_concurrent"
+	openAIPacingMaxRPMExtraKey      = "openai_max_rpm"
+	openAIPacingMaxDailyExtraKey    = "openai_max_daily_requests"
+	openAIPacingMaxWaitExtraKey     = "openai_max_wait_ms"
+	openAIDefaultPacingMaxWait      = 10 * time.Second
+	openAIPacingRetryJitterMaxMilli = 80
+)
+
+type openAIPacingSettings struct {
+	Enabled       bool
+	MinInterval   time.Duration
+	JitterPercent int
+	MaxConcurrent int
+	MaxRPM        int
+	MaxDaily      int
+	MaxWait       time.Duration
+}
+
+func (s *OpenAIGatewayService) openAIPacingSettings(account *Account) openAIPacingSettings {
+	var cfg config.OpenAIPacingConfig
+	if s != nil && s.settingService != nil && s.settingService.cfg != nil {
+		cfg = s.settingService.cfg.Gateway.OpenAIPacing
+	}
+	settings := openAIPacingSettings{
+		Enabled:       cfg.Enabled,
+		MinInterval:   time.Duration(cfg.MinIntervalMs) * time.Millisecond,
+		JitterPercent: cfg.JitterPercent,
+		MaxConcurrent: cfg.MaxConcurrent,
+		MaxRPM:        cfg.MaxRPM,
+		MaxDaily:      cfg.MaxDailyRequests,
+		MaxWait:       time.Duration(cfg.MaxWaitMs) * time.Millisecond,
+	}
+	if account != nil && account.Extra != nil {
+		if v, ok := account.Extra[openAIPacingEnabledExtraKey].(bool); ok {
+			settings.Enabled = v
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingMinIntervalExtraKey); ok {
+			settings.MinInterval = time.Duration(v) * time.Millisecond
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingJitterExtraKey); ok {
+			settings.JitterPercent = v
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingMaxConcurrentKey); ok {
+			settings.MaxConcurrent = v
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingMaxRPMExtraKey); ok {
+			settings.MaxRPM = v
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingMaxDailyExtraKey); ok {
+			settings.MaxDaily = v
+		}
+		if v, ok := antigravityExtraInt(account, openAIPacingMaxWaitExtraKey); ok {
+			settings.MaxWait = time.Duration(v) * time.Millisecond
+		}
+	}
+	if settings.MaxWait <= 0 {
+		settings.MaxWait = openAIDefaultPacingMaxWait
+	}
+	if settings.JitterPercent < 0 {
+		settings.JitterPercent = 0
+	}
+	if settings.JitterPercent > antigravityPacingMaxJitterPercent {
+		settings.JitterPercent = antigravityPacingMaxJitterPercent
+	}
+	if settings.MinInterval < 0 {
+		settings.MinInterval = 0
+	}
+	return settings
+}
+
+func (s openAIPacingSettings) minIntervalWithJitter() time.Duration {
+	if s.MinInterval <= 0 {
+		return 0
+	}
+	if s.JitterPercent <= 0 {
+		return s.MinInterval
+	}
+	factor := 1 + (rand.Float64()*2-1)*float64(s.JitterPercent)/100
+	interval := time.Duration(float64(s.MinInterval) * factor)
+	if interval < 0 {
+		return 0
+	}
+	return interval
+}
+
+type openAIPacingLimitError struct {
+	reason string
+}
+
+func (e *openAIPacingLimitError) Error() string {
+	switch e.reason {
+	case "daily":
+		return "openai account daily request limit reached"
+	case "rpm":
+		return "openai account per-minute request limit reached"
+	case "interval":
+		return "openai account request pacing interval exceeded wait budget"
+	case "concurrency":
+		return "openai account concurrency limit reached"
+	default:
+		return "openai account request pacing limit reached"
+	}
+}
+
+// acquireOpenAIPacing 为一次上游请求获取节奏名额；返回的 release 必须在请求结束时调用。
+func (s *OpenAIGatewayService) acquireOpenAIPacing(ctx context.Context, account *Account) (func(), error) {
+	if account == nil || account.Type != AccountTypeOAuth {
+		return func() {}, nil
+	}
+	settings := s.openAIPacingSettings(account)
+	if !settings.Enabled {
+		return func() {}, nil
+	}
+
+	release := func() {}
+	if settings.MaxConcurrent > 0 {
+		gateRelease, ok := s.pacingGate.acquire(ctx, account.ID, settings.MaxConcurrent, settings.MaxWait)
+		if !ok {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, &openAIPacingLimitError{reason: "concurrency"}
+		}
+		release = gateRelease
+	}
+
+	if s.pacingCache == nil || (settings.MinInterval <= 0 && settings.MaxRPM <= 0 && settings.MaxDaily <= 0) {
+		return release, nil
+	}
+
+	deadline := time.Now().Add(settings.MaxWait)
+	for {
+		now := time.Now()
+		interval := settings.minIntervalWithJitter()
+		reservation, err := s.pacingCache.ReserveAntigravityRequest(ctx, account.ID, now, now.UTC().Format("2006-01-02"), AntigravityPacingLimits{
+			MinInterval: interval,
+			MaxRPM:      settings.MaxRPM,
+			MaxDaily:    settings.MaxDaily,
+		})
+		if err != nil {
+			// 缓存不可用时 fail-open，避免 Redis 故障阻断正常转发
+			logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] reserve_failed account=%d error=%v", account.ID, err)
+			return release, nil
+		}
+		if reservation.Allowed {
+			return release, nil
+		}
+		switch reservation.Reason {
+		case "interval":
+			wait := reservation.RetryAfter
+			if wait <= 0 {
+				wait = interval
+			}
+			wait += time.Duration(rand.IntN(openAIPacingRetryJitterMaxMilli+1)) * time.Millisecond
+			if time.Now().Add(wait).After(deadline) {
+				release()
+				return nil, &openAIPacingLimitError{reason: "interval"}
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				release()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		case "rpm":
+			release()
+			return nil, &openAIPacingLimitError{reason: "rpm"}
+		case "daily":
+			release()
+			return nil, &openAIPacingLimitError{reason: "daily"}
+		default:
+			release()
+			return nil, &openAIPacingLimitError{reason: reservation.Reason}
+		}
+	}
+}
+
+var openAIAnomalyKeywords = []string{
+	"captcha",
+	"recaptcha",
+	"unusual traffic",
+	"verify you are human",
+	"verify you're human",
+	"human verification",
+	"suspicious activity",
+	"automated requests",
+	"automated queries",
+	"challenge required",
+	"challenge_required",
+	"risk control",
+}
+
+func detectOpenAIAnomaly(statusCode int, header http.Header, body []byte) (bool, string) {
+	if statusCode != http.StatusForbidden && statusCode != http.StatusTooManyRequests {
+		return false, ""
+	}
+	if strings.Contains(strings.ToLower(header.Get("Content-Type")), "text/html") {
+		return true, "html_challenge"
+	}
+	lower := strings.ToLower(strings.TrimSpace(string(body)))
+	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") {
+		return true, "html_challenge"
+	}
+	for _, keyword := range openAIAnomalyKeywords {
+		if strings.Contains(lower, keyword) {
+			return true, keyword
+		}
+	}
+	return false, ""
+}
+
+func (s *OpenAIGatewayService) handleOpenAIAnomaly(ctx context.Context, account *Account, statusCode int, reason string) {
+	if account == nil {
+		return
+	}
+	count := int64(1)
+	if s.pacingCache != nil {
+		if c, err := s.pacingCache.IncrementAntigravityAnomaly(ctx, account.ID); err != nil {
+			logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_counter_failed account=%d error=%v", account.ID, err)
+		} else if c > 0 {
+			count = c
+		}
+	}
+	cooldown := antigravityAnomalyCooldown(count)
+	until := time.Now().Add(cooldown)
+	msg := fmt.Sprintf("openai anomaly (%s, status=%d) x%d (auto pause %v)", reason, statusCode, count, cooldown)
+	if s.accountRepo != nil {
+		if err := s.accountRepo.SetTempUnschedulable(ctx, account.ID, until, msg); err != nil {
+			logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_temp_unschedule_failed account=%d error=%v", account.ID, err)
+		}
+	}
+	logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_detected account=%d status=%d reason=%s count=%d pause=%v", account.ID, statusCode, reason, count, cooldown)
+}
+
+func (s *OpenAIGatewayService) resetOpenAIAnomaly(ctx context.Context, accountID int64) {
+	if s.pacingCache == nil {
+		return
+	}
+	if err := s.pacingCache.ResetAntigravityAnomaly(ctx, accountID); err != nil {
+		logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_counter_reset_failed account=%d error=%v", accountID, err)
+	}
+}

@@ -99,9 +99,10 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 	setOpenAIAPIKeyAuthHeader(req.Header, probeURL, apiKey)
 	req.Header.Set("Accept", "application/json")
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, proxyErr := OpenAIProxyURL(account)
+	if proxyErr != nil {
+		logger.LegacyPrintf("service.openai_probe", "probe_proxy_unavailable: account_id=%d err=%v", accountID, proxyErr)
+		return
 	}
 
 	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))

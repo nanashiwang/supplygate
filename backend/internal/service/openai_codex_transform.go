@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 var codexModelMap = map[string]string{
@@ -115,6 +117,9 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	model := ""
 	if v, ok := reqBody["model"].(string); ok {
 		model = v
+	}
+	if !opts.IsCompact && applyCodexOAuthReasoningDefaults(reqBody, model) {
+		result.Modified = true
 	}
 	normalizedModel := strings.TrimSpace(model)
 	if normalizedModel != "" {
@@ -968,7 +973,14 @@ func applyInstructions(reqBody map[string]any, isCodexCLI bool) bool {
 	if !isInstructionsEmpty(reqBody) {
 		return false
 	}
-	reqBody["instructions"] = "You are a helpful coding assistant."
+	// 订阅账号走 ChatGPT Codex 内部接口时，空 instructions 会退回默认通用提示词，
+	// 与官方 Codex CLI 行为不一致，容易导致模型输出质量下降。这里统一填充
+	// 内置的官方 Codex 提示词。
+	instructions := strings.TrimSpace(openai.DefaultInstructions)
+	if instructions == "" {
+		instructions = "You are a helpful coding assistant."
+	}
+	reqBody["instructions"] = instructions
 	return true
 }
 
@@ -1013,10 +1025,23 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 		typ, _ := m["type"].(string)
 
 		// chatgpt.com codex backend (OAuth path) does not persist reasoning
-		// items because applyCodexOAuthTransform forces store=false. Any rs_*
-		// reference replayed in input is guaranteed to 404 upstream
-		// ("Item with id 'rs_...' not found"). Drop reasoning items entirely.
+		// items because applyCodexOAuthTransform forces store=false. Bare
+		// rs_* references replayed in input are guaranteed to 404 upstream
+		// ("Item with id 'rs_...' not found"). However, official Codex carries
+		// encrypted reasoning via `encrypted_content` with `store=false`; keep
+		// those items (minus any rs_* id) so multi-turn reasoning continuity is
+		// preserved instead of degrading output quality.
 		if typ == "reasoning" {
+			encrypted, _ := m["encrypted_content"].(string)
+			if strings.TrimSpace(encrypted) == "" {
+				continue
+			}
+			newItem := make(map[string]any, len(m))
+			for key, value := range m {
+				newItem[key] = value
+			}
+			delete(newItem, "id")
+			filtered = append(filtered, newItem)
 			continue
 		}
 
@@ -1217,4 +1242,93 @@ func normalizeCodexTools(reqBody map[string]any) bool {
 	}
 
 	return modified
+}
+
+// extractOpenAIReasoningEffortSuffix 从模型名后缀解析推理强度，例如 gpt-5.4-xhigh。
+func extractOpenAIReasoningEffortSuffix(model string) (string, bool) {
+	modelID := lastOpenAIModelSegment(model)
+	if modelID == "" {
+		return "", false
+	}
+	parts := strings.FieldsFunc(strings.ToLower(modelID), func(r rune) bool {
+		switch r {
+		case '-', '_', ' ':
+			return true
+		default:
+			return false
+		}
+	})
+	if len(parts) == 0 {
+		return "", false
+	}
+	last := strings.NewReplacer("-", "", "_", "", " ", "").Replace(parts[len(parts)-1])
+	switch last {
+	case "none", "minimal":
+		return "none", true
+	case "low", "medium", "high":
+		return last, true
+	case "xhigh", "extrahigh":
+		return "xhigh", true
+	default:
+		return "", false
+	}
+}
+
+// applyCodexOAuthReasoningDefaults 补齐 OAuth Codex 请求的推理相关默认值：
+//  1. include 中补齐 reasoning.encrypted_content（多轮推理上下文）
+//  2. 模型名带 -low/-medium/-high/-xhigh/-none 后缀且未显式指定 effort 时，回写 reasoning.effort
+//  3. reasoning.summary 缺失时补 auto
+func applyCodexOAuthReasoningDefaults(reqBody map[string]any, model string) bool {
+	if reqBody == nil {
+		return false
+	}
+	modified := false
+
+	if ensureCodexIncludeEncryptedReasoning(reqBody) {
+		modified = true
+	}
+
+	effort, hasSuffix := extractOpenAIReasoningEffortSuffix(model)
+	reasoning, hasReasoning := reqBody["reasoning"].(map[string]any)
+	if reasoning == nil {
+		if !hasSuffix {
+			return modified
+		}
+		reasoning = map[string]any{}
+		reqBody["reasoning"] = reasoning
+		hasReasoning = true
+		modified = true
+	}
+	if hasReasoning {
+		existingEffort, _ := reasoning["effort"].(string)
+		if hasSuffix && strings.TrimSpace(existingEffort) == "" {
+			reasoning["effort"] = effort
+			modified = true
+		}
+		if _, ok := reasoning["summary"]; !ok {
+			reasoning["summary"] = "auto"
+			modified = true
+		}
+	}
+	return modified
+}
+
+func ensureCodexIncludeEncryptedReasoning(reqBody map[string]any) bool {
+	const target = "reasoning.encrypted_content"
+	raw, exists := reqBody["include"]
+	if !exists || raw == nil {
+		reqBody["include"] = []any{target}
+		return true
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range list {
+		if s, ok := item.(string); ok && s == target {
+			return false
+		}
+	}
+	reqBody["include"] = append(list, target)
+	return true
 }

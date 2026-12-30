@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -69,6 +70,8 @@ type openAIWSAcquireRequest struct {
 	ForceNewConn bool
 	// ForcePreferredConn: 强制本次只使用 PreferredConnID，禁止漂移到其它连接。
 	ForcePreferredConn bool
+	// TLSProfile: 账号的 TLS 指纹模板（nil 表示使用默认 Go TLS）。
+	TLSProfile *tlsfingerprint.Profile
 }
 
 type openAIWSConnLease struct {
@@ -1485,7 +1488,21 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	if p == nil || p.clientDialer == nil {
 		return nil, errors.New("openai ws client dialer is nil")
 	}
-	conn, status, handshakeHeaders, err := p.clientDialer.Dial(ctx, req.WSURL, req.Headers, req.ProxyURL)
+	var (
+		conn             openAIWSClientConn
+		status           int
+		handshakeHeaders http.Header
+		err              error
+	)
+	if req.TLSProfile != nil {
+		if tlsDialer, ok := p.clientDialer.(openAIWSTLSDialer); ok {
+			conn, status, handshakeHeaders, err = tlsDialer.DialWithTLS(ctx, req.WSURL, req.Headers, req.ProxyURL, req.TLSProfile)
+		} else {
+			conn, status, handshakeHeaders, err = p.clientDialer.Dial(ctx, req.WSURL, req.Headers, req.ProxyURL)
+		}
+	} else {
+		conn, status, handshakeHeaders, err = p.clientDialer.Dial(ctx, req.WSURL, req.Headers, req.ProxyURL)
+	}
 	if err != nil {
 		return nil, &openAIWSDialError{
 			StatusCode:      status,
