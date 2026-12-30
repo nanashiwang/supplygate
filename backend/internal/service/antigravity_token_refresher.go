@@ -43,7 +43,8 @@ func (r *AntigravityTokenRefresher) NeedsRefresh(account *Account, _ time.Durati
 	}
 	expiresAt := account.GetCredentialAsTime("expires_at")
 	if expiresAt == nil {
-		return false
+		// 缺少过期时间说明凭证状态不完整，交给刷新流程补全。
+		return true
 	}
 	timeUntilExpiry := time.Until(*expiresAt)
 	needsRefresh := timeUntilExpiry < antigravityRefreshWindow

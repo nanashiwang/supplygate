@@ -1,3 +1,9 @@
+## v0.0.98 更新说明
+
+- 新增 Antigravity 低频元数据心跳：在后台按账号指纹种子将活跃账号分散到 6 小时周期内，低频调用官方客户端的 `loadCodeAssist` 与 `fetchAvailableModels`，复用账号代理、User-Agent 与 TLS 指纹，降低“只调用生成接口”的特征；单次调用 20 秒超时，失败按完整周期重试，不在启动时集中请求。
+- 复核 OAuth 刷新行为：请求路径仅在 token 到期前 3 分钟刷新，后台刷新窗口为 15 分钟，刷新请求继续使用账号 UA 与 TLS 指纹，并通过进程内互斥锁 + 分布式锁 + DB 重读避免多并发同时刷新；缺少 `expires_at` 的账号现在也会进入后台刷新补全凭证。
+- 核对官方客户端版本：本机 Antigravity 2.39.0 与代码中的 UA 版本、`cl`、系统提示词和内置工具保持一致，本轮无需调整。
+
 ## v0.0.97 更新说明
 
 - 在仓库所有 Docker Compose 配置（`deploy/docker-compose.yml`、`docker-compose.local.yml`、`docker-compose.dev.yml`、`docker-compose.standalone.yml`）中为 `supplygate`、`postgres`、`redis` 服务统一添加 `json-file` 日志限制：单文件 10MB、最多保留 3 个文件，防止容器标准输出日志无限增长写满磁盘。

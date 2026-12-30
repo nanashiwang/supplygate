@@ -15,18 +15,31 @@ import (
 // tokenRefreshTempUnschedDuration token 刷新重试耗尽后临时不可调度的持续时间
 const tokenRefreshTempUnschedDuration = 10 * time.Minute
 
+const (
+	// antigravityMetadataInterval 官方客户端会周期调用 loadCodeAssist /
+	// fetchAvailableModels。这里以低频、按账号分散的方式模拟，避免所有账号
+	// 同时只调用生成接口。
+	antigravityMetadataInterval = 6 * time.Hour
+	// antigravityMetadataJitter 第二次及之后的调用在周期上再叠加的抖动上限。
+	antigravityMetadataJitter = 30 * time.Minute
+	// antigravityMetadataTimeout 单次元数据同步的超时时间。
+	antigravityMetadataTimeout = 20 * time.Second
+)
+
 // TokenRefreshService OAuth token自动刷新服务
 // 定期检查并刷新即将过期的token
 type TokenRefreshService struct {
-	accountRepo      AccountRepository
-	refreshers       []TokenRefresher
-	executors        []OAuthRefreshExecutor // 与 refreshers 一一对应的 executor（带 CacheKey）
-	refreshPolicy    BackgroundRefreshPolicy
-	cfg              *config.TokenRefreshConfig
-	cacheInvalidator TokenCacheInvalidator
-	schedulerCache   SchedulerCache   // 用于同步更新调度器缓存，解决 token 刷新后缓存不一致问题
-	tempUnschedCache TempUnschedCache // 用于清除 Redis 中的临时不可调度缓存
-	refreshAPI       *OAuthRefreshAPI // 统一刷新 API
+	accountRepo             AccountRepository
+	antigravityOAuthService *AntigravityOAuthService
+	antigravityMetadataNext sync.Map // accountID -> time.Time
+	refreshers              []TokenRefresher
+	executors               []OAuthRefreshExecutor // 与 refreshers 一一对应的 executor（带 CacheKey）
+	refreshPolicy           BackgroundRefreshPolicy
+	cfg                     *config.TokenRefreshConfig
+	cacheInvalidator        TokenCacheInvalidator
+	schedulerCache          SchedulerCache   // 用于同步更新调度器缓存，解决 token 刷新后缓存不一致问题
+	tempUnschedCache        TempUnschedCache // 用于清除 Redis 中的临时不可调度缓存
+	refreshAPI              *OAuthRefreshAPI // 统一刷新 API
 
 	// OpenAI privacy: 刷新成功后检查并设置 training opt-out
 	privacyClientFactory PrivacyClientFactory
@@ -50,13 +63,14 @@ func NewTokenRefreshService(
 	tempUnschedCache TempUnschedCache,
 ) *TokenRefreshService {
 	s := &TokenRefreshService{
-		accountRepo:      accountRepo,
-		refreshPolicy:    DefaultBackgroundRefreshPolicy(),
-		cfg:              &cfg.TokenRefresh,
-		cacheInvalidator: cacheInvalidator,
-		schedulerCache:   schedulerCache,
-		tempUnschedCache: tempUnschedCache,
-		stopCh:           make(chan struct{}),
+		accountRepo:             accountRepo,
+		antigravityOAuthService: antigravityOAuthService,
+		refreshPolicy:           DefaultBackgroundRefreshPolicy(),
+		cfg:                     &cfg.TokenRefresh,
+		cacheInvalidator:        cacheInvalidator,
+		schedulerCache:          schedulerCache,
+		tempUnschedCache:        tempUnschedCache,
+		stopCh:                  make(chan struct{}),
 	}
 
 	openAIRefresher := NewOpenAITokenRefresher(openaiOAuthService, accountRepo)
@@ -222,6 +236,8 @@ func (s *TokenRefreshService) processRefresh() {
 		}
 	}
 
+	s.syncAntigravityMetadata(ctx, accounts)
+
 	// 无刷新活动时降级为 Debug，有实际刷新活动时保持 Info
 	if needsRefresh == 0 && failed == 0 {
 		slog.Debug("token_refresh.cycle_completed",
@@ -236,6 +252,65 @@ func (s *TokenRefreshService) processRefresh() {
 			"skipped", skipped,
 			"failed", failed,
 		)
+	}
+}
+
+// syncAntigravityMetadata 低频模拟官方客户端的元数据请求。
+// 首次见到账号时按其指纹种子在 6 小时周期内分散排期，避免服务启动时集中请求；
+// 之后每 6 小时加一个按账号稳定的抖动再执行一次。
+func (s *TokenRefreshService) syncAntigravityMetadata(ctx context.Context, accounts []Account) {
+	if s.antigravityOAuthService == nil || len(accounts) == 0 {
+		return
+	}
+	now := time.Now()
+	for i := range accounts {
+		account := &accounts[i]
+		if account.Platform != PlatformAntigravity || account.Type != AccountTypeOAuth {
+			continue
+		}
+		if strings.TrimSpace(account.GetCredential(sealedSupplyKey)) != "" {
+			continue
+		}
+		if strings.TrimSpace(account.GetCredential("access_token")) == "" {
+			continue
+		}
+
+		seed := account.AntigravityFingerprintSeed()
+		if next, ok := s.antigravityMetadataNext.Load(account.ID); ok {
+			if due, ok := next.(time.Time); ok && now.Before(due) {
+				continue
+			}
+		} else {
+			// 首次排期：把账号均匀分散到整个周期内，至少延后一分钟，
+			// 避免服务启动时集中请求上游。
+			spread := uint64(antigravityMetadataInterval - time.Minute)
+			jitter := time.Minute + time.Duration(uint64(seed)%spread)
+			s.antigravityMetadataNext.Store(account.ID, now.Add(jitter))
+			continue
+		}
+
+		callCtx, cancel := context.WithTimeout(ctx, antigravityMetadataTimeout)
+		target := account
+		if s.accountRepo != nil {
+			if fresh, err := s.accountRepo.GetByID(callCtx, account.ID); err == nil && fresh != nil {
+				target = fresh
+			}
+		}
+		err := s.antigravityOAuthService.SyncMetadata(callCtx, target)
+		cancel()
+		if err != nil {
+			slog.Debug("token_refresh.antigravity_metadata_failed",
+				"account_id", account.ID,
+				"error", err,
+			)
+		} else {
+			slog.Debug("token_refresh.antigravity_metadata_synced",
+				"account_id", account.ID,
+			)
+		}
+		// 失败也按完整周期重试，避免对上游形成额外压力。
+		jitter := time.Duration(uint64(seed) % uint64(antigravityMetadataJitter))
+		s.antigravityMetadataNext.Store(account.ID, now.Add(antigravityMetadataInterval+jitter))
 	}
 }
 

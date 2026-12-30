@@ -543,6 +543,40 @@ func (s *AntigravityOAuthService) FillProjectID(ctx context.Context, account *Ac
 	return "", err
 }
 
+// SyncMetadata 低频模拟官方客户端的元数据请求（loadCodeAssist + fetchAvailableModels）。
+// 复用账号的代理、User-Agent 与 TLS 指纹，不修改账号凭证。
+func (s *AntigravityOAuthService) SyncMetadata(ctx context.Context, account *Account) error {
+	if account == nil || account.Platform != PlatformAntigravity || account.Type != AccountTypeOAuth {
+		return fmt.Errorf("非 Antigravity OAuth 账户")
+	}
+	accessToken := strings.TrimSpace(account.GetCredential("access_token"))
+	if accessToken == "" {
+		return fmt.Errorf("access_token not found in credentials")
+	}
+
+	var proxyURL string
+	if account.ProxyID != nil && s.proxyRepo != nil {
+		proxy, err := s.proxyRepo.GetByID(ctx, *account.ProxyID)
+		if err == nil && proxy != nil {
+			proxyURL = proxy.URL()
+		}
+	}
+
+	client, err := newAntigravityClient(proxyURL, account.AntigravityFingerprintSeed())
+	if err != nil {
+		return fmt.Errorf("create antigravity client failed: %w", err)
+	}
+	if _, _, err := client.LoadCodeAssist(ctx, accessToken); err != nil {
+		return err
+	}
+	if projectID := strings.TrimSpace(account.GetCredential("project_id")); projectID != "" {
+		if _, _, err := client.FetchAvailableModels(ctx, accessToken, projectID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // BuildAccountCredentials 构建账户凭证
 func (s *AntigravityOAuthService) BuildAccountCredentials(tokenInfo *AntigravityTokenInfo) map[string]any {
 	creds := map[string]any{
