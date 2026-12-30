@@ -15,15 +15,17 @@ type Model struct {
 
 // DefaultModels OpenAI models list
 var DefaultModels = []Model{
-	{ID: "gpt-5.5", Object: "model", Created: 1776873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.5"},
-	{ID: "gpt-5.4", Object: "model", Created: 1738368000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.4"},
-	{ID: "gpt-5.4-mini", Object: "model", Created: 1738368000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.4 Mini"},
-	{ID: "gpt-5.3-codex", Object: "model", Created: 1735689600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.3 Codex"},
-	{ID: "gpt-5.3-codex-spark", Object: "model", Created: 1735689600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.3 Codex Spark"},
-	{ID: "gpt-5.2", Object: "model", Created: 1733875200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.2"},
-	{ID: "gpt-image-1", Object: "model", Created: 1733875200, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 1"},
-	{ID: "gpt-image-1.5", Object: "model", Created: 1735689600, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 1.5"},
-	{ID: "gpt-image-2", Object: "model", Created: 1738368000, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2"},
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1790000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3-Astra"},
+	{ID: "gpt-6.2-astra", Object: "model", Created: 1788000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2-Astra"},
+	{ID: "gpt-6.2-sol", Object: "model", Created: 1788000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2-Sol"},
+	{ID: "gpt-6.1-terra", Object: "model", Created: 1786000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1-Terra"},
+	{ID: "gpt-6.1-sol", Object: "model", Created: 1786000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1-Sol"},
+	{ID: "gpt-6-astra", Object: "model", Created: 1784000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6-Astra"},
+	{ID: "gpt-6-sol", Object: "model", Created: 1784000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6-Sol"},
+	{ID: "gpt-6-luna", Object: "model", Created: 1784000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6-Luna"},
+	{ID: "gpt-5.6-luna", Object: "model", Created: 1782000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.6-Luna"},
+	{ID: "gpt-reserve", Object: "model", Created: 1782000000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-Reserve"},
+	{ID: "codex-auto-review", Object: "model", Created: 1782000000, OwnedBy: "openai", Type: "model", DisplayName: "Codex Auto Review"},
 }
 
 // DefaultModelIDs returns the default model ID list
@@ -36,7 +38,7 @@ func DefaultModelIDs() []string {
 }
 
 // DefaultTestModel default model for testing OpenAI accounts
-const DefaultTestModel = "gpt-5.4"
+const DefaultTestModel = "gpt-6.3-astra"
 
 // DefaultInstructions default instructions for non-Codex CLI requests
 // Content loaded from instructions.txt at compile time

@@ -7,13 +7,22 @@ vi.mock('@/api/admin/accounts', () => ({
 import { buildModelMappingObject, getModelsByPlatform } from '../useModelWhitelist'
 
 describe('useModelWhitelist', () => {
-  it('openai 模型列表包含 GPT-5.4 官方快照', () => {
+  it('openai 模型列表只包含当前订阅账号接受的 11 个模型', () => {
     const models = getModelsByPlatform('openai')
 
-    expect(models).toContain('gpt-5.4')
-    expect(models).toContain('gpt-5.4-mini')
-    expect(models).toContain('gpt-5.4-2026-03-05')
-    expect(models).toContain('codex-auto-review')
+    expect(models).toEqual([
+      'gpt-6.3-astra',
+      'gpt-6.2-astra', 'gpt-6.2-sol',
+      'gpt-6.1-terra', 'gpt-6.1-sol',
+      'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
+      'gpt-5.6-luna',
+      'gpt-reserve', 'codex-auto-review'
+    ])
+    expect(models).not.toContain('gpt-5.4')
+    expect(models).not.toContain('gpt-5.2')
+    expect(models).not.toContain('gpt-5.5')
+    expect(models).not.toContain('gpt-5.3-codex')
+    expect(models).not.toContain('gpt-image-2')
   })
 
   it('openai 模型列表不再暴露已下线的 ChatGPT 登录 Codex 模型', () => {

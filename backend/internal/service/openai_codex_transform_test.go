@@ -836,6 +836,18 @@ func TestApplyCodexOAuthTransform_EmptyInput(t *testing.T) {
 
 func TestNormalizeCodexModel_Gpt53(t *testing.T) {
 	cases := map[string]string{
+		"gpt-6.3-astra":             "gpt-6.3-astra",
+		"gpt-6.3-astra-high":        "gpt-6.3-astra",
+		"gpt-6.2-astra":             "gpt-6.2-astra",
+		"gpt-6.2-sol":               "gpt-6.2-sol",
+		"gpt-6.1-terra":             "gpt-6.1-terra",
+		"gpt-6.1-sol":               "gpt-6.1-sol",
+		"gpt-6-astra":               "gpt-6-astra",
+		"gpt-6-sol":                 "gpt-6-sol",
+		"gpt-6-luna":                "gpt-6-luna",
+		"gpt-5.6-luna":              "gpt-5.6-luna",
+		"gpt-reserve":               "gpt-reserve",
+		"codex-auto-review":         "codex-auto-review",
 		"gpt-5.4":                   "gpt-5.4",
 		"gpt5.5":                    "gpt-5.5",
 		"openai/gpt5.5":             "gpt-5.5",
@@ -869,7 +881,7 @@ func TestNormalizeCodexModel_Gpt53(t *testing.T) {
 
 func TestNormalizeCodexModel_RemovedModelsFallbackToSupportedTargets(t *testing.T) {
 	cases := map[string]string{
-		"":                   "gpt-5.4",
+		"":                   "gpt-6.3-astra",
 		"gpt-5":              "gpt-5.4",
 		"gpt-5-mini":         "gpt-5.4",
 		"gpt-5-nano":         "gpt-5.4",

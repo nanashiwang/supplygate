@@ -1,3 +1,8 @@
+## v0.0.108 更新说明
+
+- 全局 OpenAI 模型列表同步为当前订阅账号可接受的 11 个模型：`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`、`gpt-5.6-luna`、`gpt-reserve`、`codex-auto-review`；移除 `gpt-5.x`、图像与音频等不被订阅账号接受的模型。
+- 后端默认模型列表、默认测试模型（`gpt-6.3-astra`）、Codex 模型归一化映射、前端模型白名单与 Codex 配置示例同步更新，并补充对应单元测试。
+
 ## v0.0.107 更新说明
 
 - 对齐官方 Codex CLI 0.180.0 基准：OAuth 透传、原生 `/responses` 与 WebSocket 推理默认值补齐 `reasoning.context: "all_turns"`（客户端显式传值时保留原值），与 `include: ["reasoning.encrypted_content"]`、`reasoning.summary: auto` 保持一致，避免上游按单轮上下文处理导致多轮推理质量下降。

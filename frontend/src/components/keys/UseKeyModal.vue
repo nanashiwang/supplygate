@@ -583,8 +583,8 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
 
   // config.toml content
   const configContent = `model_provider = "OpenAI"
-model = "gpt-5.4"
-review_model = "gpt-5.4"
+model = "gpt-6.3-astra"
+review_model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 disable_response_storage = true
 network_access = "enabled"
@@ -622,8 +622,8 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
 
   // config.toml content with WebSocket v2
   const configContent = `model_provider = "OpenAI"
-model = "gpt-5.4"
-review_model = "gpt-5.4"
+model = "gpt-6.3-astra"
+review_model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 disable_response_storage = true
 network_access = "enabled"
@@ -669,10 +669,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     }
   }
   const openaiModels = {
-    'gpt-5.2': {
-      name: 'GPT-5.2',
+    'gpt-6.3-astra': {
+      name: 'GPT-6.3-Astra',
       limit: {
-        context: 400000,
+        context: 272000,
         output: 128000
       },
       options: {
@@ -685,10 +685,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         xhigh: {}
       }
     },
-    'gpt-5.5': {
-      name: 'GPT-5.5',
+    'gpt-6.2-astra': {
+      name: 'GPT-6.2-Astra',
       limit: {
-        context: 1050000,
+        context: 272000,
         output: 128000
       },
       options: {
@@ -701,10 +701,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         xhigh: {}
       }
     },
-    'gpt-5.4': {
-      name: 'GPT-5.4',
+    'gpt-6.2-sol': {
+      name: 'GPT-6.2-Sol',
       limit: {
-        context: 1050000,
+        context: 272000,
         output: 128000
       },
       options: {
@@ -717,10 +717,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         xhigh: {}
       }
     },
-    'gpt-5.4-mini': {
-      name: 'GPT-5.4 Mini',
+    'gpt-6.1-terra': {
+      name: 'GPT-6.1-Terra',
       limit: {
-        context: 400000,
+        context: 272000,
         output: 128000
       },
       options: {
@@ -733,26 +733,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         xhigh: {}
       }
     },
-    'gpt-5.3-codex-spark': {
-      name: 'GPT-5.3 Codex Spark',
+    'gpt-6.1-sol': {
+      name: 'GPT-6.1-Sol',
       limit: {
-        context: 128000,
-        output: 32000
-      },
-      options: {
-        store: false
-      },
-      variants: {
-        low: {},
-        medium: {},
-        high: {},
-        xhigh: {}
-      }
-    },
-    'gpt-5.3-codex': {
-      name: 'GPT-5.3 Codex',
-      limit: {
-        context: 400000,
+        context: 272000,
         output: 128000
       },
       options: {
@@ -765,11 +749,11 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
         xhigh: {}
       }
     },
-    'codex-mini-latest': {
-      name: 'Codex Mini',
+    'gpt-6-astra': {
+      name: 'GPT-6-Astra',
       limit: {
-        context: 200000,
-        output: 100000
+        context: 272000,
+        output: 128000
       },
       options: {
         store: false
@@ -777,7 +761,88 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       variants: {
         low: {},
         medium: {},
-        high: {}
+        high: {},
+        xhigh: {}
+      }
+    },
+    'gpt-6-sol': {
+      name: 'GPT-6-Sol',
+      limit: {
+        context: 272000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {}
+      }
+    },
+    'gpt-6-luna': {
+      name: 'GPT-6-Luna',
+      limit: {
+        context: 272000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {}
+      }
+    },
+    'gpt-5.6-luna': {
+      name: 'GPT-5.6-Luna',
+      limit: {
+        context: 272000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {}
+      }
+    },
+    'gpt-reserve': {
+      name: 'GPT-Reserve',
+      limit: {
+        context: 272000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {}
+      }
+    },
+    'codex-auto-review': {
+      name: 'Codex Auto Review',
+      limit: {
+        context: 272000,
+        output: 128000
+      },
+      options: {
+        store: false
+      },
+      variants: {
+        low: {},
+        medium: {},
+        high: {},
+        xhigh: {}
       }
     }
   }

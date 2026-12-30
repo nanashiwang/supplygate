@@ -11,6 +11,17 @@ import (
 )
 
 var codexModelMap = map[string]string{
+	"gpt-6.3-astra":              "gpt-6.3-astra",
+	"gpt-6.2-astra":              "gpt-6.2-astra",
+	"gpt-6.2-sol":                "gpt-6.2-sol",
+	"gpt-reserve":                "gpt-reserve",
+	"gpt-6.1-terra":              "gpt-6.1-terra",
+	"gpt-6.1-sol":                "gpt-6.1-sol",
+	"gpt-6-astra":                "gpt-6-astra",
+	"gpt-6-sol":                  "gpt-6-sol",
+	"gpt-6-luna":                 "gpt-6-luna",
+	"gpt-5.6-luna":               "gpt-5.6-luna",
+	"codex-auto-review":          "codex-auto-review",
 	"gpt-5.5":                    "gpt-5.5",
 	"gpt-5.4":                    "gpt-5.4",
 	"gpt-5.4-mini":               "gpt-5.4-mini",
@@ -58,6 +69,16 @@ var codexVersionModelPrefixes = []struct {
 	prefix string
 	target string
 }{
+	{prefix: "gpt-6.3-astra", target: "gpt-6.3-astra"},
+	{prefix: "gpt-6.2-astra", target: "gpt-6.2-astra"},
+	{prefix: "gpt-6.2-sol", target: "gpt-6.2-sol"},
+	{prefix: "gpt-reserve", target: "gpt-reserve"},
+	{prefix: "gpt-6.1-terra", target: "gpt-6.1-terra"},
+	{prefix: "gpt-6.1-sol", target: "gpt-6.1-sol"},
+	{prefix: "gpt-6-astra", target: "gpt-6-astra"},
+	{prefix: "gpt-6-sol", target: "gpt-6-sol"},
+	{prefix: "gpt-6-luna", target: "gpt-6-luna"},
+	{prefix: "gpt-5.6-luna", target: "gpt-5.6-luna"},
 	{prefix: "gpt-5.3-codex-spark", target: "gpt-5.3-codex-spark"},
 	{prefix: "gpt-5.3-codex", target: "gpt-5.3-codex"},
 	{prefix: "gpt-5.4-mini", target: "gpt-5.4-mini"},
@@ -496,7 +517,7 @@ func stringifyCodexContentText(value any) string {
 func normalizeCodexModel(model string) string {
 	model = strings.TrimSpace(model)
 	if model == "" {
-		return "gpt-5.4"
+		return "gpt-6.3-astra"
 	}
 	if mapped, ok := normalizeKnownCodexModel(model); ok {
 		return mapped
