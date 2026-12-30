@@ -703,3 +703,41 @@ func TestParseGeminiRateLimitResetTime(t *testing.T) {
 		})
 	}
 }
+
+func TestGeminiMessagesAggregateExcludesThoughtText(t *testing.T) {
+	const chunks = `data: {"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden chunk"}]}}]}}
+
+data: {"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden again"},{"text":"answer","thoughtSignature":"sig"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"thoughtsTokenCount":5}}}
+
+`
+	merged, usage, err := collectGeminiSSE(strings.NewReader(chunks), true, true)
+	require.NoError(t, err)
+	require.Equal(t, 6, usage.OutputTokens)
+	message, _ := convertGeminiToClaudeMessage(merged, "gemini-4-neon", nil)
+	require.Equal(t, []any{map[string]any{"type": "text", "text": "answer"}}, message["content"])
+}
+
+type cancelGeminiUpstream struct {
+	geminiCompatHTTPUpstreamStub
+	cancel context.CancelFunc
+}
+
+func (u *cancelGeminiUpstream) Do(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	u.calls++
+	u.cancel()
+	return nil, context.Canceled
+}
+
+func TestGeminiMessagesCanceledRequestStopsRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+	upstream := &cancelGeminiUpstream{cancel: cancel}
+	svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+	account := &Account{ID: 1, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}
+	_, err := svc.Forward(ctx, c, account, []byte(`{"model":"gemini-4-neon","messages":[{"role":"user","content":"hi"}]}`))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, upstream.calls)
+	require.ErrorIs(t, sleepGeminiBackoff(ctx, 1), context.Canceled)
+}

@@ -38,7 +38,7 @@ func (u *fallbackTestUpstream) Do(req *http.Request, _ string, _ int64, _ int) (
 		return nil, err
 	}
 	u.body = body
-	response := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}}`
+	response := `{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"private-test-marker"},{"text":"OK","thoughtSignature":"test-signature"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2,"thoughtsTokenCount":3}}`
 	contentType := "application/json"
 	if req.URL.Query().Get("alt") == "sse" {
 		contentType = "text/event-stream"
@@ -95,7 +95,8 @@ func TestMessagesAntigravityFallback(t *testing.T) {
 			require.Equal(t, EndpointGeminiModels, GetUpstreamEndpoint(c, account.Platform))
 			require.Equal(t, tt.stream, result.Stream)
 			require.Equal(t, 7, result.Usage.InputTokens)
-			require.Equal(t, 2, result.Usage.OutputTokens)
+			require.Equal(t, 5, result.Usage.OutputTokens)
+			require.NotContains(t, w.Body.String(), "private-test-marker")
 			require.Equal(t, http.StatusOK, w.Code)
 			if tt.stream {
 				require.Contains(t, w.Header().Get("Content-Type"), "text/event-stream")
