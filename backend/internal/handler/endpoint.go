@@ -25,7 +25,8 @@ const (
 
 // gin.Context keys used by the middleware and helpers below.
 const (
-	ctxKeyInboundEndpoint = "_gateway_inbound_endpoint"
+	ctxKeyInboundEndpoint   = "_gateway_inbound_endpoint"
+	ctxKeyMessagesUseGemini = "_gateway_messages_use_gemini"
 )
 
 // ──────────────────────────────────────────────────────────
@@ -172,6 +173,9 @@ func GetInboundEndpoint(c *gin.Context) string {
 // account, passing account.Platform.
 func GetUpstreamEndpoint(c *gin.Context, platform string) string {
 	inbound := GetInboundEndpoint(c)
+	if inbound == EndpointMessages && c.GetBool(ctxKeyMessagesUseGemini) {
+		return EndpointGeminiModels
+	}
 	rawPath := ""
 	if c != nil && c.Request != nil && c.Request.URL != nil {
 		rawPath = c.Request.URL.Path

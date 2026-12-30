@@ -418,18 +418,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
 
 			// 转发请求 - 根据账号平台分流
-			var result *service.ForwardResult
 			requestCtx := c.Request.Context()
 			if fs.SwitchCount > 0 {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
-				result, err = h.antigravityGatewayService.ForwardGemini(requestCtx, c, account, reqModel, "generateContent", reqStream, body, hasBoundSession)
-			} else {
-				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
-			}
+			result, err := h.forwardMessages(requestCtx, c, platform, account, parsedReq, hasBoundSession)
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
@@ -723,18 +718,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 			// 转发请求 - 根据账号平台分流
 			c.Set("parsed_request", parsedReq)
-			var result *service.ForwardResult
 			requestCtx := c.Request.Context()
 			if fs.SwitchCount > 0 {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
-				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, body, hasBoundSession)
-			} else {
-				result, err = h.gatewayService.Forward(requestCtx, c, account, parsedReq)
-			}
+			result, err := h.forwardMessages(requestCtx, c, platform, account, parsedReq, hasBoundSession)
 
 			// 兜底释放串行锁（正常情况已通过回调提前释放）
 			if queueRelease != nil {
@@ -905,6 +895,23 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			return
 		}
 	}
+}
+
+// A subscription fallback speaks native Gemini even when the key has no group
+// or the client explicitly selects Antigravity. Re-evaluate on every failover.
+func (h *GatewayHandler) forwardMessages(ctx context.Context, c *gin.Context, platform string, account *service.Account, req *service.ParsedRequest, hasBoundSession bool) (*service.ForwardResult, error) {
+	useGemini := platform == service.PlatformGemini || account.IsAntigravitySubscriptionFallback()
+	c.Set(ctxKeyMessagesUseGemini, useGemini)
+	if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
+		if useGemini {
+			return h.antigravityGatewayService.ForwardGemini(ctx, c, account, req.Model, "generateContent", req.Stream, req.Body, hasBoundSession)
+		}
+		return h.antigravityGatewayService.Forward(ctx, c, account, req.Body, hasBoundSession)
+	}
+	if useGemini {
+		return h.geminiCompatService.Forward(ctx, c, account, req.Body)
+	}
+	return h.gatewayService.Forward(ctx, c, account, req)
 }
 
 // Models handles listing available models
