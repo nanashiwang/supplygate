@@ -8,24 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type stubProxyLatencyCache struct {
-	infos map[int64]*ProxyLatencyInfo
-}
-
-func (s *stubProxyLatencyCache) GetProxyLatencies(_ context.Context, ids []int64) (map[int64]*ProxyLatencyInfo, error) {
-	out := make(map[int64]*ProxyLatencyInfo)
-	for _, id := range ids {
-		if info, ok := s.infos[id]; ok {
-			out[id] = info
-		}
-	}
-	return out, nil
-}
-
-func (s *stubProxyLatencyCache) SetProxyLatency(context.Context, int64, *ProxyLatencyInfo) error {
-	return nil
-}
-
 func TestParseAntigravityTimezone(t *testing.T) {
 	require.Equal(t, time.UTC, ParseAntigravityTimezone("UTC"))
 	loc := ParseAntigravityTimezone("+05:30")
@@ -49,7 +31,7 @@ func TestParseAntigravityTimezone(t *testing.T) {
 }
 
 func TestAntigravityTimezone_PrefersExplicitExtra(t *testing.T) {
-	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{infos: map[int64]*ProxyLatencyInfo{
+	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{data: map[int64]*ProxyLatencyInfo{
 		10: {CountryCode: "US"},
 	}}}
 	account := &Account{ID: 1, ProxyID: int64Ptr(10), Extra: map[string]any{"antigravity_timezone": "Asia/Tokyo"}}
@@ -59,7 +41,7 @@ func TestAntigravityTimezone_PrefersExplicitExtra(t *testing.T) {
 }
 
 func TestAntigravityTimezone_UsesProxyExitCountry(t *testing.T) {
-	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{infos: map[int64]*ProxyLatencyInfo{
+	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{data: map[int64]*ProxyLatencyInfo{
 		10: {CountryCode: "US"},
 		11: {CountryCode: "JP"},
 	}}}
@@ -77,7 +59,7 @@ func TestAntigravityTimezone_UsesProxyExitCountry(t *testing.T) {
 }
 
 func TestAntigravityTimezone_FallsBackToServerLocal(t *testing.T) {
-	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{infos: map[int64]*ProxyLatencyInfo{}}}
+	svc := &AntigravityGatewayService{proxyLatencyCache: &stubProxyLatencyCache{data: map[int64]*ProxyLatencyInfo{}}}
 	account := &Account{ID: 1, ProxyID: int64Ptr(10)}
 	require.Equal(t, time.Local, svc.AntigravityTimezone(context.Background(), account))
 
@@ -105,5 +87,8 @@ func TestAntigravityProxyURL(t *testing.T) {
 	require.ErrorIs(t, err, ErrAntigravityProxyUnavailable)
 
 	_, err = AntigravityProxyURL(&Account{ID: 1, ProxyID: int64Ptr(11), Proxy: active})
+	require.ErrorIs(t, err, ErrAntigravityProxyUnavailable)
+
+	_, err = AntigravityProxyURL(&Account{ID: 1, ProxyID: int64Ptr(transientSupplierProxyID), Proxy: active})
 	require.ErrorIs(t, err, ErrAntigravityProxyUnavailable)
 }

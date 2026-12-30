@@ -236,11 +236,22 @@ var ErrAntigravityProxyUnavailable = errors.New("antigravity account proxy is bo
 // AntigravityProxyURL 返回账号应使用的代理 URL。
 // 未绑定代理时返回空字符串（直连）；已绑定但代理缺失、ID 不一致或非 active 时返回错误。
 func AntigravityProxyURL(account *Account) (string, error) {
-	if account == nil || account.ProxyID == nil || *account.ProxyID <= 0 {
+	if account == nil {
+		return "", nil
+	}
+	// 授权和模型请求必须使用同一出口，包括尚未入库的供号自定义代理。
+	if account.supplyPreflight != nil || account.IsSupplyAntigravity() {
+		proxyURL, err := account.antigravitySupplyProxyURL()
+		if err != nil {
+			return "", ErrAntigravityProxyUnavailable
+		}
+		return proxyURL, nil
+	}
+	if account.ProxyID == nil || *account.ProxyID == 0 {
 		return "", nil
 	}
 	proxy := account.Proxy
-	if proxy == nil || proxy.ID != *account.ProxyID || !proxy.IsActive() {
+	if *account.ProxyID < 0 || proxy == nil || proxy.ID != *account.ProxyID || !proxy.IsActive() {
 		return "", ErrAntigravityProxyUnavailable
 	}
 	return proxy.URL(), nil

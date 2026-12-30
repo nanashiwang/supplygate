@@ -73,13 +73,16 @@ func TestAntigravitySupplyProxyThroughSubmission(t *testing.T) {
 	for _, mode := range []string{SupplyProxyModeSystem, SupplyProxyModeCustom} {
 		t.Run(mode, func(t *testing.T) {
 			option := SupplyAntigravityProxy{ProxyMode: mode}
+			wantProxy := "socks5://192.0.2.21:1080"
 			if mode == SupplyProxyModeCustom {
 				option.CustomProxy = &SupplierProxyInput{Protocol: "https", Host: "192.0.2.9", Port: 443, Username: "alice", Password: "fixture"}
+				wantProxy = "https://alice:fixture@192.0.2.9:443"
 			}
 			svc, input, upstream := antigravityProxyFixture(t, option)
 			input.TestToken = fixtureSupplyPreflight(t, svc, input)
+			require.Equal(t, 1, upstream.calls)
 			require.Equal(t, supplyAntigravityBaseURL, upstream.target)
-			require.NotEmpty(t, upstream.proxy)
+			require.Equal(t, wantProxy, upstream.proxy)
 			changed := input
 			changed.CustomProxy = &SupplierProxyInput{Protocol: "https", Host: "192.0.2.10", Port: 443}
 			changed.ProxyMode = SupplyProxyModeCustom
@@ -88,8 +91,12 @@ func TestAntigravitySupplyProxyThroughSubmission(t *testing.T) {
 			created, err := svc.CreateSupplierAccount(t.Context(), 12, input)
 			require.NoError(t, err)
 			require.NotNil(t, created.ProxyID)
+			require.Positive(t, *created.ProxyID)
 			require.Equal(t, *created.ProxyID, created.Proxy.ID)
 			require.Equal(t, upstream.proxy, created.Proxy.URL())
+			route, err := AntigravityProxyURL(created)
+			require.NoError(t, err)
+			require.Equal(t, wantProxy, route)
 			require.Equal(t, mode, created.Extra["supply_proxy_mode"])
 			require.NotNil(t, created.openSupplyOAuth())
 			summary := created.SupplierProxySummary()
@@ -109,6 +116,36 @@ func TestAntigravitySupplyProxyThroughSubmission(t *testing.T) {
 			created.Proxy = nil
 			_, err = created.antigravitySupplyProxyURL()
 			require.ErrorIs(t, err, errSupplyOAuthInactive)
+		})
+	}
+}
+
+func TestAntigravitySupplyProxyInvalidPreflightStopsBeforeUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Account)
+	}{
+		{"missing proxy", func(a *Account) { a.Proxy = nil }},
+		{"missing binding", func(a *Account) { a.ProxyID = nil }},
+		{"disabled", func(a *Account) { a.Proxy.Status = StatusDisabled }},
+		{"wrong proxy ID", func(a *Account) { a.Proxy.ID = 99 }},
+		{"wrong binding ID", func(a *Account) { a.ProxyID = int64Ptr(99) }},
+		{"system mode", func(a *Account) { a.Extra["supply_proxy_mode"] = SupplyProxyModeSystem }},
+		{"persisted account", func(a *Account) { a.ID = 99 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, input, upstream := antigravityProxyFixture(t, SupplyAntigravityProxy{
+				ProxyMode:   SupplyProxyModeCustom,
+				CustomProxy: &SupplierProxyInput{Protocol: "https", Host: "192.0.2.9", Port: 443, Username: "alice", Password: "fixture"},
+			})
+			require.NoError(t, svc.prepareSupplyInput(t.Context(), 12, &input))
+			account := supplierInputToTransientAccount(input, 42)
+			tc.mutate(account)
+			_, err := AntigravityProxyURL(account)
+			require.ErrorIs(t, err, ErrAntigravityProxyUnavailable)
+			_, err = svc.accountTestService.antigravityGatewayService.TestConnection(t.Context(), account, input.SupportedModels[0])
+			require.ErrorIs(t, err, errSupplyOAuthInactive)
+			require.Zero(t, upstream.calls)
 		})
 	}
 }

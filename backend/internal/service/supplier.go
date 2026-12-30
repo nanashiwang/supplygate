@@ -1449,6 +1449,9 @@ func normalizeSupportedModels(models []string) []string {
 	return out
 }
 
+// A new custom proxy has no database ID until the supplier submits the account.
+const transientSupplierProxyID int64 = -1
+
 func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int64) *Account {
 	account := &Account{
 		supplyPreflight:    input.oauthGrant,
@@ -1471,7 +1474,7 @@ func supplierInputToTransientAccount(input SupplierAccountInput, supplierID int6
 		ExpiresAt:          unixSecondsPtrToTime(input.ExpiresAt),
 	}
 	if input.resolvedProxy != nil {
-		transientProxyID := int64(-1)
+		transientProxyID := transientSupplierProxyID
 		if input.resolvedProxy.ID > 0 {
 			transientProxyID = input.resolvedProxy.ID
 		}

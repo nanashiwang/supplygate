@@ -130,7 +130,13 @@ func (a *Account) antigravitySupplyProxyURL() (string, error) {
 		// Older imports were explicitly direct.
 		return "", nil
 	}
-	if a.ProxyID == nil || a.Proxy == nil || !a.Proxy.IsActive() || (a.ID != 0 && (*a.ProxyID <= 0 || a.Proxy.ID != *a.ProxyID)) {
+	if a.ProxyID == nil || a.Proxy == nil || !a.Proxy.IsActive() {
+		return "", errSupplyOAuthInactive
+	}
+	// Only a verified preflight can use a new custom proxy before it is saved.
+	newCustom := a.ID == 0 && a.supplyPreflight != nil && a.supplyPreflight.OAuthType == "antigravity" &&
+		a.Extra["supply_proxy_mode"] == SupplyProxyModeCustom && *a.ProxyID == transientSupplierProxyID && a.Proxy.ID == 0
+	if !newCustom && (*a.ProxyID <= 0 || a.Proxy.ID != *a.ProxyID) {
 		return "", errSupplyOAuthInactive
 	}
 	if a.Extra["supply_proxy_mode"] == SupplyProxyModeCustom && a.ID != 0 &&
