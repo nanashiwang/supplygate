@@ -1,3 +1,8 @@
+## v0.0.95 更新说明
+
+- 新增 Antigravity 账号请求节奏控制：同一账号的上游请求按拟人化间隔（带随机抖动）错开，并限制单账号并发数、每分钟请求数与每日请求数（按账号时区自然日）。超过等待预算或达到分钟/日上限时返回切换账号信号；触发日上限时账号自动临时停用到次日零点。全局默认值见 `gateway.antigravity_pacing`，可用账号 Extra 的 `antigravity_pacing_enabled`、`antigravity_min_interval_ms`、`antigravity_jitter_percent`、`antigravity_max_concurrent`、`antigravity_max_rpm`、`antigravity_max_daily_requests`、`antigravity_max_wait_ms` 覆盖。
+- 新增异常熔断：上游 403/429 响应命中验证码、异常流量、自动化请求或 HTML 挑战页等风控特征时，自动递增账号异常计数并按 15 分钟 → 1 小时 → 6 小时 → 24 小时阶梯临时停用账号并切换；成功响应后异常计数清零。普通 JSON 403（如权限不足、积分不足）保持原有处理逻辑。
+
 ## v0.0.94 更新说明
 
 - 对齐官方客户端多轮对话轨迹字段：同一会话内 `cascade_id`、`root_cascade_id`、`trajectory_id`、`sessionId` 保持稳定；`last_step_index` 按 contents 条数递增（首轮 0，之后 2、4…），`requestId` 末尾步骤号为 `last_step_index+1`，`labels.request_id` 后缀按用户轮次递增（-0、-1、-2…）；第二轮起附带 `last_execution_id`。

@@ -387,6 +387,30 @@ gateway:
   # Allow failover on selected 400 errors (default: off)
   # 允许在特定 400 错误时进行故障转移（默认：关闭）
   failover_on_400: false
+  # Antigravity per-account request pacing and anomaly circuit breaker
+  # Antigravity 账号请求节奏与异常熔断（可按账号 Extra 中的 antigravity_* 字段覆盖）
+  antigravity_pacing:
+    # Global switch (default: true)
+    # 全局开关（默认开启）
+    enabled: true
+    # Base minimum interval between two upstream requests for one account (ms)
+    # 同一账号两次上游请求的基准最小间隔（毫秒），实际间隔带随机抖动
+    min_interval_ms: 900
+    # Human-like jitter percentage (0-90)
+    # 拟人化间隔抖动比例（0-90）
+    jitter_percent: 40
+    # Max concurrent in-flight upstream requests per account (<=0 unlimited)
+    # 同一账号同时进行中的上游请求上限（<=0 不限制）
+    max_concurrent: 3
+    # Max requests per minute per account (<=0 unlimited)
+    # 同一账号每分钟请求上限（<=0 不限制）
+    max_rpm: 30
+    # Max requests per local day per account, using account timezone (<=0 unlimited)
+    # 同一账号每日请求上限（按账号时区自然日，<=0 不限制）
+    max_daily_requests: 1500
+    # Max wait time for pacing before failing over to another account (ms)
+    # 因节奏限制等待的最长时间（毫秒），超过后切换账号
+    max_wait_ms: 10000
   # Scheduling configuration
   # 调度配置
   scheduling:

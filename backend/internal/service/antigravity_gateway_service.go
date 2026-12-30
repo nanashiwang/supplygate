@@ -716,6 +716,15 @@ urlFallbackLoop:
 				logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Test] supply_preflight status=%d model=%s", resp.StatusCode, p.requestedModel)
 				return &antigravityRetryLoopResult{resp: resp}, nil
 			}
+			// 2xx 但返回 HTML 挑战页：同样视为风控异常，熔断并切换账号
+			if err == nil && resp.StatusCode < 400 && isAntigravityHTMLChallenge(resp.Header) {
+				if resp.Body != nil {
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+					_ = resp.Body.Close()
+				}
+				s.handleAntigravityAnomaly(p.ctx, p.prefix, p.account, resp.StatusCode, "html_challenge")
+				return nil, &AntigravityAccountSwitchError{OriginalAccountID: p.account.ID, IsStickySession: p.isStickySession}
+			}
 			if err != nil {
 				safeErr := sanitizeUpstreamErrorMessage(err.Error())
 				appendOpsUpstreamError(p.c, OpsUpstreamErrorEvent{
@@ -769,6 +778,12 @@ urlFallbackLoop:
 						Body:       io.NopCloser(bytes.NewReader(respBody)),
 					}
 					break urlFallbackLoop
+				}
+
+				// 异常熔断：403/429 命中验证码、异常流量或 HTML 挑战页时临时停用账号并切换
+				if anomaly, anomalyReason := detectAntigravityAnomaly(resp.StatusCode, resp.Header, respBody); anomaly {
+					s.handleAntigravityAnomaly(p.ctx, p.prefix, p.account, resp.StatusCode, anomalyReason)
+					return nil, &AntigravityAccountSwitchError{OriginalAccountID: p.account.ID, IsStickySession: p.isStickySession}
 				}
 
 				// 429/503 限流处理：区分 URL 级别限流、智能重试和账户配额限流
@@ -880,6 +895,7 @@ urlFallbackLoop:
 	// 成功响应时清零 INTERNAL 500 连续失败计数器（覆盖所有成功路径，含 smart retry）
 	if resp != nil && resp.StatusCode < 400 {
 		s.resetInternal500Counter(p.ctx, p.prefix, p.account.ID)
+		s.resetAntigravityAnomaly(p.ctx, p.prefix, p.account.ID)
 	}
 
 	return &antigravityRetryLoopResult{resp: resp}, nil
@@ -959,6 +975,8 @@ type AntigravityGatewayService struct {
 	internal500Cache   Internal500CounterCache // INTERNAL 500 渐进惩罚计数器
 	proxyLatencyCache  ProxyLatencyCache       // 代理出口信息缓存，用于对齐账号时区
 	proxyTimezoneCache antigravityProxyTimezoneCache
+	pacingCache        AntigravityPacingCache // 请求节奏与异常计数缓存
+	pacingGate         antigravityPacingGate  // 账号级进程内并发闸门
 
 	checkpointEnabled bool
 	checkpointMu      sync.Mutex
@@ -975,6 +993,7 @@ func NewAntigravityGatewayService(
 	settingService *SettingService,
 	internal500Cache Internal500CounterCache,
 	proxyLatencyCache ProxyLatencyCache,
+	pacingCache AntigravityPacingCache,
 ) *AntigravityGatewayService {
 	return &AntigravityGatewayService{
 		accountRepo:       accountRepo,
@@ -986,6 +1005,7 @@ func NewAntigravityGatewayService(
 		schedulerSnapshot: schedulerSnapshot,
 		internal500Cache:  internal500Cache,
 		proxyLatencyCache: proxyLatencyCache,
+		pacingCache:       pacingCache,
 		checkpointEnabled: true,
 		checkpointSent:    make(map[string]time.Time),
 	}
@@ -1631,6 +1651,27 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	// Antigravity 上游只支持流式请求，统一使用 streamGenerateContent
 	// 如果客户端请求非流式，在响应处理阶段会收集完整流式响应后转换返回
 	action := "streamGenerateContent"
+
+	// 请求节奏：同一账号的拟人化间隔、并发、RPM 与日请求上限
+	pacingRelease, pacingErr := s.acquireAntigravityPacing(ctx, account)
+	if pacingErr != nil {
+		if ctx.Err() != nil {
+			return nil, s.writeClaudeError(c, http.StatusBadGateway, "client_disconnected", "Client disconnected before upstream response")
+		}
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			Platform:           account.Platform,
+			AccountID:          account.ID,
+			AccountName:        account.Name,
+			UpstreamStatusCode: 0,
+			Kind:               "pacing_limit",
+			Message:            pacingErr.Error(),
+		})
+		return nil, &UpstreamFailoverError{
+			StatusCode:   http.StatusTooManyRequests,
+			ResponseBody: []byte(`{"error":{"type":"rate_limit_error","message":"antigravity account request pacing limit reached"}}`),
+		}
+	}
+	defer pacingRelease()
 
 	// 执行带重试的请求
 	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{
@@ -2396,6 +2437,27 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	// Antigravity 上游只支持流式请求，统一使用 streamGenerateContent
 	// 如果客户端请求非流式，在响应处理阶段会收集完整流式响应后返回
 	upstreamAction := "streamGenerateContent"
+
+	// 请求节奏：同一账号的拟人化间隔、并发、RPM 与日请求上限
+	pacingRelease, pacingErr := s.acquireAntigravityPacing(ctx, account)
+	if pacingErr != nil {
+		if ctx.Err() != nil {
+			return nil, s.writeGoogleError(c, http.StatusBadGateway, "Client disconnected before upstream response")
+		}
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			Platform:           account.Platform,
+			AccountID:          account.ID,
+			AccountName:        account.Name,
+			UpstreamStatusCode: 0,
+			Kind:               "pacing_limit",
+			Message:            pacingErr.Error(),
+		})
+		return nil, &UpstreamFailoverError{
+			StatusCode:   http.StatusTooManyRequests,
+			ResponseBody: []byte(`{"error":{"code":429,"message":"antigravity account request pacing limit reached","status":"RESOURCE_EXHAUSTED"}}`),
+		}
+	}
+	defer pacingRelease()
 
 	// 执行带重试的请求
 	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{

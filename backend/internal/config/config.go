@@ -702,6 +702,9 @@ type GatewayConfig struct {
 	// Antigravity 429 fallback 限流时间（分钟），解析重置时间失败时使用
 	AntigravityFallbackCooldownMinutes int `mapstructure:"antigravity_fallback_cooldown_minutes"`
 
+	// AntigravityPacing: Antigravity 账号请求节奏（拟人化间隔 / 并发 / RPM / 日请求上限）与异常熔断配置
+	AntigravityPacing AntigravityPacingConfig `mapstructure:"antigravity_pacing"`
+
 	// Scheduling: 账号调度相关配置
 	Scheduling GatewaySchedulingConfig `mapstructure:"scheduling"`
 
@@ -719,6 +722,25 @@ type GatewayConfig struct {
 	// UserMessageQueue: 用户消息串行队列配置
 	// 对 role:"user" 的真实用户消息实施账号级串行化 + RPM 自适应延迟
 	UserMessageQueue UserMessageQueueConfig `mapstructure:"user_message_queue"`
+}
+
+// AntigravityPacingConfig Antigravity 账号请求节奏与异常熔断配置。
+// 账号 Extra 中的 antigravity_* 字段可覆盖全局默认值（见 antigravity_pacing.go）。
+type AntigravityPacingConfig struct {
+	// Enabled: 全局开关（默认开启）
+	Enabled bool `mapstructure:"enabled"`
+	// MinIntervalMs: 同一账号两次上游请求之间的基准最小间隔（毫秒）
+	MinIntervalMs int `mapstructure:"min_interval_ms"`
+	// JitterPercent: 拟人化间隔抖动比例（0-100），实际间隔 = 基准 * (1 ± JitterPercent%)
+	JitterPercent int `mapstructure:"jitter_percent"`
+	// MaxConcurrent: 同一账号同时进行中的上游请求上限（<=0 表示不限制）
+	MaxConcurrent int `mapstructure:"max_concurrent"`
+	// MaxRPM: 同一账号每分钟请求上限（<=0 表示不限制）
+	MaxRPM int `mapstructure:"max_rpm"`
+	// MaxDailyRequests: 同一账号每日请求上限（按账号时区自然日，<=0 表示不限制）
+	MaxDailyRequests int `mapstructure:"max_daily_requests"`
+	// MaxWaitMs: 因节奏限制等待的最长时间（毫秒），超过后切换账号
+	MaxWaitMs int `mapstructure:"max_wait_ms"`
 }
 
 // UserMessageQueueConfig 用户消息串行队列配置
@@ -1730,6 +1752,13 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
+	viper.SetDefault("gateway.antigravity_pacing.enabled", true)
+	viper.SetDefault("gateway.antigravity_pacing.min_interval_ms", 900)
+	viper.SetDefault("gateway.antigravity_pacing.jitter_percent", 40)
+	viper.SetDefault("gateway.antigravity_pacing.max_concurrent", 3)
+	viper.SetDefault("gateway.antigravity_pacing.max_rpm", 30)
+	viper.SetDefault("gateway.antigravity_pacing.max_daily_requests", 1500)
+	viper.SetDefault("gateway.antigravity_pacing.max_wait_ms", 10000)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))
