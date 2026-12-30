@@ -28,6 +28,7 @@ func TestApplyCodexOAuthReasoningDefaults_ModelSuffixEffortAndInclude(t *testing
 	require.True(t, ok)
 	require.Equal(t, "xhigh", reasoning["effort"])
 	require.Equal(t, "auto", reasoning["summary"])
+	require.Equal(t, "all_turns", reasoning["context"])
 
 	include, ok := reqBody["include"].([]any)
 	require.True(t, ok)
@@ -46,6 +47,15 @@ func TestApplyCodexOAuthReasoningDefaults_ExplicitEffortWins(t *testing.T) {
 	reasoning := reqBody["reasoning"].(map[string]any)
 	require.Equal(t, "low", reasoning["effort"])
 	require.Equal(t, "auto", reasoning["summary"])
+	require.Equal(t, "all_turns", reasoning["context"])
+
+	// 显式 context 不被覆盖
+	explicitContext := map[string]any{
+		"model":     "gpt-5.4-xhigh",
+		"reasoning": map[string]any{"effort": "low", "context": "current_turn"},
+	}
+	applyCodexOAuthReasoningDefaults(explicitContext, "gpt-5.4-xhigh")
+	require.Equal(t, "current_turn", explicitContext["reasoning"].(map[string]any)["context"])
 }
 
 func TestFilterCodexInput_KeepsEncryptedReasoning(t *testing.T) {
@@ -145,6 +155,7 @@ func TestApplyCodexOAuthReasoningDefaultsRaw_PassthroughAndWS(t *testing.T) {
 	require.Contains(t, gjson.GetBytes(updated, "include").Raw, "reasoning.encrypted_content")
 	require.Equal(t, "high", gjson.GetBytes(updated, "reasoning.effort").String())
 	require.Equal(t, "auto", gjson.GetBytes(updated, "reasoning.summary").String())
+	require.Equal(t, "all_turns", gjson.GetBytes(updated, "reasoning.context").String())
 
 	// 幂等
 	_, changedAgain, err := applyCodexOAuthReasoningDefaultsRaw(updated, "gpt-5.4-high")
@@ -158,6 +169,13 @@ func TestApplyCodexOAuthReasoningDefaultsRaw_PassthroughAndWS(t *testing.T) {
 	require.True(t, changed)
 	require.Equal(t, "low", gjson.GetBytes(out, "reasoning.effort").String())
 	require.Equal(t, "auto", gjson.GetBytes(out, "reasoning.summary").String())
+	require.Equal(t, "all_turns", gjson.GetBytes(out, "reasoning.context").String())
+
+	// 显式 context 不被覆盖
+	explicitContext := []byte(`{"model":"gpt-5.4-high","reasoning":{"effort":"low","context":"current_turn"}}`)
+	out, _, err = applyCodexOAuthReasoningDefaultsRaw(explicitContext, "gpt-5.4-high")
+	require.NoError(t, err)
+	require.Equal(t, "current_turn", gjson.GetBytes(out, "reasoning.context").String())
 }
 
 func TestEnsureOpenAIPassthroughCodexInstructions_FillsDefault(t *testing.T) {

@@ -1,3 +1,8 @@
+## v0.0.107 更新说明
+
+- 对齐官方 Codex CLI 0.180.0 基准：OAuth 透传、原生 `/responses` 与 WebSocket 推理默认值补齐 `reasoning.context: "all_turns"`（客户端显式传值时保留原值），与 `include: ["reasoning.encrypted_content"]`、`reasoning.summary: auto` 保持一致，避免上游按单轮上下文处理导致多轮推理质量下降。
+- 同步更新推理默认值相关单元测试，覆盖 map 版与字节版逻辑的新增、幂等及显式值优先场景。
+
 ## v0.0.105 更新说明
 
 - OAuth 透传路径补齐推理默认值：`include: ["reasoning.encrypted_content"]`、模型后缀回写 `reasoning.effort`、`reasoning.summary: auto`；缺少 `prompt_cache_key` 时按请求内容派生稳定缓存键。

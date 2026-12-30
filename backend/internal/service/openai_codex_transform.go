@@ -1280,6 +1280,7 @@ func extractOpenAIReasoningEffortSuffix(model string) (string, bool) {
 //  1. include 中补齐 reasoning.encrypted_content（多轮推理上下文）
 //  2. 模型名带 -low/-medium/-high/-xhigh/-none 后缀且未显式指定 effort 时，回写 reasoning.effort
 //  3. reasoning.summary 缺失时补 auto
+//  4. reasoning.context 缺失时补 all_turns（对齐官方 Codex CLI 0.180.0 基准）
 func applyCodexOAuthReasoningDefaults(reqBody map[string]any, model string) bool {
 	if reqBody == nil {
 		return false
@@ -1309,6 +1310,10 @@ func applyCodexOAuthReasoningDefaults(reqBody map[string]any, model string) bool
 		}
 		if _, ok := reasoning["summary"]; !ok {
 			reasoning["summary"] = "auto"
+			modified = true
+		}
+		if _, ok := reasoning["context"]; !ok {
+			reasoning["context"] = "all_turns"
 			modified = true
 		}
 	}
@@ -1382,7 +1387,7 @@ func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, boo
 		if !hasSuffix {
 			return updated, modified, nil
 		}
-		next, err := sjson.SetBytes(updated, "reasoning", map[string]any{"effort": effort, "summary": "auto"})
+		next, err := sjson.SetBytes(updated, "reasoning", map[string]any{"effort": effort, "summary": "auto", "context": "all_turns"})
 		if err != nil {
 			return body, false, err
 		}
@@ -1399,6 +1404,14 @@ func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, boo
 	}
 	if !gjson.GetBytes(updated, "reasoning.summary").Exists() {
 		next, err := sjson.SetBytes(updated, "reasoning.summary", "auto")
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	}
+	if !gjson.GetBytes(updated, "reasoning.context").Exists() {
+		next, err := sjson.SetBytes(updated, "reasoning.context", "all_turns")
 		if err != nil {
 			return body, false, err
 		}
