@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -306,6 +307,8 @@ type UpdateAccountInput struct {
 
 // BulkUpdateAccountsInput describes the payload for bulk updating accounts.
 type BulkUpdateAccountsInput struct {
+	FallbackModelWeights map[string]int
+
 	AccountIDs     []int64
 	Filters        *BulkUpdateAccountFilters
 	Name           string
@@ -2615,10 +2618,25 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	platformByID := map[int64]string{}
 	supplyProjectIDs := map[int64]bool{}
 	disabledIDs := map[int64]bool{}
-	if input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
+	if len(input.FallbackModelWeights) > 0 || input.GroupIDs != nil || len(input.Credentials) > 0 || input.Extra != nil || input.ProxyID != nil {
 		accounts, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
+		}
+		if len(input.FallbackModelWeights) > 0 {
+			if len(accounts) != len(input.AccountIDs) {
+				return nil, ErrAccountNotFound
+			}
+			for _, account := range accounts {
+				if !account.IsAntigravitySubscriptionFallback() || account.ApprovalStatus != AccountApprovalStatusApproved {
+					return nil, ErrSupplierAccountDenied
+				}
+				for model, weight := range input.FallbackModelWeights {
+					if weight < 1 || weight > 100 || !slices.Contains(account.ActiveSupportedModels(), model) {
+						return nil, infraerrors.BadRequest("INVALID_FALLBACK_MODEL_WEIGHT", "请为账号已支持的模型设置 1 至 100 的整数权重")
+					}
+				}
+			}
 		}
 		for _, account := range accounts {
 			if account != nil {
@@ -2709,8 +2727,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// Prepare bulk updates for columns and JSONB fields.
 	repoUpdates := AccountBulkUpdate{
-		Credentials: input.Credentials,
-		Extra:       input.Extra,
+		FallbackModelWeights: input.FallbackModelWeights,
+		Credentials:          input.Credentials,
+		Extra:                input.Extra,
 	}
 	if input.Name != "" {
 		repoUpdates.Name = &input.Name
@@ -2747,7 +2766,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		repoUpdates.Schedulable = input.Schedulable
 	}
 
-	hasNonProxyColumnUpdates := repoUpdates.Name != nil ||
+	hasNonProxyColumnUpdates := len(repoUpdates.FallbackModelWeights) > 0 || repoUpdates.Name != nil ||
 		repoUpdates.Concurrency != nil ||
 		repoUpdates.Priority != nil ||
 		repoUpdates.RateMultiplier != nil ||

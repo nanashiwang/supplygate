@@ -553,7 +553,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 	}
 	keys := []string{
 		"supply_mode", "supply_channel",
-		"mixed_scheduling", service.AntigravityFallbackKey, "fallback_tested_at",
+		"mixed_scheduling", service.AntigravityFallbackKey, "fallback_tested_at", service.FallbackModelWeightsKey,
 		"window_cost_limit",
 		"window_cost_sticky_reserve",
 		"max_sessions",

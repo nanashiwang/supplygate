@@ -1879,7 +1879,16 @@ func (r *accountRepository) bulkUpdate(ctx context.Context, ids []int64, updates
 		args = append(args, payload)
 		idx++
 	}
-	if len(updates.Extra) > 0 {
+	if len(updates.FallbackModelWeights) > 0 {
+		// Merge only the requested model keys, even on concurrent admin updates.
+		payload, err := json.Marshal(updates.FallbackModelWeights)
+		if err != nil {
+			return 0, err
+		}
+		setClauses = append(setClauses, "extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{fallback_model_weights}', COALESCE(extra->'fallback_model_weights', '{}'::jsonb) || $"+itoa(idx)+"::jsonb)")
+		args = append(args, string(payload))
+		idx++
+	} else if len(updates.Extra) > 0 {
 		payload, err := json.Marshal(updates.Extra)
 		if err != nil {
 			return 0, err
@@ -1961,7 +1970,7 @@ func (r *accountRepository) bulkUpdate(ctx context.Context, ids []int64, updates
 		if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, payload); err != nil {
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bulk update failed: err=%v", err)
 		}
-		shouldSync := false
+		shouldSync := len(updates.FallbackModelWeights) > 0
 		if updates.ProxyID != nil {
 			shouldSync = true
 		}

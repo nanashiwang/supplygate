@@ -95,3 +95,9 @@ func TestBuildSchedulerMetadataAccount_AntigravityWithoutOptionalProfile(t *test
 	require.Equal(t, service.PoolScopeAntigravitySubscription, service.EffectiveAccountPoolScope(&got))
 	require.NotContains(t, account.Credentials, "supply_project_metadata")
 }
+
+func TestBuildSchedulerMetadataAccount_FallbackWeights(t *testing.T) {
+	weights := map[string]any{"gemini-4-neon": float64(70)}
+	acc := service.Account{Extra: map[string]any{service.FallbackModelWeightsKey: weights}}
+	require.Equal(t, weights, buildSchedulerMetadataAccount(acc).Extra[service.FallbackModelWeightsKey])
+}

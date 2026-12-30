@@ -1598,6 +1598,7 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 	}
 
 	reserve := func(pool []*Account, policy reservationPolicy) (*AccountSelectionResult, bool, error) {
+		policy.model = requestedModel
 		pick, handled, err := s.concurrencyService.reserveBalanced(ctx, s.usageLogRepo, pool, policy, func(a *Account) *Account {
 			if !s.checkAndRegisterSession(ctx, a, sessionHash) {
 				return nil
@@ -1789,6 +1790,7 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 				if len(routingAvailable) > 0 {
 					// 排序：优先级 > 负载率 > 近期用量 > 最后使用时间
 					sortBySchedulingLoad(routingAvailable, false)
+					weightLoadedFallbacks(routingAvailable, requestedModel)
 
 					// 4. 尝试获取槽位
 					for account, limit := range schedulingAttempts(routingAvailable, false) {
@@ -2006,7 +2008,7 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 
 		loadMap, err = s.concurrencyService.schedulingLoads(ctx, s.usageLogRepo, accountLoads, cfg.LoadBatchEnabled)
 		if err != nil {
-			if result, ok, legacyErr := s.tryAcquireByLegacyOrder(ctx, candidates, groupID, sessionHash, preferOAuth); legacyErr != nil {
+			if result, ok, legacyErr := s.tryAcquireByLegacyOrder(ctx, candidates, groupID, sessionHash, requestedModel, preferOAuth); legacyErr != nil {
 				return nil, legacyErr
 			} else if ok {
 				return result, nil
@@ -2027,6 +2029,7 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 			}
 
 			sortBySchedulingLoad(available, preferOAuth)
+			weightLoadedFallbacks(available, requestedModel)
 			for account, limit := range schedulingAttempts(available, false) {
 				result, err := s.tryAcquireAccountSlot(ctx, account.ID, limit)
 				if err != nil || !result.Acquired {
@@ -2069,9 +2072,10 @@ func (s *GatewayService) selectAccountCandidate(ctx context.Context, groupID *in
 	return nil, ErrNoAvailableAccounts
 }
 
-func (s *GatewayService) tryAcquireByLegacyOrder(ctx context.Context, candidates []*Account, groupID *int64, sessionHash string, preferOAuth bool) (*AccountSelectionResult, bool, error) {
+func (s *GatewayService) tryAcquireByLegacyOrder(ctx context.Context, candidates []*Account, groupID *int64, sessionHash, requestedModel string, preferOAuth bool) (*AccountSelectionResult, bool, error) {
 	ordered := append([]*Account(nil), candidates...)
 	sortAccountsByPriorityAndLastUsed(ordered, preferOAuth)
+	weightLegacyFallbacks(ordered, requestedModel)
 
 	for _, acc := range ordered {
 		result, err := s.tryAcquireAccountSlot(ctx, acc.ID, acc.Concurrency)
@@ -3102,6 +3106,8 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		}
 
 		var selected *Account
+		var fallbackPeers []*Account
+
 		for i := range accounts {
 			acc := &accounts[i]
 			if _, ok := routingSet[acc.ID]; !ok {
@@ -3136,6 +3142,9 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 			if !s.isAccountSchedulableForRPM(ctx, acc, false) {
 				continue
 			}
+			if acc.IsAntigravitySubscriptionFallback() {
+				fallbackPeers = append(fallbackPeers, acc)
+			}
 			if selected == nil {
 				selected = acc
 				continue
@@ -3160,6 +3169,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 			}
 		}
 
+		selected = pickLegacyFallback(selected, fallbackPeers, requestedModel)
 		if selected != nil {
 			if sessionHash != "" && s.cache != nil {
 				if err := s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, selected.ID, stickySessionTTL); err != nil {
@@ -3216,6 +3226,8 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 	// 因为粘性会话优先保持连接一致性，且 upstream 计费基准极少使用。
 	needsUpstreamCheck := s.needsUpstreamChannelRestrictionCheck(ctx, groupID)
 	var selected *Account
+	var fallbackPeers []*Account
+
 	for i := range accounts {
 		acc := &accounts[i]
 		if _, excluded := excludedIDs[acc.ID]; excluded {
@@ -3250,6 +3262,9 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		if !s.isAccountSchedulableForRPM(ctx, acc, false) {
 			continue
 		}
+		if acc.IsAntigravitySubscriptionFallback() {
+			fallbackPeers = append(fallbackPeers, acc)
+		}
 		if selected == nil {
 			selected = acc
 			continue
@@ -3274,6 +3289,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		}
 	}
 
+	selected = pickLegacyFallback(selected, fallbackPeers, requestedModel)
 	if selected == nil {
 		stats := s.logDetailedSelectionFailure(ctx, groupID, sessionHash, requestedModel, platform, accounts, excludedIDs, false)
 		if requestedModel != "" {
@@ -3358,6 +3374,8 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		}
 
 		var selected *Account
+		var fallbackPeers []*Account
+
 		for i := range accounts {
 			acc := &accounts[i]
 			if _, ok := routingSet[acc.ID]; !ok {
@@ -3396,6 +3414,9 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 			if !s.isAccountSchedulableForRPM(ctx, acc, false) {
 				continue
 			}
+			if acc.IsAntigravitySubscriptionFallback() {
+				fallbackPeers = append(fallbackPeers, acc)
+			}
 			if selected == nil {
 				selected = acc
 				continue
@@ -3420,6 +3441,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 			}
 		}
 
+		selected = pickLegacyFallback(selected, fallbackPeers, requestedModel)
 		if selected != nil {
 			if sessionHash != "" && s.cache != nil {
 				if err := s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, selected.ID, stickySessionTTL); err != nil {
@@ -3473,6 +3495,8 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 	// needsUpstreamCheck 仅在主选择循环中使用；粘性会话命中时跳过此检查。
 	needsUpstreamCheck := s.needsUpstreamChannelRestrictionCheck(ctx, groupID)
 	var selected *Account
+	var fallbackPeers []*Account
+
 	for i := range accounts {
 		acc := &accounts[i]
 		if _, excluded := excludedIDs[acc.ID]; excluded {
@@ -3511,6 +3535,9 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		if !s.isAccountSchedulableForRPM(ctx, acc, false) {
 			continue
 		}
+		if acc.IsAntigravitySubscriptionFallback() {
+			fallbackPeers = append(fallbackPeers, acc)
+		}
 		if selected == nil {
 			selected = acc
 			continue
@@ -3535,6 +3562,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		}
 	}
 
+	selected = pickLegacyFallback(selected, fallbackPeers, requestedModel)
 	if selected == nil {
 		stats := s.logDetailedSelectionFailure(ctx, groupID, sessionHash, requestedModel, nativePlatform, accounts, excludedIDs, true)
 		if requestedModel != "" {

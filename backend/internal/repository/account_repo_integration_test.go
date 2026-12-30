@@ -1018,3 +1018,15 @@ func idsOfAccounts(accounts []service.Account) []int64 {
 	}
 	return out
 }
+
+func (s *AccountRepoSuite) TestBulkUpdate_MergeFallbackModelWeights() {
+	a := mustCreateAccount(s.T(), s.client, &service.Account{
+		Name: "fallback-weight", Extra: map[string]any{"other": true, service.FallbackModelWeightsKey: map[string]any{"gemini-4-carbon": 80}},
+	})
+	_, err := s.repo.BulkUpdate(s.ctx, []int64{a.ID}, service.AccountBulkUpdate{FallbackModelWeights: map[string]int{"gemini-4-neon": 70}})
+	s.Require().NoError(err)
+	got, err := s.repo.GetByID(s.ctx, a.ID)
+	s.Require().NoError(err)
+	s.Require().Equal(true, got.Extra["other"])
+	s.Require().Equal(map[string]any{"gemini-4-carbon": float64(80), "gemini-4-neon": float64(70)}, got.Extra[service.FallbackModelWeightsKey])
+}

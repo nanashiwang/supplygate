@@ -36,6 +36,7 @@ type AccountReservationCache interface {
 }
 
 type reservationPolicy struct {
+	model                 string
 	cfg                   config.GatewaySchedulingConfig
 	sticky                *Account
 	preferOAuth, compact  bool
@@ -56,6 +57,9 @@ func (s *ConcurrencyService) orderForReservation(ctx context.Context, repo Usage
 		order[i] = accountWithLoad{account: a, loadInfo: &AccountLoadInfo{AccountID: a.ID, recentUsage: usage[a.ID]}}
 	}
 	sortBySchedulingLoad(order, policy.preferOAuth)
+	if policy.model != "" {
+		weightLoadedFallbacks(order, policy.model)
+	}
 	out := make([]*Account, len(order))
 	for i, item := range order {
 		out[i] = item.account

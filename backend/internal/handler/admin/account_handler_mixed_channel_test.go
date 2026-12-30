@@ -222,3 +222,21 @@ func TestBulkUpdateAcceptsFilterTargetRequest(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Equal(t, float64(0), resp["code"])
 }
+
+func TestAccountHandlerBulkUpdateFallbackModelWeights(t *testing.T) {
+	router := setupAccountMixedChannelRouter(newStubAdminService())
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"account_ids":[3],"fallback_model_weights":{"gemini-4-neon":70}}`, http.StatusOK},
+		{`{"account_ids":[3],"fallback_model_weights":{"gemini-4-neon":0.7}}`, http.StatusBadRequest},
+		{`{"account_ids":[3],"fallback_model_weights":{}}`, http.StatusBadRequest},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/bulk-update", bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		require.Equal(t, tc.status, rec.Code)
+	}
+}
