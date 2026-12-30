@@ -836,7 +836,6 @@ export default {
   platformUsage: {
     title: '平台用量走势',
     demo: '模拟数据',
-    disclosure: '本页数据仅供演示，不代表平台实际用量或用户收益。',
     timezone: '北京时间（UTC+8）',
     liveClock: '北京时间 {time}（UTC+8）',
     overview: '平台概览',

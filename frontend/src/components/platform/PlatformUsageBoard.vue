@@ -1,18 +1,9 @@
 <template>
   <div class="usage-board">
-    <div class="board-heading">
-      <div>
-        <div class="flex flex-wrap items-center gap-3">
-          <h1 class="text-2xl font-bold tracking-tight">{{ t('platformUsage.title') }}</h1>
-          <span class="demo-label"><FlaskConical :size="14" />{{ t('platformUsage.demo') }}</span>
-        </div>
-        <p class="workspace-description mt-1">{{ t('platformUsage.disclosure') }}</p>
-      </div>
-      <span class="live-clock workspace-caption">
-        <span class="live-dot" aria-hidden="true" />
-        <Clock3 :size="14" />{{ t('platformUsage.liveClock', { time: demo.clock }) }}
-      </span>
-    </div>
+    <span class="live-clock workspace-caption">
+      <span class="live-dot" aria-hidden="true" />
+      <Clock3 :size="14" />{{ t('platformUsage.liveClock', { time: demo.clock }) }}
+    </span>
 
     <section class="summary" :aria-label="t('platformUsage.overview')">
       <article v-for="item in cards" :key="item.id" class="measure" :title="item.exact">
@@ -110,7 +101,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNow } from '@vueuse/core'
 import {
-  ChartColumnStacked, ChartPie, CircleDollarSign, Clock3, FlaskConical, Gauge,
+  ChartColumnStacked, ChartPie, CircleDollarSign, Clock3, Gauge,
   Hash, Layers, ListOrdered, Radio, Zap
 } from '@lucide/vue'
 import { distribution, usageDemo, type Grouping, type Metric } from './usageDemo'
@@ -173,11 +164,8 @@ const cards = computed(() => {
 
 <style scoped>
 .usage-board { container: board / inline-size; font-variant-numeric: tabular-nums; max-width: 1500px; margin-inline: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-.board-heading, .panel-heading, .chart-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.board-heading { align-items: end; }
-.demo-label { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; background: #fff3da; color: #97560c; font-size: 12px; font-weight: 600; }
-.dark .demo-label { color: #fbd287; background: #493415; }
-.live-clock { display: inline-flex; align-items: center; gap: 6px; }
+.panel-heading, .chart-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.live-clock { justify-self: end; display: inline-flex; align-items: center; gap: 6px; }
 .live-dot { width: 7px; height: 7px; border-radius: 999px; background: #10b981; box-shadow: 0 0 0 3px #10b98126; animation: live-pulse 2.4s ease-in-out infinite; }
 @keyframes live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.88); } }
 .summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
@@ -234,7 +222,6 @@ h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight:
   .segment-group > button { padding: 5px 8px; font-size: 12px; }
   .measure strong { font-size: clamp(13px, 11.5cqw, 20px); }
   .chart-note { gap: 5px; }
-  .board-heading h1 { font-size: 21px; }
 }
 @container board (max-width: 540px) {
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

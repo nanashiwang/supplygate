@@ -836,7 +836,6 @@ export default {
   platformUsage: {
     title: 'Platform usage trends',
     demo: 'Simulated data',
-    disclosure: 'These examples illustrate the dashboard. They do not reflect actual platform usage or earnings.',
     timezone: 'Beijing time (UTC+8)',
     liveClock: 'Beijing time {time} (UTC+8)',
     overview: 'Platform overview',

@@ -17,11 +17,17 @@ describe('平台用量走势看板', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('标明模拟数据，白天默认展示今天并每 3 秒自动更新，点选柱形后联动', async () => {
+  it('看板顶部仅保留北京时间', () => {
     const view = render()
-    expect(view.get('.demo-label').text()).toBe('模拟数据')
-    expect(view.get('.board-heading').text()).toContain('不代表平台实际用量或用户收益')
     expect(view.get('.live-clock').text()).toContain('14:30:00')
+    expect(view.text()).not.toContain('平台用量走势')
+    expect(view.text()).not.toContain('模拟数据')
+    expect(view.text()).not.toContain('本页数据仅供演示')
+    view.unmount()
+  })
+
+  it('白天默认展示今天并每 3 秒自动更新，点选柱形后联动', async () => {
+    const view = render()
     expect(view.findAll('.measure')).toHaveLength(6)
     expect(view.findAll('.measure')[5].text()).toContain('实时在线')
     expect(view.findAll('.measure')[5].text()).not.toContain('模拟池')
