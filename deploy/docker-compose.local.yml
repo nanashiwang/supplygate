@@ -27,6 +27,11 @@ services:
     image: ghcr.io/nanashiwang/supplygate:latest
     container_name: supplygate
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ulimits:
       nofile:
         soft: 100000
@@ -192,6 +197,11 @@ services:
     image: postgres:18-alpine
     container_name: supplygate-postgres
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ulimits:
       nofile:
         soft: 100000
@@ -223,6 +233,11 @@ services:
     image: redis:8-alpine
     container_name: supplygate-redis
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ulimits:
       nofile:
         soft: 100000

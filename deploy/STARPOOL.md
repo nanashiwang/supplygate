@@ -1,3 +1,7 @@
+## v0.0.97 更新说明
+
+- 在仓库所有 Docker Compose 配置（`deploy/docker-compose.yml`、`docker-compose.local.yml`、`docker-compose.dev.yml`、`docker-compose.standalone.yml`）中为 `supplygate`、`postgres`、`redis` 服务统一添加 `json-file` 日志限制：单文件 10MB、最多保留 3 个文件，防止容器标准输出日志无限增长写满磁盘。
+
 ## v0.0.96 更新说明
 
 - 复核 Antigravity 客户端 HTTP/2 指纹：官方客户端（Node.js 24）ALPN 仅声明 `http/1.1`，上游实际使用 HTTP/1.1，不存在 HTTP/2 SETTINGS/优先级指纹差异；线上端点虽支持 h2，但客户端不应声明 h2。
