@@ -195,6 +195,27 @@ func effectiveALPNProtocols(p *Profile) []string {
 	return []string{"http/1.1"}
 }
 
+// HTTP1OnlyProfile returns a profile that only advertises http/1.1 in ALPN.
+//
+// Go's net/http Transport with a custom DialTLSContext speaks HTTP/1.1 even
+// when ForceAttemptHTTP2 is false. If the ClientHello offers h2, the server
+// may select HTTP/2 and then interpret the HTTP/1.1 request bytes as invalid
+// HTTP/2 frames. Callers that use a *http.Transport must therefore keep the
+// advertised ALPN aligned with the protocol they actually speak.
+//
+// The input profile is not mutated.
+func HTTP1OnlyProfile(p *Profile) *Profile {
+	if p == nil {
+		return nil
+	}
+	if len(p.ALPNProtocols) == 0 || (len(p.ALPNProtocols) == 1 && p.ALPNProtocols[0] == "http/1.1") {
+		return p
+	}
+	clone := *p
+	clone.ALPNProtocols = []string{"http/1.1"}
+	return &clone
+}
+
 func effectiveSupportedVersions(p *Profile) []uint16 {
 	if p != nil && len(p.SupportedVersions) > 0 {
 		return p.SupportedVersions

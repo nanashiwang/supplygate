@@ -317,6 +317,8 @@ func NewClientWithOptions(proxyURL string, opts ClientOptions) (*Client, error) 
 }
 
 func buildTLSFingerprintTransport(proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
+	// 官方客户端（Node.js 24）只声明 http/1.1，且该 Transport 也只发送 HTTP/1.1 请求。
+	profile = tlsfingerprint.HTTP1OnlyProfile(profile)
 	transport := &http.Transport{
 		TLSHandshakeTimeout: proxyTLSHandshakeTimeout,
 		// 自定义 DialTLSContext 已完成握手，关闭 Go 自带的 HTTP/2 协商。

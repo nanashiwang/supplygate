@@ -151,7 +151,10 @@ func (a *Account) AntigravityTLSProfile() *tlsfingerprint.Profile {
 // from the built-in Node.js profile. Using one derivation path everywhere keeps
 // gateway, refresh, quota and privacy requests on the same TLS fingerprint.
 func antigravityTLSProfileForSeed(seed int64) *tlsfingerprint.Profile {
-	base := &tlsfingerprint.Profile{Name: "Built-in Default (Node.js 24.x)"}
+	base := &tlsfingerprint.Profile{
+		Name:          "Built-in Default (Node.js 24.x)",
+		ALPNProtocols: []string{"http/1.1"},
+	}
 	return base.ForAccount(seed)
 }
 

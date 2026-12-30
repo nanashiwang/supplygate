@@ -75,3 +75,28 @@ func TestNewClientWithOptionsAppliesIdentityAndTLSProfile(t *testing.T) {
 		t.Fatalf("default client User-Agent = %q, want %q", got, GetUserAgent())
 	}
 }
+
+func TestTLSFingerprintProfileOnlyAdvertisesHTTP1(t *testing.T) {
+	profile := (&tlsfingerprint.Profile{
+		Name:          "Built-in Default (Node.js 24.x)",
+		ALPNProtocols: []string{"http/1.1"},
+	}).ForAccount(4242)
+	sanitized := tlsfingerprint.HTTP1OnlyProfile(profile)
+	if len(sanitized.ALPNProtocols) != 1 || sanitized.ALPNProtocols[0] != "http/1.1" {
+		t.Fatalf("ALPN = %v, want [http/1.1]", sanitized.ALPNProtocols)
+	}
+
+	transport, err := buildTLSFingerprintTransport(nil, &tlsfingerprint.Profile{
+		Name:          "misconfigured",
+		ALPNProtocols: []string{"h2", "http/1.1"},
+	})
+	if err != nil {
+		t.Fatalf("buildTLSFingerprintTransport failed: %v", err)
+	}
+	if transport.ForceAttemptHTTP2 {
+		t.Fatal("TLS fingerprint transport must not enable Go HTTP/2")
+	}
+	if transport.DialTLSContext == nil {
+		t.Fatal("expected custom DialTLSContext")
+	}
+}

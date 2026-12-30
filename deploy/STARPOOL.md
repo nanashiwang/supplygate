@@ -1,3 +1,8 @@
+## v0.0.96 更新说明
+
+- 复核 Antigravity 客户端 HTTP/2 指纹：官方客户端（Node.js 24）ALPN 仅声明 `http/1.1`，上游实际使用 HTTP/1.1，不存在 HTTP/2 SETTINGS/优先级指纹差异；线上端点虽支持 h2，但客户端不应声明 h2。
+- 在 Antigravity 账号 TLS Profile 中显式固定 ALPN 为 `http/1.1`；构建 TLS 指纹 Transport 时强制将自定义 Profile 的 ALPN 归一为 `http/1.1`，避免 Profile 误配 `h2` 导致服务端协商 HTTP/2 后与 Go 的 HTTP/1.1 请求帧错配。
+
 ## v0.0.95 更新说明
 
 - 新增 Antigravity 账号请求节奏控制：同一账号的上游请求按拟人化间隔（带随机抖动）错开，并限制单账号并发数、每分钟请求数与每日请求数（按账号时区自然日）。超过等待预算或达到分钟/日上限时返回切换账号信号；触发日上限时账号自动临时停用到次日零点。全局默认值见 `gateway.antigravity_pacing`，可用账号 Extra 的 `antigravity_pacing_enabled`、`antigravity_min_interval_ms`、`antigravity_jitter_percent`、`antigravity_max_concurrent`、`antigravity_max_rpm`、`antigravity_max_daily_requests`、`antigravity_max_wait_ms` 覆盖。
