@@ -1161,7 +1161,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 			headers.Set("chatgpt-account-id", chatgptAccountID)
 		}
 		headers.Set("originator", resolveOpenAIUpstreamOriginator(c, isCodexCLI))
-		headers.Set("version", codexCLIVersion)
+		headers.Set("version", s.codexCLIVersion())
 	}
 
 	betaValue := openAIWSBetaV2Value
@@ -1182,10 +1182,10 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		}
 	}
 	if s != nil && s.cfg != nil && s.cfg.Gateway.ForceCodexCLI {
-		headers.Set("user-agent", codexCLIUserAgent)
+		headers.Set("user-agent", s.codexCLIUserAgent())
 	}
 	if account != nil && account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(headers.Get("user-agent")) {
-		headers.Set("user-agent", codexCLIUserAgent)
+		headers.Set("user-agent", s.codexCLIUserAgent())
 	}
 
 	return headers, sessionResolution
@@ -1888,6 +1888,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if errors.As(err, &dialErr) && dialErr != nil && dialErr.StatusCode == http.StatusTooManyRequests {
 			s.persistOpenAIWSRateLimitSignal(ctx, account, dialErr.ResponseHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()))
 		}
+		if errors.As(err, &dialErr) && dialErr != nil {
+			if anomaly, anomalyReason := detectOpenAIAnomaly(dialErr.StatusCode, dialErr.ResponseHeaders, []byte(err.Error())); anomaly {
+				s.handleOpenAIAnomalyWithRetryAfter(ctx, account, dialErr.StatusCode, anomalyReason, parseOpenAIRetryAfter(dialErr.ResponseHeaders))
+			}
+		}
 		return nil, wrapOpenAIWSFallback(classifyOpenAIWSAcquireError(err), err)
 	}
 	// cleanExit 标记正常终端事件退出，此时上游不会再发送帧，连接可安全归还复用。
@@ -2385,14 +2390,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if account == nil {
 		return errors.New("account is nil")
 	}
-	pacingRelease, pacingErr := s.acquireOpenAIPacing(ctx, account)
-	if pacingErr != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return pacingErr
-	}
-	defer pacingRelease()
+	// 注意：WS 的节奏名额不再在会话建立时一次性占用并持有到连接结束，
+	// 而是在每一轮 response.create 发送前按轮获取（见 sendAndRelay 调用点），
+	// 避免长连接绕过 min_interval / RPM / 日上限，也避免会话长期占满并发名额。
 	if strings.TrimSpace(token) == "" {
 		return errors.New("token is empty")
 	}
@@ -2616,6 +2616,17 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			)
 		}
 		normalized = policyApplied
+		// OAuth 订阅账号的 WS response.create 同样补齐推理默认值
+		// （include/summary/模型后缀 effort），避免长连接多轮推理质量下降。
+		if account.Type == AccountTypeOAuth {
+			reasoningPayload, reasoningChanged, reasoningErr := applyCodexOAuthReasoningDefaultsRaw(normalized, originalModel)
+			if reasoningErr != nil {
+				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", reasoningErr)
+			}
+			if reasoningChanged {
+				normalized = reasoningPayload
+			}
+		}
 
 		return openAIWSClientPayload{
 			payloadRaw:         normalized,
@@ -2763,6 +2774,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if errors.As(acquireErr, &dialErr) && dialErr != nil && dialErr.StatusCode == http.StatusTooManyRequests {
 				s.persistOpenAIWSRateLimitSignal(ctx, account, dialErr.ResponseHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(acquireErr.Error()))
 			}
+			if errors.As(acquireErr, &dialErr) && dialErr != nil {
+				if anomaly, anomalyReason := detectOpenAIAnomaly(dialErr.StatusCode, dialErr.ResponseHeaders, []byte(acquireErr.Error())); anomaly {
+					s.handleOpenAIAnomalyWithRetryAfter(ctx, account, dialErr.StatusCode, anomalyReason, parseOpenAIRetryAfter(dialErr.ResponseHeaders))
+				}
+			}
 			if errors.Is(acquireErr, errOpenAIWSPreferredConnUnavailable) {
 				return nil, NewOpenAIWSClientCloseError(
 					coderws.StatusPolicyViolation,
@@ -2900,6 +2916,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if eventType == "error" {
 				errCodeRaw, errTypeRaw, errMsgRaw := parseOpenAIWSErrorEventFields(upstreamMessage)
 				s.persistOpenAIWSRateLimitSignal(ctx, account, lease.HandshakeHeaders(), upstreamMessage, errCodeRaw, errTypeRaw, errMsgRaw)
+				if anomaly, anomalyReason := detectOpenAIAnomalyFromMessage(errCodeRaw, errTypeRaw, errMsgRaw); anomaly {
+					s.handleOpenAIAnomalyWithRetryAfter(ctx, account, http.StatusForbidden, anomalyReason, parseOpenAIRetryAfter(lease.HandshakeHeaders()))
+				}
 				fallbackReason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
 				errCode, errType, errMessage := summarizeOpenAIWSErrorEventFieldsFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
 				recoverablePrevNotFound := fallbackReason == openAIWSIngressStagePreviousResponseNotFound &&
@@ -3008,6 +3027,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 			}
 			if isTerminalEvent {
+				s.resetOpenAIAnomaly(ctx, account.ID)
 				// 客户端已断连时，上游连接的 session 状态不可信，标记 broken 避免回池复用。
 				if clientDisconnected {
 					lease.MarkBroken()
@@ -3520,7 +3540,16 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			)
 		}
 
+		// 每轮向上游发送 response.create 前获取一次节奏名额，并在本轮结束后释放。
+		pacingRelease, pacingErr := s.acquireOpenAIPacing(ctx, account)
+		if pacingErr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return pacingErr
+		}
 		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentImageBillingModel, currentImageSizeTier)
+		pacingRelease()
 		if relayErr != nil {
 			lastTurnClean = false
 			if recoverIngressPrevResponseNotFound(relayErr, turn, connID) {

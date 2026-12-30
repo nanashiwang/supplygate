@@ -626,6 +626,9 @@ type GatewayConfig struct {
 	GeminiDebugResponseHeaders bool `mapstructure:"gemini_debug_response_headers"`
 	// ConnectionPoolIsolation: 上游连接池隔离策略（proxy/account/account_proxy）
 	ConnectionPoolIsolation string `mapstructure:"connection_pool_isolation"`
+	// CodexCLIVersion: 模拟的官方 Codex CLI 版本号，默认 0.180.0。
+	// 用于 User-Agent、version 头与账号探测，官方升级后可仅改配置无需发版。
+	CodexCLIVersion string `mapstructure:"codex_cli_version"`
 	// ForceCodexCLI: 强制将 OpenAI `/v1/responses` 请求按 Codex CLI 处理。
 	// 用于网关未透传/改写 User-Agent 时的兼容兜底（默认关闭，避免影响其他客户端）。
 	ForceCodexCLI bool `mapstructure:"force_codex_cli"`
@@ -1774,6 +1777,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.antigravity_pacing.max_rpm", 30)
 	viper.SetDefault("gateway.antigravity_pacing.max_daily_requests", 1500)
 	viper.SetDefault("gateway.antigravity_pacing.max_wait_ms", 10000)
+	viper.SetDefault("gateway.codex_cli_version", "0.180.0")
 	viper.SetDefault("gateway.openai_pacing.enabled", true)
 	viper.SetDefault("gateway.openai_pacing.min_interval_ms", 500)
 	viper.SetDefault("gateway.openai_pacing.jitter_percent", 40)

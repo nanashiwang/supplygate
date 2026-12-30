@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -358,6 +359,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			statusCode,
 			truncateOpenAIWSLogValue(err.Error(), openAIWSLogValueMaxLen),
 		)
+		if anomaly, anomalyReason := detectOpenAIAnomaly(statusCode, handshakeHeaders, []byte(err.Error())); anomaly {
+			s.handleOpenAIAnomalyWithRetryAfter(ctx, account, statusCode, anomalyReason, parseOpenAIRetryAfter(handshakeHeaders))
+		}
 		return s.mapOpenAIWSPassthroughDialError(err, statusCode, handshakeHeaders)
 	}
 	defer func() {
@@ -376,6 +380,31 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 
 	completedTurns := atomic.Int32{}
+	// 透传适配器按每个 response.create 帧获取节奏名额，在该轮完成时释放。
+	var pacingMu sync.Mutex
+	var pendingPacingRelease func()
+	acquireFramePacing := func() error {
+		rel, err := s.acquireOpenAIPacing(ctx, account)
+		if err != nil {
+			return err
+		}
+		pacingMu.Lock()
+		if pendingPacingRelease != nil {
+			pendingPacingRelease()
+		}
+		pendingPacingRelease = rel
+		pacingMu.Unlock()
+		return nil
+	}
+	releaseFramePacing := func() {
+		pacingMu.Lock()
+		if pendingPacingRelease != nil {
+			pendingPacingRelease()
+			pendingPacingRelease = nil
+		}
+		pacingMu.Unlock()
+	}
+	defer releaseFramePacing()
 	policyClientConn := &openAIWSPolicyEnforcingFrameConn{
 		inner: &openAIWSClientFrameConn{conn: clientConn},
 		// 注意线程安全：filter 仅在 runClientToUpstream 这一条
@@ -438,6 +467,19 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if policyErr == nil && blocked == nil &&
 				strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 				usageMeta.updateFromResponseCreate(out, requestModelForThisFrame)
+				// OAuth 订阅账号透传帧同样补齐推理默认值。
+				if account.Type == AccountTypeOAuth {
+					reasoningPayload, reasoningChanged, reasoningErr := applyCodexOAuthReasoningDefaultsRaw(out, requestModelForThisFrame)
+					if reasoningErr != nil {
+						return payload, nil, reasoningErr
+					}
+					if reasoningChanged {
+						out = reasoningPayload
+					}
+				}
+				if pacingErr := acquireFramePacing(); pacingErr != nil {
+					return payload, nil, pacingErr
+				}
 			}
 			return out, blocked, policyErr
 		},
@@ -471,6 +513,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				)
 			},
 			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
+				releaseFramePacing()
+				s.resetOpenAIAnomaly(ctx, account.ID)
 				turnNo := int(completedTurns.Add(1))
 				turnResult := &OpenAIForwardResult{
 					RequestID: turn.RequestID,

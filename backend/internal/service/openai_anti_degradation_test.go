@@ -7,11 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestApplyCodexOAuthReasoningDefaults_ModelSuffixEffortAndInclude(t *testing.T) {
@@ -124,3 +128,119 @@ func TestBuildOpenAIWSHeaders_OAuthVersionAndOriginator(t *testing.T) {
 
 // 确保 httptest 响应体关闭逻辑不会因为新增逻辑破坏（占位，避免未使用导入）。
 var _ = io.Discard
+
+func TestEnsureCodexIncludeEncryptedReasoning_RepairsNonArrayInclude(t *testing.T) {
+	reqBody := map[string]any{"include": "reasoning.encrypted_content"}
+	require.True(t, ensureCodexIncludeEncryptedReasoning(reqBody))
+	list, ok := reqBody["include"].([]any)
+	require.True(t, ok)
+	require.Equal(t, []any{"reasoning.encrypted_content"}, list)
+}
+
+func TestApplyCodexOAuthReasoningDefaultsRaw_PassthroughAndWS(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.4-high","input":[]}`)
+	updated, changed, err := applyCodexOAuthReasoningDefaultsRaw(body, "gpt-5.4-high")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Contains(t, gjson.GetBytes(updated, "include").Raw, "reasoning.encrypted_content")
+	require.Equal(t, "high", gjson.GetBytes(updated, "reasoning.effort").String())
+	require.Equal(t, "auto", gjson.GetBytes(updated, "reasoning.summary").String())
+
+	// 幂等
+	_, changedAgain, err := applyCodexOAuthReasoningDefaultsRaw(updated, "gpt-5.4-high")
+	require.NoError(t, err)
+	require.False(t, changedAgain)
+
+	// 显式 effort 优先
+	explicit := []byte(`{"model":"gpt-5.4-high","reasoning":{"effort":"low"}}`)
+	out, changed, err := applyCodexOAuthReasoningDefaultsRaw(explicit, "gpt-5.4-high")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "low", gjson.GetBytes(out, "reasoning.effort").String())
+	require.Equal(t, "auto", gjson.GetBytes(out, "reasoning.summary").String())
+}
+
+func TestEnsureOpenAIPassthroughCodexInstructions_FillsDefault(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.1-codex-max","input":[]}`)
+	updated, filled, err := ensureOpenAIPassthroughCodexInstructions("gpt-5.1-codex-max", body)
+	require.NoError(t, err)
+	require.True(t, filled)
+	require.Contains(t, gjson.GetBytes(updated, "instructions").String(), "You are")
+
+	// 已有 instructions 不覆盖
+	existing := []byte(`{"model":"gpt-5.1-codex-max","instructions":"custom"}`)
+	_, filled, err = ensureOpenAIPassthroughCodexInstructions("gpt-5.1-codex-max", existing)
+	require.NoError(t, err)
+	require.False(t, filled)
+
+	// 非 codex 模型不填充
+	_, filled, err = ensureOpenAIPassthroughCodexInstructions("gpt-5.4", body)
+	require.NoError(t, err)
+	require.False(t, filled)
+}
+
+func TestDetectOpenAIAnomaly_ExtendedCodesAndRetryAfter(t *testing.T) {
+	anomaly, reason := detectOpenAIAnomaly(http.StatusForbidden, nil, []byte(`{"error":{"code":"account_deactivated","message":"gone"}}`))
+	require.True(t, anomaly)
+	require.Equal(t, "account_deactivated", reason)
+
+	anomaly, reason = detectOpenAIAnomaly(http.StatusTooManyRequests, nil, []byte(`{"error":{"code":"usage_limit_reached"}}`))
+	require.True(t, anomaly)
+	require.Equal(t, "usage_limit_reached", reason)
+
+	anomaly, reason = detectOpenAIAnomalyFromMessage("", "", "Your account has been suspended")
+	require.True(t, anomaly)
+	require.NotEmpty(t, reason)
+
+	header := http.Header{"Retry-After": []string{"120"}}
+	require.Equal(t, 120*time.Second, parseOpenAIRetryAfter(header))
+	require.Equal(t, time.Duration(0), parseOpenAIRetryAfter(http.Header{"Retry-After": []string{"not-a-date"}}))
+}
+
+func TestCodexCLIVersionConfigurable(t *testing.T) {
+	svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{CodexCLIVersion: "0.200.1"}}}
+	require.Equal(t, "0.200.1", svc.codexCLIVersion())
+	require.Equal(t, "codex_cli_rs/0.200.1", svc.codexCLIUserAgent())
+
+	svcDefault := &OpenAIGatewayService{}
+	require.Equal(t, codexCLIVersion, svcDefault.codexCLIVersion())
+	require.Equal(t, codexCLIUserAgent, svcDefault.codexCLIUserAgent())
+}
+
+type stubOpenAIConcurrencyCache struct {
+	stubAntigravityPacingCache
+	mu       sync.Mutex
+	acquired int
+	released int
+}
+
+func (s *stubOpenAIConcurrencyCache) AcquireOpenAIPacingConcurrency(_ context.Context, _ int64, _ string, _ int, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.acquired++
+	return true, nil
+}
+
+func (s *stubOpenAIConcurrencyCache) ReleaseOpenAIPacingConcurrency(_ context.Context, _ int64, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.released++
+	return nil
+}
+
+func TestAcquireOpenAIPacing_CrossInstanceConcurrencyLease(t *testing.T) {
+	cache := &stubOpenAIConcurrencyCache{}
+	svc := &OpenAIGatewayService{
+		settingService: &SettingService{cfg: &config.Config{Gateway: config.GatewayConfig{
+			OpenAIPacing: config.OpenAIPacingConfig{Enabled: true, MaxConcurrent: 2, MaxWaitMs: 1000},
+		}}},
+		pacingCache: cache,
+	}
+	account := &Account{ID: 99, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	release, err := svc.acquireOpenAIPacing(context.Background(), account)
+	require.NoError(t, err)
+	require.NotNil(t, release)
+	release()
+	require.Equal(t, 1, cache.acquired)
+	require.Equal(t, 1, cache.released)
+}

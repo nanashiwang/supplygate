@@ -68,6 +68,21 @@ end
 return {1, 0, 'ok'}
 `)
 
+var antigravityConcurrencyAcquireScript = redis.NewScript(`
+local now = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+local token = ARGV[3]
+local max = tonumber(ARGV[4])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local count = redis.call('ZCARD', KEYS[1])
+if count >= max then
+    return 0
+end
+redis.call('ZADD', KEYS[1], now + ttl, token)
+redis.call('PEXPIRE', KEYS[1], ttl * 2)
+return 1
+`)
+
 var antigravityAnomalyIncrScript = redis.NewScript(`
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then
@@ -126,6 +141,37 @@ func (c *antigravityPacingCache) ReserveAntigravityRequest(
 		RetryAfter: time.Duration(waitMs) * time.Millisecond,
 		Reason:     reason,
 	}, nil
+}
+
+// AcquireOpenAIPacingConcurrency 跨实例获取 OpenAI 账号并发租约（有序集合 + 过期时间）。
+func (c *antigravityPacingCache) AcquireOpenAIPacingConcurrency(
+	ctx context.Context,
+	accountID int64,
+	token string,
+	max int,
+	ttl time.Duration,
+) (bool, error) {
+	key := antigravityPacingKeyPrefixFor(accountID) + "conc"
+	nowMs := time.Now().UnixMilli()
+	raw, err := antigravityConcurrencyAcquireScript.Run(ctx, c.rdb, []string{key},
+		nowMs,
+		ttl.Milliseconds(),
+		token,
+		max,
+	).Int64()
+	if err != nil {
+		return false, fmt.Errorf("acquire openai pacing concurrency: %w", err)
+	}
+	return raw == 1, nil
+}
+
+// ReleaseOpenAIPacingConcurrency 释放 OpenAI 账号并发租约。
+func (c *antigravityPacingCache) ReleaseOpenAIPacingConcurrency(ctx context.Context, accountID int64, token string) error {
+	key := antigravityPacingKeyPrefixFor(accountID) + "conc"
+	if err := c.rdb.ZRem(ctx, key, token).Err(); err != nil {
+		return fmt.Errorf("release openai pacing concurrency: %w", err)
+	}
+	return nil
 }
 
 // IncrementAntigravityAnomaly 递增账号连续风控异常计数并返回当前值。

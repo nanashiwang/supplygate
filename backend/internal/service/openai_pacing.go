@@ -2,14 +2,18 @@ package service
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/tidwall/gjson"
 )
 
 // OpenAI 订阅账号请求节奏与异常熔断。
@@ -28,7 +32,25 @@ const (
 	openAIPacingMaxWaitExtraKey     = "openai_max_wait_ms"
 	openAIDefaultPacingMaxWait      = 10 * time.Second
 	openAIPacingRetryJitterMaxMilli = 80
+	openAIPacingConcurrencyLeaseTTL = 30 * time.Minute
+	openAIPacingConcurrencyPoll     = 50 * time.Millisecond
 )
+
+// openAIPacingConcurrencyCache 是跨实例账号并发租约的可选扩展能力。
+// 实现方（Redis 缓存）存在时，并发上限在多实例部署下也生效；未实现时
+// 仅回退到进程内闸门。
+type openAIPacingConcurrencyCache interface {
+	AcquireOpenAIPacingConcurrency(ctx context.Context, accountID int64, token string, max int, ttl time.Duration) (bool, error)
+	ReleaseOpenAIPacingConcurrency(ctx context.Context, accountID int64, token string) error
+}
+
+func newOpenAIPacingLeaseToken() string {
+	buf := make([]byte, 16)
+	if _, err := cryptorand.Read(buf); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
 
 type openAIPacingSettings struct {
 	Enabled       bool
@@ -146,6 +168,40 @@ func (s *OpenAIGatewayService) acquireOpenAIPacing(ctx context.Context, account 
 			return nil, &openAIPacingLimitError{reason: "concurrency"}
 		}
 		release = gateRelease
+		// 跨实例并发租约：Redis 缓存实现了可选接口时，同时限制多实例总并发。
+		if concurrencyCache, ok := s.pacingCache.(openAIPacingConcurrencyCache); ok && concurrencyCache != nil {
+			token := newOpenAIPacingLeaseToken()
+			deadline := time.Now().Add(settings.MaxWait)
+			for {
+				acquired, err := concurrencyCache.AcquireOpenAIPacingConcurrency(ctx, account.ID, token, settings.MaxConcurrent, openAIPacingConcurrencyLeaseTTL)
+				if err != nil {
+					logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] concurrency_lease_failed account=%d error=%v", account.ID, err)
+					break
+				}
+				if acquired {
+					prevRelease := release
+					release = func() {
+						relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+						_ = concurrencyCache.ReleaseOpenAIPacingConcurrency(relCtx, account.ID, token)
+						cancel()
+						prevRelease()
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					release()
+					return nil, &openAIPacingLimitError{reason: "concurrency"}
+				}
+				timer := time.NewTimer(openAIPacingConcurrencyPoll)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					release()
+					return nil, ctx.Err()
+				case <-timer.C:
+				}
+			}
+		}
 	}
 
 	if s.pacingCache == nil || (settings.MinInterval <= 0 && settings.MaxRPM <= 0 && settings.MaxDaily <= 0) {
@@ -214,16 +270,65 @@ var openAIAnomalyKeywords = []string{
 	"challenge required",
 	"challenge_required",
 	"risk control",
+	"account_deactivated",
+	"account deactivated",
+	"account_suspended",
+	"account suspended",
+	"account_disabled",
+	"account has been disabled",
+	"account has been deactivated",
+	"account has been suspended",
+	"usage_limit_reached",
+}
+
+var openAIAnomalyCodes = map[string]bool{
+	"account_deactivated":        true,
+	"account_suspended":          true,
+	"account_disabled":           true,
+	"deactivated":                true,
+	"usage_limit_reached":        true,
+	"billing_hard_limit_reached": true,
 }
 
 func detectOpenAIAnomaly(statusCode int, header http.Header, body []byte) (bool, string) {
 	if statusCode != http.StatusForbidden && statusCode != http.StatusTooManyRequests {
 		return false, ""
 	}
-	if strings.Contains(strings.ToLower(header.Get("Content-Type")), "text/html") {
+	if header != nil && strings.Contains(strings.ToLower(header.Get("Content-Type")), "text/html") {
 		return true, "html_challenge"
 	}
 	lower := strings.ToLower(strings.TrimSpace(string(body)))
+	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") {
+		return true, "html_challenge"
+	}
+	if gjson.ValidBytes(body) {
+		for _, path := range []string{"error.code", "error.type", "code"} {
+			code := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, path).String()))
+			if code != "" && openAIAnomalyCodes[code] {
+				return true, code
+			}
+		}
+	}
+	for _, keyword := range openAIAnomalyKeywords {
+		if strings.Contains(lower, keyword) {
+			return true, keyword
+		}
+	}
+	return false, ""
+}
+
+// detectOpenAIAnomalyFromMessage 供 WebSocket error 事件等没有 HTTP 状态码的路径使用。
+func detectOpenAIAnomalyFromMessage(code, errType, message string) (bool, string) {
+	for _, candidate := range []string{code, errType} {
+		lower := strings.ToLower(strings.TrimSpace(candidate))
+		if lower != "" && openAIAnomalyCodes[lower] {
+			return true, lower
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(message))
+	if lower == "" {
+		return false, ""
+	}
 	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") {
 		return true, "html_challenge"
 	}
@@ -235,8 +340,35 @@ func detectOpenAIAnomaly(statusCode int, header http.Header, body []byte) (bool,
 	return false, ""
 }
 
+// parseOpenAIRetryAfter 解析 Retry-After（秒数或 HTTP 日期），无效时返回 0。
+func parseOpenAIRetryAfter(header http.Header) time.Duration {
+	if header == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(raw); err == nil {
+		if seconds > 0 {
+			return time.Duration(seconds) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 func (s *OpenAIGatewayService) handleOpenAIAnomaly(ctx context.Context, account *Account, statusCode int, reason string) {
-	if account == nil {
+	s.handleOpenAIAnomalyWithRetryAfter(ctx, account, statusCode, reason, 0)
+}
+
+func (s *OpenAIGatewayService) handleOpenAIAnomalyWithRetryAfter(ctx context.Context, account *Account, statusCode int, reason string, retryAfter time.Duration) {
+	if account == nil || account.Type != AccountTypeOAuth {
 		return
 	}
 	count := int64(1)
@@ -248,6 +380,12 @@ func (s *OpenAIGatewayService) handleOpenAIAnomaly(ctx context.Context, account 
 		}
 	}
 	cooldown := antigravityAnomalyCooldown(count)
+	if retryAfter > cooldown {
+		cooldown = retryAfter
+	}
+	if maxCooldown := 24 * time.Hour; cooldown > maxCooldown {
+		cooldown = maxCooldown
+	}
 	until := time.Now().Add(cooldown)
 	msg := fmt.Sprintf("openai anomaly (%s, status=%d) x%d (auto pause %v)", reason, statusCode, count, cooldown)
 	if s.accountRepo != nil {
@@ -255,7 +393,7 @@ func (s *OpenAIGatewayService) handleOpenAIAnomaly(ctx context.Context, account 
 			logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_temp_unschedule_failed account=%d error=%v", account.ID, err)
 		}
 	}
-	logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_detected account=%d status=%d reason=%s count=%d pause=%v", account.ID, statusCode, reason, count, cooldown)
+	logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_detected account=%d status=%d reason=%s count=%d pause=%v retry_after=%v", account.ID, statusCode, reason, count, cooldown, retryAfter)
 }
 
 func (s *OpenAIGatewayService) resetOpenAIAnomaly(ctx context.Context, accountID int64) {

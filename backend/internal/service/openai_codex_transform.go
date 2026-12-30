@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 var codexModelMap = map[string]string{
@@ -1322,7 +1324,10 @@ func ensureCodexIncludeEncryptedReasoning(reqBody map[string]any) bool {
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return false
+		// include 存在但不是数组（例如字符串/null 等异常值），统一修正为数组，
+		// 否则上游拿不到 encrypted_content，多轮推理上下文会丢失。
+		reqBody["include"] = []any{target}
+		return true
 	}
 	for _, item := range list {
 		if s, ok := item.(string); ok && s == target {
@@ -1331,4 +1336,74 @@ func ensureCodexIncludeEncryptedReasoning(reqBody map[string]any) bool {
 	}
 	reqBody["include"] = append(list, target)
 	return true
+}
+
+// applyCodexOAuthReasoningDefaultsRaw 是 applyCodexOAuthReasoningDefaults 的
+// 字节级版本，供透传与 WebSocket 帧路径使用（避免整包反序列化）。
+func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, bool, error) {
+	if len(body) == 0 || !gjson.ValidBytes(body) {
+		return body, false, nil
+	}
+	const target = "reasoning.encrypted_content"
+	updated := body
+	modified := false
+
+	include := gjson.GetBytes(updated, "include")
+	if !include.Exists() || include.Type == gjson.Null || !include.IsArray() {
+		next, err := sjson.SetBytes(updated, "include", []string{target})
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	} else {
+		hasTarget := false
+		include.ForEach(func(_, item gjson.Result) bool {
+			if item.Type == gjson.String && item.String() == target {
+				hasTarget = true
+				return false
+			}
+			return true
+		})
+		if !hasTarget {
+			next, err := sjson.SetBytes(updated, "include.-1", target)
+			if err != nil {
+				return body, false, err
+			}
+			updated = next
+			modified = true
+		}
+	}
+
+	effort, hasSuffix := extractOpenAIReasoningEffortSuffix(model)
+	reasoning := gjson.GetBytes(updated, "reasoning")
+	hasReasoning := reasoning.Exists() && reasoning.IsObject()
+	if !hasReasoning {
+		if !hasSuffix {
+			return updated, modified, nil
+		}
+		next, err := sjson.SetBytes(updated, "reasoning", map[string]any{"effort": effort, "summary": "auto"})
+		if err != nil {
+			return body, false, err
+		}
+		return next, true, nil
+	}
+
+	if hasSuffix && strings.TrimSpace(gjson.GetBytes(updated, "reasoning.effort").String()) == "" {
+		next, err := sjson.SetBytes(updated, "reasoning.effort", effort)
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	}
+	if !gjson.GetBytes(updated, "reasoning.summary").Exists() {
+		next, err := sjson.SetBytes(updated, "reasoning.summary", "auto")
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	}
+	return updated, modified, nil
 }

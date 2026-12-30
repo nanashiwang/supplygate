@@ -1,3 +1,14 @@
+## v0.0.105 更新说明
+
+- OAuth 透传路径补齐推理默认值：`include: ["reasoning.encrypted_content"]`、模型后缀回写 `reasoning.effort`、`reasoning.summary: auto`；缺少 `prompt_cache_key` 时按请求内容派生稳定缓存键。
+- 透传模式下 Codex 模型缺少有效 `instructions` 时不再本地 403 拒绝，改为填充内置官方 Codex 默认提示词后继续转发。
+- WebSocket 入口与 WS v2 透传适配器同步补齐 OAuth 推理默认值；WS 异常事件与握手失败接入异常熔断（验证码、异常流量、账号停用/用量上限等），成功轮次复位计数。
+- WS 请求节奏改为按每轮 `response.create` 获取并释放名额，避免长连接绕过间隔/RPM/日上限，也不再长期占用并发名额。
+- 新增 Redis 跨实例并发租约，多实例部署下 `max_concurrent` 同样生效；进程内闸门继续作为第一层保护。
+- 异常检测补充 `account_deactivated`、`account_suspended`、`usage_limit_reached` 等错误码，并解析 `Retry-After`（秒数或 HTTP 日期）作为停用时长下限（上限 24 小时）。
+- 修复 `include` 存在但不是数组时未补 `reasoning.encrypted_content` 的问题。
+- Codex CLI 版本改为可配置（`gateway.codex_cli_version`，默认 `0.180.0`），User-Agent、`version` 头随配置生效，官方升级后无需发版即可切换。
+
 ## v0.0.103 更新说明
 
 - 对齐官方 Codex CLI 0.180.0：订阅账号默认 User-Agent、`version` 请求头、账号探测版本与 OAuth token 换取/刷新 UA 统一为 `codex_cli_rs/0.180.0`；普通 `/responses` 与 WS 请求补齐 `version` 头；非官方客户端 UA 在非透传 OAuth 路径也兜底为官方 UA，`originator` 缺省为 `codex_cli_rs`（保留官方客户端自带值，不再回退 `opencode`）。

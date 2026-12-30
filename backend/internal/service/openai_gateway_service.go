@@ -59,6 +59,21 @@ const (
 	openAICodexSnapshotPersistMinInterval = 30 * time.Second
 )
 
+// codexCLIVersion 返回当前生效的 Codex CLI 版本（可由 gateway.codex_cli_version 覆盖）。
+func (s *OpenAIGatewayService) codexCLIVersion() string {
+	if s != nil && s.cfg != nil {
+		if v := strings.TrimSpace(s.cfg.Gateway.CodexCLIVersion); v != "" {
+			return v
+		}
+	}
+	return codexCLIVersion
+}
+
+// codexCLIUserAgent 返回当前生效的 Codex CLI User-Agent。
+func (s *OpenAIGatewayService) codexCLIUserAgent() string {
+	return "codex_cli_rs/" + s.codexCLIVersion()
+}
+
 // OpenAI allowed headers whitelist (for non-passthrough).
 var openaiAllowedHeaders = map[string]bool{
 	"accept-language":       true,
@@ -2802,7 +2817,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
 			if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, respBody); anomaly {
-				s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+				s.handleOpenAIAnomalyWithRetryAfter(ctx, account, resp.StatusCode, reason, parseOpenAIRetryAfter(resp.Header))
 			}
 			upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 			upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -2932,35 +2947,46 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	}
 
 	if account != nil && account.Type == AccountTypeOAuth {
-		if rejectReason := detectOpenAIPassthroughInstructionsRejectReason(reqModel, body); rejectReason != "" {
-			rejectMsg := "OpenAI codex passthrough requires a non-empty instructions field"
-			setOpsUpstreamError(c, http.StatusForbidden, rejectMsg, "")
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-				Platform:           account.Platform,
-				AccountID:          account.ID,
-				AccountName:        account.Name,
-				UpstreamStatusCode: http.StatusForbidden,
-				Passthrough:        true,
-				Kind:               "request_error",
-				Message:            rejectMsg,
-				Detail:             rejectReason,
-			})
-			logOpenAIPassthroughInstructionsRejected(ctx, c, account, reqModel, rejectReason, body)
-			c.JSON(http.StatusForbidden, gin.H{
-				"error": gin.H{
-					"type":    "forbidden_error",
-					"message": rejectMsg,
-				},
-			})
-			return nil, fmt.Errorf("openai passthrough rejected before upstream: %s", rejectReason)
+		compact := isOpenAIResponsesCompactPath(c)
+		// Codex 模型缺少有效 instructions 时，不再本地 403 拒绝，而是填充
+		// 官方 Codex 默认提示词，保证第三方客户端透传模式下也能获得完整推理质量。
+		if filledBody, filled, fillErr := ensureOpenAIPassthroughCodexInstructions(reqModel, body); fillErr != nil {
+			return nil, fillErr
+		} else if filled {
+			body = filledBody
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI 自动透传] OAuth 透传补齐默认 instructions: account=%d model=%s", account.ID, reqModel)
 		}
 
-		normalizedBody, normalized, err := normalizeOpenAIPassthroughOAuthBody(body, isOpenAIResponsesCompactPath(c))
+		normalizedBody, normalized, err := normalizeOpenAIPassthroughOAuthBody(body, compact)
 		if err != nil {
 			return nil, err
 		}
 		if normalized {
 			body = normalizedBody
+		}
+		// 透传路径同样补齐 OAuth Codex 推理默认值（include/summary/后缀 effort）。
+		if !compact {
+			modelForReasoning := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+			if modelForReasoning == "" {
+				modelForReasoning = reqModel
+			}
+			reasoningBody, reasoningChanged, reasoningErr := applyCodexOAuthReasoningDefaultsRaw(body, modelForReasoning)
+			if reasoningErr != nil {
+				return nil, fmt.Errorf("apply passthrough reasoning defaults: %w", reasoningErr)
+			}
+			if reasoningChanged {
+				body = reasoningBody
+			}
+		}
+		// 缺少 prompt_cache_key 时按请求内容派生稳定缓存键，对齐非透传原生路径。
+		if !compact && strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String()) == "" {
+			if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(body)); derived != "" {
+				nextBody, setErr := sjson.SetBytes(body, "prompt_cache_key", derived)
+				if setErr != nil {
+					return nil, fmt.Errorf("set passthrough prompt_cache_key: %w", setErr)
+				}
+				body = nextBody
+			}
 		}
 		reqStream = gjson.GetBytes(body, "stream").Bool()
 	}
@@ -3247,7 +3273,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		clientSessionID := strings.TrimSpace(req.Header.Get("session_id"))
 		clientConversationID := strings.TrimSpace(req.Header.Get("conversation_id"))
 		if req.Header.Get("version") == "" {
-			req.Header.Set("version", codexCLIVersion)
+			req.Header.Set("version", s.codexCLIVersion())
 		}
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
@@ -3284,11 +3310,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		req.Header.Set("user-agent", customUA)
 	}
 	if s.cfg != nil && s.cfg.Gateway.ForceCodexCLI {
-		req.Header.Set("user-agent", codexCLIUserAgent)
+		req.Header.Set("user-agent", s.codexCLIUserAgent())
 	}
 	// OAuth 安全透传：对非 Codex UA 统一兜底，降低被上游风控拦截概率。
 	if account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(req.Header.Get("user-agent")) {
-		req.Header.Set("user-agent", codexCLIUserAgent)
+		req.Header.Set("user-agent", s.codexCLIUserAgent())
 	}
 
 	if req.Header.Get("content-type") == "" {
@@ -3316,7 +3342,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 ) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, body); anomaly {
-		s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+		s.handleOpenAIAnomalyWithRetryAfter(ctx, account, resp.StatusCode, reason, parseOpenAIRetryAfter(resp.Header))
 	}
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
@@ -3362,7 +3388,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 ) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if anomaly, reason := detectOpenAIAnomaly(resp.StatusCode, resp.Header, body); anomaly {
-		s.handleOpenAIAnomaly(ctx, account, resp.StatusCode, reason)
+		s.handleOpenAIAnomalyWithRetryAfter(ctx, account, resp.StatusCode, reason, parseOpenAIRetryAfter(resp.Header))
 	}
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
@@ -3975,7 +4001,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		}
 		apiKeyID := getAPIKeyIDFromContext(c)
 		if req.Header.Get("version") == "" {
-			req.Header.Set("version", codexCLIVersion)
+			req.Header.Set("version", s.codexCLIVersion())
 		}
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
@@ -4002,12 +4028,12 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	// 若开启 ForceCodexCLI，则强制将上游 User-Agent 伪装为 Codex CLI。
 	// 用于网关未透传/改写 User-Agent 时，仍能命中 Codex 侧识别逻辑。
 	if s.cfg != nil && s.cfg.Gateway.ForceCodexCLI {
-		req.Header.Set("user-agent", codexCLIUserAgent)
+		req.Header.Set("user-agent", s.codexCLIUserAgent())
 	}
 	// OAuth 订阅账号：对非 Codex 官方 UA 统一兜底为官方 Codex UA，
 	// 与透传/WS 路径保持一致，避免第三方客户端 UA 触发降智或风控。
 	if account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(req.Header.Get("user-agent")) {
-		req.Header.Set("user-agent", codexCLIUserAgent)
+		req.Header.Set("user-agent", s.codexCLIUserAgent())
 	}
 
 	// Ensure required headers exist
@@ -5945,23 +5971,26 @@ func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, boo
 	return normalized, changed, nil
 }
 
-func detectOpenAIPassthroughInstructionsRejectReason(reqModel string, body []byte) string {
+// ensureOpenAIPassthroughCodexInstructions 在 Codex 模型透传请求缺少有效
+// instructions 时填充官方 Codex 默认提示词，而不是直接拒绝请求。
+func ensureOpenAIPassthroughCodexInstructions(reqModel string, body []byte) ([]byte, bool, error) {
 	model := strings.ToLower(strings.TrimSpace(reqModel))
 	if !strings.Contains(model, "codex") {
-		return ""
+		return body, false, nil
 	}
-
 	instructions := gjson.GetBytes(body, "instructions")
-	if !instructions.Exists() {
-		return "instructions_missing"
+	if instructions.Exists() && instructions.Type == gjson.String && strings.TrimSpace(instructions.String()) != "" {
+		return body, false, nil
 	}
-	if instructions.Type != gjson.String {
-		return "instructions_not_string"
+	defaultInstructions := strings.TrimSpace(openai.DefaultInstructions)
+	if defaultInstructions == "" {
+		defaultInstructions = "You are a helpful coding assistant."
 	}
-	if strings.TrimSpace(instructions.String()) == "" {
-		return "instructions_empty"
+	updated, err := sjson.SetBytes(body, "instructions", defaultInstructions)
+	if err != nil {
+		return body, false, fmt.Errorf("set passthrough default instructions: %w", err)
 	}
-	return ""
+	return updated, true, nil
 }
 
 func extractOpenAIReasoningEffortFromBody(body []byte, requestedModel string) *string {
