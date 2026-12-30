@@ -69,36 +69,52 @@ func (s *OpenAIGatewayService) codexCLIVersion() string {
 	return codexCLIVersion
 }
 
-// codexCLIUserAgent 返回当前生效的 Codex CLI User-Agent。
+// codexCLIUserAgent 返回当前生效的 Codex CLI User-Agent（与官方抓包同格式）。
 func (s *OpenAIGatewayService) codexCLIUserAgent() string {
-	return "codex_cli_rs/" + s.codexCLIVersion()
+	return codexOfficialUserAgent(s.codexCLIVersion())
 }
 
 // OpenAI allowed headers whitelist (for non-passthrough).
 var openaiAllowedHeaders = map[string]bool{
-	"accept-language":       true,
-	"content-type":          true,
-	"conversation_id":       true,
-	"user-agent":            true,
-	"originator":            true,
-	"session_id":            true,
-	"x-codex-turn-state":    true,
-	"x-codex-turn-metadata": true,
+	"accept-language":                        true,
+	"content-type":                           true,
+	"conversation_id":                        true,
+	"user-agent":                             true,
+	"originator":                             true,
+	"session_id":                             true,
+	"session-id":                             true,
+	"thread-id":                              true,
+	"x-client-request-id":                    true,
+	"x-codex-beta-features":                  true,
+	"x-codex-exclude":                        true,
+	"x-codex-exclude-stream-fields":          true,
+	"x-codex-turn-state":                     true,
+	"x-codex-turn-metadata":                  true,
+	"x-codex-window-id":                      true,
+	"x-openai-internal-codex-responses-lite": true,
 }
 
 // OpenAI passthrough allowed headers whitelist.
 // 透传模式下仅放行这些低风险请求头，避免将非标准/环境噪声头传给上游触发风控。
 var openaiPassthroughAllowedHeaders = map[string]bool{
-	"accept":                true,
-	"accept-language":       true,
-	"content-type":          true,
-	"conversation_id":       true,
-	"openai-beta":           true,
-	"user-agent":            true,
-	"originator":            true,
-	"session_id":            true,
-	"x-codex-turn-state":    true,
-	"x-codex-turn-metadata": true,
+	"accept":                                 true,
+	"accept-language":                        true,
+	"content-type":                           true,
+	"conversation_id":                        true,
+	"openai-beta":                            true,
+	"user-agent":                             true,
+	"originator":                             true,
+	"session_id":                             true,
+	"session-id":                             true,
+	"thread-id":                              true,
+	"x-client-request-id":                    true,
+	"x-codex-beta-features":                  true,
+	"x-codex-exclude":                        true,
+	"x-codex-exclude-stream-fields":          true,
+	"x-codex-turn-state":                     true,
+	"x-codex-turn-metadata":                  true,
+	"x-codex-window-id":                      true,
+	"x-openai-internal-codex-responses-lite": true,
 }
 
 // codex_cli_only 拒绝时记录的请求头白名单（仅用于诊断日志，不参与上游透传）
@@ -2214,11 +2230,18 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		patchDisabled = true
 	}
 
-	// 非透传模式下，instructions 为空时注入默认指令。
-	if isInstructionsEmpty(reqBody) && !compatMessagesBridge {
-		reqBody["instructions"] = "You are a helpful coding assistant."
+	// 非透传模式下，API Key 账号在 instructions 为空时注入默认指令。
+	// OAuth 订阅账号交由 applyCodexOAuthTransform 处理：官方 Codex 客户端
+	// （input 中已带 developer/system 指令）不注入顶层 instructions，缺失时
+	// 填充内置官方 Codex 提示词，避免短句指令导致降智。
+	if isInstructionsEmpty(reqBody) && !compatMessagesBridge && account.Type != AccountTypeOAuth {
+		defaultInstructions := strings.TrimSpace(openai.DefaultInstructions)
+		if defaultInstructions == "" {
+			defaultInstructions = "You are a helpful coding assistant."
+		}
+		reqBody["instructions"] = defaultInstructions
 		bodyModified = true
-		markPatchSet("instructions", "You are a helpful coding assistant.")
+		disablePatch()
 	}
 
 	if codexImageGenerationBridgeEnabled && ensureOpenAIResponsesImageGenerationTool(reqBody) {
@@ -2380,6 +2403,22 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					bodyModified = true
 					disablePatch()
 				}
+			}
+		}
+		if !isCompactRequest && !compatMessagesBridge && promptCacheKey != "" && !isUUIDForm(promptCacheKey) {
+			normalizedKey := normalizeCodexPromptCacheKeyForOfficial(apiKeyID, promptCacheKey)
+			if normalizedKey != "" && normalizedKey != promptCacheKey {
+				promptCacheKey = normalizedKey
+				reqBody["prompt_cache_key"] = normalizedKey
+				bodyModified = true
+				disablePatch()
+			}
+		}
+		if !isCompactRequest && !compatMessagesBridge && promptCacheKey != "" {
+			originator := resolveOpenAIUpstreamOriginator(c, isCodexCLI)
+			if applyCodexOfficialClientMetadata(reqBody, isolateOpenAISessionID(apiKeyID, promptCacheKey), originator) {
+				bodyModified = true
+				disablePatch()
 			}
 		}
 	}
@@ -2978,14 +3017,42 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				body = reasoningBody
 			}
 		}
-		// 缺少 prompt_cache_key 时按请求内容派生稳定缓存键，对齐非透传原生路径。
-		if !compact && strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String()) == "" {
-			if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(body)); derived != "" {
-				nextBody, setErr := sjson.SetBytes(body, "prompt_cache_key", derived)
+		// 缺少 prompt_cache_key 时按请求内容派生稳定缓存键，并归一化为 UUID 形式，
+		// 对齐官方 Codex CLI（session UUID），避免 compat_cs_ 前缀暴露非官方特征。
+		if !compact {
+			apiKeyID := getAPIKeyIDFromContext(c)
+			existingKey := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+			if existingKey == "" {
+				if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(body)); derived != "" {
+					normalized := normalizeCodexPromptCacheKeyForOfficial(apiKeyID, derived)
+					nextBody, setErr := sjson.SetBytes(body, "prompt_cache_key", normalized)
+					if setErr != nil {
+						return nil, fmt.Errorf("set passthrough prompt_cache_key: %w", setErr)
+					}
+					body = nextBody
+					existingKey = normalized
+				}
+			} else if !isUUIDForm(existingKey) {
+				normalized := normalizeCodexPromptCacheKeyForOfficial(apiKeyID, existingKey)
+				nextBody, setErr := sjson.SetBytes(body, "prompt_cache_key", normalized)
 				if setErr != nil {
-					return nil, fmt.Errorf("set passthrough prompt_cache_key: %w", setErr)
+					return nil, fmt.Errorf("normalize passthrough prompt_cache_key: %w", setErr)
 				}
 				body = nextBody
+				existingKey = normalized
+			}
+			if existingKey != "" {
+				meta := map[string]any{}
+				if gjson.GetBytes(body, "client_metadata").Exists() && gjson.GetBytes(body, "client_metadata").IsObject() {
+					_ = json.Unmarshal([]byte(gjson.GetBytes(body, "client_metadata").Raw), &meta)
+				}
+				if applyCodexOfficialClientMetadata(meta, existingKey, "codex_cli_rs") {
+					nextBody, setErr := sjson.SetBytes(body, "client_metadata", meta)
+					if setErr != nil {
+						return nil, fmt.Errorf("set passthrough client_metadata: %w", setErr)
+					}
+					body = nextBody
+				}
 			}
 		}
 		reqStream = gjson.GetBytes(body, "stream").Bool()
@@ -3271,10 +3338,15 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		apiKeyID := getAPIKeyIDFromContext(c)
 		// 先保存客户端原始值，再做 compact 补充，避免后续统一隔离时读到已处理的值。
 		clientSessionID := strings.TrimSpace(req.Header.Get("session_id"))
+		clientSessionIDHyphen := strings.TrimSpace(req.Header.Get("session-id"))
 		clientConversationID := strings.TrimSpace(req.Header.Get("conversation_id"))
-		if req.Header.Get("version") == "" {
-			req.Header.Set("version", s.codexCLIVersion())
-		}
+		// 官方 Codex CLI 0.180.0 HTTP 请求不携带 version / OpenAI-Beta，不再补齐。
+		req.Header.Del("version")
+		req.Header.Del("OpenAI-Beta")
+		req.Header.Del("session-id")
+		req.Header.Del("thread-id")
+		req.Header.Del("x-client-request-id")
+		req.Header.Del("x-codex-window-id")
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
 			if clientSessionID == "" {
@@ -3283,12 +3355,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		} else if req.Header.Get("accept") == "" {
 			req.Header.Set("accept", "text/event-stream")
 		}
-		if req.Header.Get("OpenAI-Beta") == "" {
-			req.Header.Set("OpenAI-Beta", "responses=experimental")
+		originator := "codex_cli_rs"
+		if existing := strings.TrimSpace(req.Header.Get("originator")); existing != "" && isOpenAIOfficialOriginator(existing) {
+			originator = existing
 		}
-		if req.Header.Get("originator") == "" {
-			req.Header.Set("originator", "codex_cli_rs")
-		}
+		req.Header.Set("originator", originator)
 		// 用隔离后的 session 标识符覆盖客户端透传值，防止跨用户会话碰撞。
 		if clientSessionID == "" {
 			clientSessionID = promptCacheKey
@@ -3296,12 +3367,17 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		if clientConversationID == "" {
 			clientConversationID = promptCacheKey
 		}
+		effectiveSession := ""
 		if clientSessionID != "" {
-			req.Header.Set("session_id", isolateOpenAISessionID(apiKeyID, clientSessionID))
+			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionID)
+			req.Header.Set("session_id", effectiveSession)
+		} else if clientSessionIDHyphen != "" {
+			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
 		}
 		if clientConversationID != "" {
 			req.Header.Set("conversation_id", isolateOpenAISessionID(apiKeyID, clientConversationID))
 		}
+		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
 	}
 
 	// 透传模式也支持账户自定义 User-Agent 与 ForceCodexCLI 兜底。
@@ -3989,34 +4065,45 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		compatMessagesBridge := isOpenAICompatMessagesBridgeContext(c) || isOpenAICompatMessagesBridgeBody(body)
 		// 清除客户端透传的 session 头，后续用隔离后的值重新设置，防止跨用户会话碰撞。
 		clientConversationID := strings.TrimSpace(req.Header.Get("conversation_id"))
+		clientSessionIDHyphen := strings.TrimSpace(req.Header.Get("session-id"))
 		req.Header.Del("conversation_id")
 		req.Header.Del("session_id")
+		req.Header.Del("session-id")
+		req.Header.Del("thread-id")
+		req.Header.Del("x-client-request-id")
+		req.Header.Del("x-codex-window-id")
+		// 官方 Codex CLI 0.180.0 的 HTTP 请求不携带 version / OpenAI-Beta，
+		// 这里不再补齐，避免出现官方客户端不存在的头。
+		req.Header.Del("version")
+		req.Header.Del("OpenAI-Beta")
 
+		originator := resolveOpenAIUpstreamOriginator(c, isCodexCLI)
 		if compatMessagesBridge {
-			req.Header.Del("OpenAI-Beta")
 			req.Header.Del("originator")
 		} else {
-			req.Header.Set("OpenAI-Beta", "responses=experimental")
-			req.Header.Set("originator", resolveOpenAIUpstreamOriginator(c, isCodexCLI))
+			req.Header.Set("originator", originator)
 		}
 		apiKeyID := getAPIKeyIDFromContext(c)
-		if req.Header.Get("version") == "" {
-			req.Header.Set("version", s.codexCLIVersion())
-		}
+		effectiveSession := ""
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
 			compactSession := resolveOpenAICompactSessionID(c)
-			req.Header.Set("session_id", isolateOpenAISessionID(apiKeyID, compactSession))
+			effectiveSession = isolateOpenAISessionID(apiKeyID, compactSession)
+			req.Header.Set("session_id", effectiveSession)
 		} else {
 			req.Header.Set("accept", "text/event-stream")
 		}
 		if promptCacheKey != "" {
 			isolated := isolateOpenAISessionID(apiKeyID, promptCacheKey)
+			effectiveSession = isolated
 			req.Header.Set("session_id", isolated)
 			if !compatMessagesBridge || clientConversationID != "" {
 				req.Header.Set("conversation_id", isolated)
 			}
+		} else if clientSessionIDHyphen != "" {
+			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
 		}
+		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
 	}
 
 	// Apply custom User-Agent if configured
@@ -5980,6 +6067,23 @@ func ensureOpenAIPassthroughCodexInstructions(reqModel string, body []byte) ([]b
 	}
 	instructions := gjson.GetBytes(body, "instructions")
 	if instructions.Exists() && instructions.Type == gjson.String && strings.TrimSpace(instructions.String()) != "" {
+		return body, false, nil
+	}
+	// 官方 Codex CLI 0.180.0 把系统提示放在 input 的 developer 消息中，不再发送
+	// 顶层 instructions；对已带 developer/system 指令的请求不注入额外顶层字段。
+	hasDeveloperInstructions := false
+	gjson.GetBytes(body, "input").ForEach(func(_, item gjson.Result) bool {
+		role := item.Get("role").String()
+		if role != "developer" && role != "system" {
+			return true
+		}
+		if strings.TrimSpace(item.Get("content").Raw) != "" && item.Get("content").Raw != "null" {
+			hasDeveloperInstructions = true
+			return false
+		}
+		return true
+	})
+	if hasDeveloperInstructions {
 		return body, false, nil
 	}
 	defaultInstructions := strings.TrimSpace(openai.DefaultInstructions)

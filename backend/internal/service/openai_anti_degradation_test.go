@@ -115,10 +115,20 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	}
 	req, err := svc.buildUpstreamRequest(context.Background(), c, account, []byte(`{"model":"gpt-5.4"}`), "tok", true, "cache-key", false)
 	require.NoError(t, err)
-	require.Equal(t, codexCLIUserAgent, req.Header.Get("user-agent"))
-	require.Equal(t, codexCLIVersion, req.Header.Get("version"))
+	require.Equal(t, codexOfficialUserAgent(codexCLIVersion), req.Header.Get("user-agent"))
+	// 官方 HTTP 请求不携带 version / OpenAI-Beta
+	require.Empty(t, req.Header.Get("version"))
+	require.Empty(t, req.Header.Get("OpenAI-Beta"))
 	require.Equal(t, "codex_cli_rs", req.Header.Get("originator"))
-	require.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, req.Header.Get("session_id"))
+	uuidPattern := `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+	require.Regexp(t, uuidPattern, req.Header.Get("session_id"))
+	require.Equal(t, req.Header.Get("session_id"), req.Header.Get("thread-id"))
+	require.Equal(t, req.Header.Get("session_id"), req.Header.Get("x-client-request-id"))
+	require.Equal(t, req.Header.Get("session_id")+":0", req.Header.Get("x-codex-window-id"))
+	require.Equal(t, codexOfficialBetaFeatures, req.Header.Get("x-codex-beta-features"))
+	require.Equal(t, codexOfficialExcludeHeaders, req.Header.Get("x-codex-exclude"))
+	require.Equal(t, codexOfficialExcludeStreamFields, req.Header.Get("x-codex-exclude-stream-fields"))
+	require.Equal(t, "true", req.Header.Get(codexOfficialResponsesLiteHeader))
 }
 
 func TestBuildOpenAIWSHeaders_OAuthVersionAndOriginator(t *testing.T) {
@@ -131,9 +141,13 @@ func TestBuildOpenAIWSHeaders_OAuthVersionAndOriginator(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "acc"}}
 	headers, _ := svc.buildOpenAIWSHeaders(c, account, "tok", OpenAIWSProtocolDecision{Transport: OpenAIUpstreamTransportResponsesWebsocketV2}, false, "", "", "cache")
-	require.Equal(t, codexCLIVersion, headers.Get("version"))
+	require.Empty(t, headers.Get("version"))
+	require.Equal(t, openAIWSBetaV2Value, headers.Get("OpenAI-Beta"))
 	require.Equal(t, "codex_cli_rs", headers.Get("originator"))
-	require.Equal(t, codexCLIUserAgent, headers.Get("user-agent"))
+	require.Equal(t, codexOfficialUserAgent(codexCLIVersion), headers.Get("user-agent"))
+	require.Equal(t, codexOfficialBetaFeatures, headers.Get("x-codex-beta-features"))
+	require.NotEmpty(t, headers.Get("session-id"))
+	require.Equal(t, headers.Get("session-id"), headers.Get("thread-id"))
 }
 
 // 确保 httptest 响应体关闭逻辑不会因为新增逻辑破坏（占位，避免未使用导入）。
@@ -218,11 +232,11 @@ func TestDetectOpenAIAnomaly_ExtendedCodesAndRetryAfter(t *testing.T) {
 func TestCodexCLIVersionConfigurable(t *testing.T) {
 	svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{CodexCLIVersion: "0.200.1"}}}
 	require.Equal(t, "0.200.1", svc.codexCLIVersion())
-	require.Equal(t, "codex_cli_rs/0.200.1", svc.codexCLIUserAgent())
+	require.Equal(t, "codex_cli_rs/0.200.1 (Mac OS 26.5.0; arm64) unknown (codex_cli_rs; 0.200.1)", svc.codexCLIUserAgent())
 
 	svcDefault := &OpenAIGatewayService{}
 	require.Equal(t, codexCLIVersion, svcDefault.codexCLIVersion())
-	require.Equal(t, codexCLIUserAgent, svcDefault.codexCLIUserAgent())
+	require.Equal(t, codexOfficialUserAgent(codexCLIVersion), svcDefault.codexCLIUserAgent())
 }
 
 type stubOpenAIConcurrencyCache struct {
@@ -261,4 +275,92 @@ func TestAcquireOpenAIPacing_CrossInstanceConcurrencyLease(t *testing.T) {
 	release()
 	require.Equal(t, 1, cache.acquired)
 	require.Equal(t, 1, cache.released)
+}
+
+func TestApplyCodexOAuthResponseDefaults_MatchesOfficialCapture(t *testing.T) {
+	reqBody := map[string]any{
+		"model": "gpt-6.3-astra",
+		"tools": []any{map[string]any{"type": "function", "name": "exec"}},
+	}
+	require.True(t, applyCodexOAuthResponseDefaults(reqBody))
+	require.Equal(t, "low", reqBody["text"].(map[string]any)["verbosity"])
+	require.Equal(t, false, reqBody["parallel_tool_calls"])
+	require.Equal(t, "auto", reqBody["tool_choice"])
+
+	// 显式参数不被覆盖
+	explicit := map[string]any{
+		"text":                map[string]any{"verbosity": "high", "format": map[string]any{"type": "text"}},
+		"parallel_tool_calls": true,
+		"tool_choice":         "required",
+	}
+	require.False(t, applyCodexOAuthResponseDefaults(explicit))
+	require.Equal(t, "high", explicit["text"].(map[string]any)["verbosity"])
+	require.Equal(t, true, explicit["parallel_tool_calls"])
+	require.Equal(t, "required", explicit["tool_choice"])
+
+	// 无 tools 时不注入 tool_choice
+	noTools := map[string]any{"model": "gpt-6.3-astra"}
+	require.True(t, applyCodexOAuthResponseDefaults(noTools))
+	_, hasToolChoice := noTools["tool_choice"]
+	require.False(t, hasToolChoice)
+}
+
+func TestApplyCodexOAuthResponseDefaultsRaw_MatchesOfficialCapture(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.3-astra","tools":[{"type":"function","name":"exec"}],"text":{"format":{"type":"text"}}}`)
+	updated, changed, err := applyCodexOAuthResponseDefaultsRaw(body)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "low", gjson.GetBytes(updated, "text.verbosity").String())
+	require.Equal(t, "text", gjson.GetBytes(updated, "text.format.type").String())
+	require.False(t, gjson.GetBytes(updated, "parallel_tool_calls").Bool())
+	require.True(t, gjson.GetBytes(updated, "parallel_tool_calls").Exists())
+	require.Equal(t, "auto", gjson.GetBytes(updated, "tool_choice").String())
+
+	_, changedAgain, err := applyCodexOAuthResponseDefaultsRaw(updated)
+	require.NoError(t, err)
+	require.False(t, changedAgain)
+}
+
+func TestApplyInstructions_SkipsForOfficialCodexWithDeveloperInput(t *testing.T) {
+	reqBody := map[string]any{
+		"model": "gpt-6.3-astra",
+		"input": []any{
+			map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": "You are Codex"}}},
+			map[string]any{"type": "message", "role": "user", "content": "hi"},
+		},
+	}
+	require.False(t, applyInstructions(reqBody, true))
+	_, hasInstructions := reqBody["instructions"]
+	require.False(t, hasInstructions)
+
+	// 非 Codex 客户端仍填充官方提示词
+	nonCodex := map[string]any{"model": "gpt-6.3-astra", "input": reqBody["input"]}
+	require.True(t, applyInstructions(nonCodex, false))
+	require.Contains(t, nonCodex["instructions"], "Codex")
+}
+
+func TestApplyCodexOfficialClientMetadata(t *testing.T) {
+	session := "01a2c672-ba03-7f80-b086-5944509a65cf"
+	reqBody := map[string]any{"model": "gpt-6.3-astra", "client_metadata": map[string]any{"session_id": session, "custom": "keep"}}
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs"))
+	meta := reqBody["client_metadata"].(map[string]any)
+	require.Equal(t, session, meta["session_id"])
+	require.Equal(t, session+":0", meta["x-codex-window-id"])
+	require.Equal(t, session, meta["thread_id"])
+	require.Equal(t, "keep", meta["custom"])
+	require.Equal(t, "codex_cli_rs", meta["originator"])
+	require.True(t, isUUIDForm(meta["x-codex-installation-id"].(string)))
+	require.Equal(t, meta["root_turn_id"], meta["turn_id"])
+	// 幂等
+	require.False(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs"))
+}
+
+func TestNormalizeCodexPromptCacheKeyForOfficial(t *testing.T) {
+	existing := "01a2c672-ba03-7f80-b086-5944509a65cf"
+	require.Equal(t, existing, normalizeCodexPromptCacheKeyForOfficial(1, existing))
+	derived := normalizeCodexPromptCacheKeyForOfficial(1, "compat_cs_abc123")
+	require.True(t, isUUIDForm(derived))
+	require.Equal(t, derived, normalizeCodexPromptCacheKeyForOfficial(1, "compat_cs_abc123"))
+	require.NotEqual(t, derived, normalizeCodexPromptCacheKeyForOfficial(2, "compat_cs_abc123"))
+	require.Equal(t, "", normalizeCodexPromptCacheKeyForOfficial(1, ""))
 }

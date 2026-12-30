@@ -1133,13 +1133,24 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		}
 	}
 	// OAuth 账号：将 apiKeyID 混入 session 标识符，防止跨用户会话碰撞。
+	// 官方 Codex CLI 0.180.0 的 WS 握手使用连字符命名（session-id/thread-id/
+	// x-client-request-id/x-codex-window-id），这里同步对齐。
 	if account != nil && account.Type == AccountTypeOAuth {
 		apiKeyID := getAPIKeyIDFromContext(c)
+		isolatedSession := ""
 		if sessionResolution.SessionID != "" {
-			headers.Set("session_id", isolateOpenAISessionID(apiKeyID, sessionResolution.SessionID))
+			isolatedSession = isolateOpenAISessionID(apiKeyID, sessionResolution.SessionID)
+			headers.Set("session-id", isolatedSession)
+			headers.Set("thread-id", isolatedSession)
+			headers.Set("x-client-request-id", isolatedSession)
+			headers.Set("x-codex-window-id", isolatedSession+":0")
 		}
 		if sessionResolution.ConversationID != "" {
-			headers.Set("conversation_id", isolateOpenAISessionID(apiKeyID, sessionResolution.ConversationID))
+			isolatedConversation := isolateOpenAISessionID(apiKeyID, sessionResolution.ConversationID)
+			headers.Set("conversation_id", isolatedConversation)
+			if isolatedSession == "" {
+				headers.Set("x-client-request-id", isolatedConversation)
+			}
 		}
 	} else {
 		if sessionResolution.SessionID != "" {
@@ -1161,7 +1172,17 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 			headers.Set("chatgpt-account-id", chatgptAccountID)
 		}
 		headers.Set("originator", resolveOpenAIUpstreamOriginator(c, isCodexCLI))
-		headers.Set("version", s.codexCLIVersion())
+		// 官方 WS 握手不带 version；保留 OpenAI-Beta 的 responses_websockets 值。
+		headers.Del("version")
+		if headers.Get("x-codex-beta-features") == "" {
+			headers.Set("x-codex-beta-features", codexOfficialBetaFeatures)
+		}
+		if headers.Get("x-codex-exclude") == "" {
+			headers.Set("x-codex-exclude", codexOfficialExcludeHeaders)
+		}
+		if headers.Get("x-codex-exclude-stream-fields") == "" {
+			headers.Set("x-codex-exclude-stream-fields", codexOfficialExcludeStreamFields)
+		}
 	}
 
 	betaValue := openAIWSBetaV2Value
@@ -1206,10 +1227,43 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 	payload["type"] = "response.create"
 
 	// OAuth 默认保持 store=false，避免误依赖服务端历史。
-	if account != nil && account.Type == AccountTypeOAuth && !s.isOpenAIWSStoreRecoveryAllowed(account) {
-		payload["store"] = false
+	if account != nil && account.Type == AccountTypeOAuth {
+		if !s.isOpenAIWSStoreRecoveryAllowed(account) {
+			payload["store"] = false
+		}
+		applyCodexOAuthResponseDefaults(payload)
+		if sessionUUID := metadataSessionUUID(payload); sessionUUID != "" {
+			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload))
+		}
 	}
 	return payload
+}
+
+func metadataSessionUUID(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	if existing, ok := payload["client_metadata"].(map[string]any); ok {
+		if v, ok := existing["session_id"].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	if v, ok := payload["prompt_cache_key"].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func resolveOpenAIWSOriginator(payload map[string]any) string {
+	if payload == nil {
+		return "codex_cli_rs"
+	}
+	if existing, ok := payload["client_metadata"].(map[string]any); ok {
+		if v, ok := existing["originator"].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return "codex_cli_rs"
 }
 
 func setOpenAIWSTurnMetadata(payload map[string]any, turnMetadata string) {
@@ -1736,6 +1790,13 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	)
 
 	payload := s.buildOpenAIWSCreatePayload(reqBody, account)
+	if account != nil && account.Type == AccountTypeOAuth {
+		if rawKey, ok := payload["prompt_cache_key"].(string); ok && strings.TrimSpace(rawKey) != "" && !isUUIDForm(rawKey) {
+			if normalized := normalizeCodexPromptCacheKeyForOfficial(getAPIKeyIDFromContext(c), rawKey); normalized != "" {
+				payload["prompt_cache_key"] = normalized
+			}
+		}
+	}
 	payloadStrategy, removedKeys := applyOpenAIWSRetryPayloadStrategy(payload, attempt)
 	previousResponseID := openAIWSPayloadString(payload, "previous_response_id")
 	previousResponseIDKind := ClassifyOpenAIPreviousResponseIDKind(previousResponseID)

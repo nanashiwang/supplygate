@@ -1,3 +1,10 @@
+## v0.0.109 更新说明
+
+- 对齐官方 Codex CLI 0.180.0 出站请求指纹以降低订阅账号风控/降智风险：OAuth 非透传请求不再注入顶层短句 `instructions`（官方客户端带 developer/system 指令时不注入，缺失时填充内置官方 Codex 提示词），并补齐 `text.verbosity: "low"`、`parallel_tool_calls: false`、`tool_choice: "auto"` 默认值。
+- 请求头对齐：HTTP 请求移除官方客户端不携带的 `version` 与 `OpenAI-Beta`；补齐并透传 `x-codex-beta-features`、`x-codex-exclude`、`x-codex-exclude-stream-fields`、`x-openai-internal-codex-responses-lite`、`thread-id`、`x-client-request-id`、`x-codex-window-id`；User-Agent 改为官方带平台后缀格式；WS 握手改用官方 `session-id`/`thread-id` 命名并保留 `OpenAI-Beta: responses_websockets=2026-02-06`。
+- 请求体补齐 `client_metadata`（installation-id、session_id、window-id、thread_id、turn/root_turn_id、originator）；`prompt_cache_key` 缺失或内容派生时统一归一化为确定性 UUID（HTTP、透传与 WS 路径），不再向上游暴露 `compat_cs_`/`compat_cc_` 前缀。
+- 同步更新相关单元测试与新增指纹对齐测试。
+
 ## v0.0.108 更新说明
 
 - 全局 OpenAI 模型列表同步为当前订阅账号可接受的 11 个模型：`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`、`gpt-5.6-luna`、`gpt-reserve`、`codex-auto-review`；移除 `gpt-5.x`、图像与音频等不被订阅账号接受的模型。

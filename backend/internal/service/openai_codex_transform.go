@@ -992,8 +992,14 @@ func extractPromptLikeInstructionsFromInput(reqBody map[string]any) string {
 }
 
 // applyInstructions 处理 instructions 字段：仅在 instructions 为空时填充默认值。
+// 官方 Codex CLI 0.180.0 不再发送顶层 instructions，而是把系统提示放在 input 的
+// developer 消息中；对已携带 developer/system 指令的官方客户端请求，不再额外注入
+// 顶层 instructions，避免出现官方请求不存在的额外字段。
 func applyInstructions(reqBody map[string]any, isCodexCLI bool) bool {
 	if !isInstructionsEmpty(reqBody) {
+		return false
+	}
+	if isCodexCLI && strings.TrimSpace(extractPromptLikeInstructionsFromInput(reqBody)) != "" {
 		return false
 	}
 	// 订阅账号走 ChatGPT Codex 内部接口时，空 instructions 会退回默认通用提示词，
@@ -1338,6 +1344,39 @@ func applyCodexOAuthReasoningDefaults(reqBody map[string]any, model string) bool
 			modified = true
 		}
 	}
+	if applyCodexOAuthResponseDefaults(reqBody) {
+		modified = true
+	}
+	return modified
+}
+
+// applyCodexOAuthResponseDefaults 补齐官方 Codex CLI 0.180.0 抓包中默认携带的
+// 响应行为字段：text.verbosity=low、parallel_tool_calls=false、tool_choice=auto。
+// 仅在客户端未显式设置时补齐，不覆盖用户参数。
+func applyCodexOAuthResponseDefaults(reqBody map[string]any) bool {
+	if reqBody == nil {
+		return false
+	}
+	modified := false
+	if text, ok := reqBody["text"].(map[string]any); ok {
+		if _, exists := text["verbosity"]; !exists {
+			text["verbosity"] = codexOfficialDefaultVerbosityLow
+			modified = true
+		}
+	} else if text == nil {
+		reqBody["text"] = map[string]any{"verbosity": codexOfficialDefaultVerbosityLow}
+		modified = true
+	}
+	if _, exists := reqBody["parallel_tool_calls"]; !exists {
+		reqBody["parallel_tool_calls"] = false
+		modified = true
+	}
+	if _, exists := reqBody["tool_choice"]; !exists {
+		if tools, ok := reqBody["tools"].([]any); ok && len(tools) > 0 {
+			reqBody["tool_choice"] = "auto"
+			modified = true
+		}
+	}
 	return modified
 }
 
@@ -1406,13 +1445,15 @@ func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, boo
 	hasReasoning := reasoning.Exists() && reasoning.IsObject()
 	if !hasReasoning {
 		if !hasSuffix {
-			return updated, modified, nil
+			next, changed, err := applyCodexOAuthResponseDefaultsRaw(updated)
+			return next, modified || changed, err
 		}
 		next, err := sjson.SetBytes(updated, "reasoning", map[string]any{"effort": effort, "summary": "auto", "context": "all_turns"})
 		if err != nil {
 			return body, false, err
 		}
-		return next, true, nil
+		next, _, err = applyCodexOAuthResponseDefaultsRaw(next)
+		return next, true, err
 	}
 
 	if hasSuffix && strings.TrimSpace(gjson.GetBytes(updated, "reasoning.effort").String()) == "" {
@@ -1438,6 +1479,55 @@ func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, boo
 		}
 		updated = next
 		modified = true
+	}
+	next, changed, err := applyCodexOAuthResponseDefaultsRaw(updated)
+	if err != nil {
+		return body, false, err
+	}
+	return next, modified || changed, nil
+}
+
+// applyCodexOAuthResponseDefaultsRaw 是 applyCodexOAuthResponseDefaults 的字节级版本。
+func applyCodexOAuthResponseDefaultsRaw(body []byte) ([]byte, bool, error) {
+	if len(body) == 0 || !gjson.ValidBytes(body) {
+		return body, false, nil
+	}
+	updated := body
+	modified := false
+	text := gjson.GetBytes(updated, "text")
+	if !text.Exists() || text.Type == gjson.Null {
+		next, err := sjson.SetBytes(updated, "text", map[string]any{"verbosity": codexOfficialDefaultVerbosityLow})
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	} else if text.IsObject() && !text.Get("verbosity").Exists() {
+		next, err := sjson.SetBytes(updated, "text.verbosity", codexOfficialDefaultVerbosityLow)
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	}
+	if !gjson.GetBytes(updated, "parallel_tool_calls").Exists() {
+		next, err := sjson.SetBytes(updated, "parallel_tool_calls", false)
+		if err != nil {
+			return body, false, err
+		}
+		updated = next
+		modified = true
+	}
+	if !gjson.GetBytes(updated, "tool_choice").Exists() {
+		tools := gjson.GetBytes(updated, "tools")
+		if tools.Exists() && tools.IsArray() && len(tools.Array()) > 0 {
+			next, err := sjson.SetBytes(updated, "tool_choice", "auto")
+			if err != nil {
+				return body, false, err
+			}
+			updated = next
+			modified = true
+		}
 	}
 	return updated, modified, nil
 }
