@@ -1,3 +1,8 @@
+## v0.0.110 更新说明
+
+- 修复 v0.0.109 引入的回归：OAuth 出站请求携带 `x-openai-internal-codex-responses-lite: true` 时，上游要求 `reasoning.context` 必须为 `all_turns`。客户端未传 `reasoning` 时，原生/透传/WS 路径同样补齐 `reasoning: {summary: "auto", context: "all_turns"}`，避免 400 报错。
+- 补充对应回归测试。
+
 ## v0.0.109 更新说明
 
 - 对齐官方 Codex CLI 0.180.0 出站请求指纹以降低订阅账号风控/降智风险：OAuth 非透传请求不再注入顶层短句 `instructions`（官方客户端带 developer/system 指令时不注入，缺失时填充内置官方 Codex 提示词），并补齐 `text.verbosity: "low"`、`parallel_tool_calls: false`、`tool_choice: "auto"` 默认值。

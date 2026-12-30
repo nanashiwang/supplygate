@@ -364,3 +364,23 @@ func TestNormalizeCodexPromptCacheKeyForOfficial(t *testing.T) {
 	require.NotEqual(t, derived, normalizeCodexPromptCacheKeyForOfficial(2, "compat_cs_abc123"))
 	require.Equal(t, "", normalizeCodexPromptCacheKeyForOfficial(1, ""))
 }
+
+func TestApplyCodexOAuthReasoningDefaults_NoReasoningStillSetsAllTurnsContext(t *testing.T) {
+	reqBody := map[string]any{"model": "gpt-6.3-astra", "input": []any{}}
+	require.True(t, applyCodexOAuthReasoningDefaults(reqBody, "gpt-6.3-astra"))
+	reasoning, ok := reqBody["reasoning"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "all_turns", reasoning["context"])
+	require.Equal(t, "auto", reasoning["summary"])
+	require.Equal(t, "low", reqBody["text"].(map[string]any)["verbosity"])
+	require.Equal(t, false, reqBody["parallel_tool_calls"])
+
+	body := []byte(`{"model":"gpt-6.3-astra","input":[]}`)
+	updated, changed, err := applyCodexOAuthReasoningDefaultsRaw(body, "gpt-6.3-astra")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "all_turns", gjson.GetBytes(updated, "reasoning.context").String())
+	require.Equal(t, "auto", gjson.GetBytes(updated, "reasoning.summary").String())
+	require.Equal(t, "low", gjson.GetBytes(updated, "text.verbosity").String())
+	require.True(t, gjson.GetBytes(updated, "parallel_tool_calls").Exists())
+}

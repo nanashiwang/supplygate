@@ -1321,9 +1321,8 @@ func applyCodexOAuthReasoningDefaults(reqBody map[string]any, model string) bool
 	effort, hasSuffix := extractOpenAIReasoningEffortSuffix(model)
 	reasoning, hasReasoning := reqBody["reasoning"].(map[string]any)
 	if reasoning == nil {
-		if !hasSuffix {
-			return modified
-		}
+		// 即使客户端未传 reasoning，也必须补齐 reasoning.context=all_turns：
+		// OAuth 出站请求携带 x-openai-internal-codex-responses-lite，上游要求该字段。
 		reasoning = map[string]any{}
 		reqBody["reasoning"] = reasoning
 		hasReasoning = true
@@ -1444,11 +1443,13 @@ func applyCodexOAuthReasoningDefaultsRaw(body []byte, model string) ([]byte, boo
 	reasoning := gjson.GetBytes(updated, "reasoning")
 	hasReasoning := reasoning.Exists() && reasoning.IsObject()
 	if !hasReasoning {
-		if !hasSuffix {
-			next, changed, err := applyCodexOAuthResponseDefaultsRaw(updated)
-			return next, modified || changed, err
+		// 即使客户端未传 reasoning，也必须补齐 reasoning.context=all_turns：
+		// OAuth 出站请求携带 x-openai-internal-codex-responses-lite，上游要求该字段。
+		reasoningDefaults := map[string]any{"summary": "auto", "context": "all_turns"}
+		if hasSuffix {
+			reasoningDefaults["effort"] = effort
 		}
-		next, err := sjson.SetBytes(updated, "reasoning", map[string]any{"effort": effort, "summary": "auto", "context": "all_turns"})
+		next, err := sjson.SetBytes(updated, "reasoning", reasoningDefaults)
 		if err != nil {
 			return body, false, err
 		}
