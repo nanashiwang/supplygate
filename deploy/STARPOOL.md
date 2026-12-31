@@ -1,3 +1,8 @@
+## v0.0.117 更新说明
+
+- `client_metadata.x-codex-installation-id` 与 `x-codex-turn-metadata.installation_id` 改为按上游账号稳定派生，同一订阅账号下所有 API Key/会话共享同一安装标识，避免单个 ChatGPT 账号对应大量不同安装标识的共享特征（HTTP 原生、透传与 WS 路径同步）。
+- 会话隔离（`session-id`、`prompt_cache_key` 等）仍按 API Key 隔离不受影响；更新相关单元测试。
+
 ## v0.0.116 更新说明
 
 - 按官方 Codex CLI `codex_exec` 0.180.0 完整 body 与两轮连续抓包修正 `x-codex-turn-metadata`：每轮生成新的 `turn_id` 且 `root_turn_id` 与该轮 `turn_id` 相同；首轮 `history_initialization=new`，请求携带 assistant 历史时改为 `cold_resume`。

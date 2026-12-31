@@ -1219,7 +1219,7 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 		return
 	}
 	apiKeyID := getAPIKeyIDFromContext(c)
-	installationID := codexOfficialInstallationID(apiKeyID)
+	installationID := codexOfficialInstallationID(account.ID)
 	// 以 body 中补齐后的会话为准，保证 WS 握手会话头与 body/turn-metadata 一致。
 	sessionUUID := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String())
 	if sessionUUID == "" {
@@ -1278,7 +1278,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 			if existing, ok := payload["prompt_cache_key"].(string); !ok || strings.TrimSpace(existing) == "" {
 				payload["prompt_cache_key"] = sessionUUID
 			}
-			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload), apiKeyID)
+			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload), account.ID)
 		}
 	}
 	return payload

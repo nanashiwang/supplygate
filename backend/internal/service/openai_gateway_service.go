@@ -2431,7 +2431,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					bodyModified = true
 					disablePatch()
 				}
-				if applyCodexOfficialClientMetadata(reqBody, sessionUUID, originator, apiKeyID) {
+				if applyCodexOfficialClientMetadata(reqBody, sessionUUID, originator, account.ID) {
 					bodyModified = true
 					disablePatch()
 				}
@@ -3061,7 +3061,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				if gjson.GetBytes(body, "client_metadata").Exists() && gjson.GetBytes(body, "client_metadata").IsObject() {
 					_ = json.Unmarshal([]byte(gjson.GetBytes(body, "client_metadata").Raw), &meta)
 				}
-				if applyCodexOfficialClientMetadata(meta, sessionUUID, resolveOpenAIUpstreamOriginator(c, false), apiKeyID) {
+				if applyCodexOfficialClientMetadata(meta, sessionUUID, resolveOpenAIUpstreamOriginator(c, false), account.ID) {
 					nextBody, setErr := sjson.SetBytes(body, "client_metadata", meta)
 					if setErr != nil {
 						return nil, fmt.Errorf("set passthrough client_metadata: %w", setErr)
@@ -3404,7 +3404,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		ensureCodexOAuthTurnMetadataHeader(
 			req.Header,
 			effectiveSession,
-			codexOfficialInstallationID(apiKeyID),
+			codexOfficialInstallationID(account.ID),
 			originator,
 			gjson.GetBytes(body, "model").String(),
 			gjson.GetBytes(body, "reasoning.effort").String(),
@@ -4152,7 +4152,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		ensureCodexOAuthTurnMetadataHeader(
 			req.Header,
 			effectiveSession,
-			codexOfficialInstallationID(apiKeyID),
+			codexOfficialInstallationID(account.ID),
 			originator,
 			gjson.GetBytes(body, "model").String(),
 			gjson.GetBytes(body, "reasoning.effort").String(),

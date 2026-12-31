@@ -116,10 +116,11 @@ func headerValueFirst(values []string) string {
 	return values[0]
 }
 
-// codexOfficialInstallationID 返回同一 API Key（客户端安装）稳定的安装标识，
-// 对齐官方安装级 installation id 跨会话不变的统计特征。
-func codexOfficialInstallationID(apiKeyID int64) string {
-	return generateSessionUUID("codex-installation:k" + strconv.FormatInt(apiKeyID, 10))
+// codexOfficialInstallationID 返回同一账号稳定的安装标识，
+// 使同一订阅账号下所有 API Key/会话共享一个 installation_id，避免上游看到
+// 单个 ChatGPT 账号对应大量不同安装标识的共享特征。
+func codexOfficialInstallationID(accountID int64) string {
+	return generateSessionUUID("codex-installation:a" + strconv.FormatInt(accountID, 10))
 }
 
 func codexOfficialTurnMetadataModelAndEffort(model, effort string) (string, string) {
@@ -356,7 +357,7 @@ func codexOfficialFallbackSessionUUID(c *gin.Context, apiKeyID int64, rawBody []
 
 // applyCodexOfficialClientMetadata 按官方 Codex CLI 抓包结构补齐
 // client_metadata 对象（仅在缺失字段时补齐，不覆盖客户端显式值）。
-func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, originator string, apiKeyID int64) bool {
+func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, originator string, accountID int64) bool {
 	if reqBody == nil || strings.TrimSpace(sessionUUID) == "" {
 		return false
 	}
@@ -379,7 +380,7 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 		metadata[key] = value
 		modified = true
 	}
-	installationID := codexOfficialInstallationID(apiKeyID)
+	installationID := codexOfficialInstallationID(accountID)
 	setIfMissing("x-codex-installation-id", installationID)
 	// session_id 以网关隔离后的会话为准，保证与请求头及 turn-metadata 一致。
 	if existing, _ := metadata["session_id"].(string); strings.TrimSpace(existing) != sessionUUID {

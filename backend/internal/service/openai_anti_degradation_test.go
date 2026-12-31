@@ -116,7 +116,7 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	}
 	sessionUUID := isolateOpenAISessionID(0, "cache-key")
 	reqBody := map[string]any{"model": "gpt-5.4"}
-	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 0))
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 1))
 	bodyForHeaderTest, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req, err := svc.buildUpstreamRequest(context.Background(), c, account, bodyForHeaderTest, "tok", true, "cache-key", false)
@@ -145,7 +145,7 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	require.Equal(t, req.Header.Get("session-id"), parsed["session_id"])
 	require.Equal(t, req.Header.Get("session-id"), parsed["thread_id"])
 	require.Equal(t, req.Header.Get("session-id")+":0", parsed["window_id"])
-	require.Equal(t, codexOfficialInstallationID(0), parsed["installation_id"])
+	require.Equal(t, codexOfficialInstallationID(1), parsed["installation_id"])
 	require.Equal(t, "gpt-5.4", parsed["model"])
 	// 请求头与 body.client_metadata 中的 turn-metadata 保持一致
 	require.Equal(t, turnMeta, gjson.GetBytes(bodyForHeaderTest, "client_metadata.x-codex-turn-metadata").String())
@@ -394,12 +394,12 @@ func TestApplyCodexOfficialClientMetadata(t *testing.T) {
 	require.Equal(t, "turn", tm["request_kind"])
 	// 幂等
 	require.False(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs", 42))
-	// 同一 API Key 的不同会话共享稳定 installation id
+	// 同一账号的不同会话/不同 API Key 共享稳定 installation id
 	other := map[string]any{"model": "gpt-6.3-astra"}
 	require.True(t, applyCodexOfficialClientMetadata(other, "11111111-2222-4333-8444-555555555555", "codex_cli_rs", 42))
 	otherMeta := other["client_metadata"].(map[string]any)
 	require.Equal(t, meta["x-codex-installation-id"], otherMeta["x-codex-installation-id"])
-	// 不同 API Key 的 installation id 不同
+	// 不同账号的 installation id 不同
 	third := map[string]any{"model": "gpt-6.3-astra"}
 	require.True(t, applyCodexOfficialClientMetadata(third, "11111111-2222-4333-8444-555555555555", "codex_cli_rs", 43))
 	require.NotEqual(t, meta["x-codex-installation-id"], third["client_metadata"].(map[string]any)["x-codex-installation-id"])
@@ -472,7 +472,7 @@ func TestBuildUpstreamRequest_OAuthFallbackSessionWithoutPromptCacheKey(t *testi
 	// body 已含 client_metadata.session_id 时复用该会话
 	sessionUUID := codexOfficialFallbackSessionUUID(nil, 0, []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`))
 	reqBody := map[string]any{"model": "gpt-6.3-astra", "reasoning": map[string]any{"effort": "high"}}
-	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 0))
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 1))
 	bodyWithMeta, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 	req3, err := svc.buildUpstreamRequest(context.Background(), c, account, bodyWithMeta, "tok", true, "", false)
