@@ -1,3 +1,9 @@
+## v0.0.123 更新说明
+
+- 重新生成 `x-codex-turn-metadata` 时保留客户端已有元数据中的可变字段：`agent_name`、`sandbox`、`sandbox_mode`、`thread_source`、`turn_trigger`、`auto_review_enabled`、`node_repl_auto_review_required`、`node_repl_disabled`、`analytics_enabled`；非法枚举值忽略并回退默认值。
+- 会话、轮次、历史初始化、model/effort 等字段仍由网关统一生成/校验，HTTP 原生、透传与 WS 路径同步。
+- 补充模板字段保留与非法值回退单元测试。
+
 ## v0.0.122 更新说明
 
 - 新增响应侧降智监测：对成功响应（流式终止事件、非流式 JSON、SSE 转 JSON）比较上游返回 `response.model` 与请求上游模型，不一致时记录 `openai-monitor response_model_mismatch` 告警日志；同模型带日期/版本后缀不误报。

@@ -1242,7 +1242,7 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 	originator := strings.TrimSpace(headers.Get("originator"))
 	value := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata."+openAIWSTurnMetadataHeader).String())
 	if !isValidCodexTurnMetadata(value, sessionUUID, installationID, model, effort) {
-		value = codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationRaw(rawBody))
+		value = codexOfficialTurnMetadataWithHistoryAndTemplate(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationRaw(rawBody), value)
 	}
 	if value != "" {
 		headers.Set(openAIWSTurnMetadataHeader, value)

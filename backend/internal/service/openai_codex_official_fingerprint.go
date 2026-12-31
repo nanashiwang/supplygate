@@ -227,6 +227,13 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 }
 
 func codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, historyInit string) string {
+	return codexOfficialTurnMetadataWithHistoryAndTemplate(sessionUUID, installationID, originator, model, effort, historyInit, "")
+}
+
+// codexOfficialTurnMetadataWithHistoryAndTemplate 生成 turn-metadata，并在模板
+// （客户端已有的 turn-metadata）中携带可变字段时保留这些字段，避免把真实客户端的
+// sandbox/agent_name/turn_trigger 等一律覆盖成固定默认值。
+func codexOfficialTurnMetadataWithHistoryAndTemplate(sessionUUID, installationID, originator, model, effort, historyInit, templateJSON string) string {
 	if strings.TrimSpace(sessionUUID) == "" {
 		return ""
 	}
@@ -294,7 +301,51 @@ func codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originato
 		return ""
 	}
 	_ = originator
-	return string(raw)
+	if strings.TrimSpace(templateJSON) == "" {
+		return string(raw)
+	}
+	var existing map[string]any
+	if err := json.Unmarshal([]byte(templateJSON), &existing); err != nil || existing == nil {
+		return string(raw)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(raw, &merged); err != nil || merged == nil {
+		return string(raw)
+	}
+	if v, ok := existing["agent_name"].(string); ok && strings.TrimSpace(v) != "" {
+		merged["agent_name"] = strings.TrimSpace(v)
+	}
+	if v, ok := existing["sandbox"].(string); ok {
+		switch strings.TrimSpace(v) {
+		case "seatbelt", "landlock", "none":
+			merged["sandbox"] = strings.TrimSpace(v)
+		}
+	}
+	if v, ok := existing["sandbox_mode"].(string); ok {
+		switch strings.TrimSpace(v) {
+		case "read-only", "workspace-write", "danger-full-access":
+			merged["sandbox_mode"] = strings.TrimSpace(v)
+		}
+	}
+	if v, ok := existing["thread_source"].(string); ok && strings.TrimSpace(v) != "" {
+		merged["thread_source"] = strings.TrimSpace(v)
+	}
+	if v, ok := existing["turn_trigger"].(string); ok {
+		switch strings.TrimSpace(v) {
+		case "user", "exec":
+			merged["turn_trigger"] = strings.TrimSpace(v)
+		}
+	}
+	for _, key := range []string{"auto_review_enabled", "node_repl_auto_review_required", "node_repl_disabled", "analytics_enabled"} {
+		if v, ok := existing[key].(bool); ok {
+			merged[key] = v
+		}
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return string(raw)
+	}
+	return string(out)
 }
 
 // ensureCodexOAuthTurnMetadataHeader 在 OAuth 出站请求缺少 x-codex-turn-metadata 时
@@ -313,7 +364,7 @@ func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID,
 		value = strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.x-codex-turn-metadata").String())
 	}
 	if !isValidCodexTurnMetadata(value, sessionUUID, installationID, model, effort) {
-		value = codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationRaw(rawBody))
+		value = codexOfficialTurnMetadataWithHistoryAndTemplate(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationRaw(rawBody), value)
 	}
 	if value == "" {
 		return
@@ -433,7 +484,7 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 	}
 	existingTurnMeta, _ := metadata["x-codex-turn-metadata"].(string)
 	if !isValidCodexTurnMetadata(existingTurnMeta, sessionUUID, installationID, model, effort) {
-		existingTurnMeta = codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationMap(reqBody))
+		existingTurnMeta = codexOfficialTurnMetadataWithHistoryAndTemplate(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationMap(reqBody), existingTurnMeta)
 		metadata["x-codex-turn-metadata"] = existingTurnMeta
 		modified = true
 	}
