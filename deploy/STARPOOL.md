@@ -1,3 +1,10 @@
+## v0.0.116 更新说明
+
+- 按官方 Codex CLI `codex_exec` 0.180.0 完整 body 与两轮连续抓包修正 `x-codex-turn-metadata`：每轮生成新的 `turn_id` 且 `root_turn_id` 与该轮 `turn_id` 相同；首轮 `history_initialization=new`，请求携带 assistant 历史时改为 `cold_resume`。
+- `client_metadata` 补齐官方存在的 `thread_id`、`turn_id`、`root_turn_id`，并保持 `root_turn_id` 与当轮 `turn_id` 一致。
+- OAuth HTTP 出站请求设置官方 `accept-encoding: zstd,gzip`；仓库层响应解压新增 zstd 支持（此前仅 gzip/br/deflate），并补充 zstd/gzip 解压单元测试。
+- 更新相关单元测试断言。
+
 ## v0.0.115 更新说明
 
 - `x-codex-turn-metadata` 的 `turn_id` 改为每轮新生成，`root_turn_id` 保持会话级稳定，避免同一会话多轮请求复用同一 `turn_id`（此前 `turn_id` 与 `root_turn_id` 恒等）；校验逻辑同步放宽为 `root_turn_id` 与会话根 id 一致、`turn_id` 非空。

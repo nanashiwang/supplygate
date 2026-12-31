@@ -3373,6 +3373,8 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		}
 		originator := resolveOpenAIUpstreamOriginator(c, false)
 		req.Header.Set("originator", originator)
+		// 官方 Codex CLI 0.180.0 HTTP 抓包固定接受 zstd,gzip；仓库层已支持自动解压。
+		req.Header.Set("accept-encoding", "zstd,gzip")
 		// 用隔离后的 session 标识符覆盖客户端透传值，防止跨用户会话碰撞。
 		if clientSessionID == "" {
 			clientSessionID = promptCacheKey
@@ -3394,6 +3396,8 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 				effectiveSession = bodySession
 			}
 		}
+		// 官方 Codex CLI 0.180.0 HTTP 抓包固定接受 zstd,gzip；仓库层已支持自动解压。
+		req.Header.Set("accept-encoding", "zstd,gzip")
 		// 官方 Codex CLI HTTP 抓包使用 session-id（连字符），不携带
 		// session_id / conversation_id，这里只下发 session-id 与配套指纹头。
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
@@ -4140,6 +4144,8 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 				effectiveSession = codexOfficialFallbackSessionUUID(c, apiKeyID, body)
 			}
 		}
+		// 官方 Codex CLI 0.180.0 HTTP 抓包固定接受 zstd,gzip；仓库层已支持自动解压。
+		req.Header.Set("accept-encoding", "zstd,gzip")
 		// 官方 Codex CLI HTTP 抓包使用 session-id（连字符），不携带
 		// session_id / conversation_id，这里只下发 session-id 与配套指纹头。
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)

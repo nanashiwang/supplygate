@@ -159,11 +159,9 @@ func isValidCodexTurnMetadata(raw, sessionUUID, installationID, model, effort st
 		str("reasoning_effort") != effort {
 		return false
 	}
-	// 官方 root_turn_id 是会话首轮 id，后续轮次 turn_id 与 root_turn_id 不同；
-	// 这里只要求二者非空且 root_turn_id 与当前会话的确定性根 id 一致。
+	// 官方实测（codex_exec 0.180.0 连续两轮）：每轮 root_turn_id 与 turn_id 相同。
 	turnID := str("turn_id")
-	rootTurnID := str("root_turn_id")
-	if turnID == "" || rootTurnID == "" || rootTurnID != codexOfficialRootTurnID(sessionUUID) {
+	if turnID == "" || str("root_turn_id") != turnID {
 		return false
 	}
 	if ts, ok := meta["turn_started_at_unix_ms"].(float64); !ok || ts <= 0 {
@@ -172,14 +170,41 @@ func isValidCodexTurnMetadata(raw, sessionUUID, installationID, model, effort st
 	return true
 }
 
-// codexOfficialRootTurnID 返回会话级稳定的 root_turn_id。
-func codexOfficialRootTurnID(sessionUUID string) string {
-	return generateSessionUUID("codex-root-turn:" + sessionUUID)
+// codexOfficialHistoryInitializationRaw 按官方行为判断 history_initialization：
+// 首轮为 new，携带历史上下文的续轮为 cold_resume。
+func codexOfficialHistoryInitializationRaw(rawBody []byte) string {
+	if len(rawBody) > 0 {
+		for _, item := range gjson.GetBytes(rawBody, "input").Array() {
+			if strings.EqualFold(strings.TrimSpace(item.Get("role").String()), "assistant") {
+				return "cold_resume"
+			}
+		}
+	}
+	return "new"
+}
+
+func codexOfficialHistoryInitializationMap(reqBody map[string]any) string {
+	if reqBody != nil {
+		if items, ok := reqBody["input"].([]any); ok {
+			for _, raw := range items {
+				if item, ok := raw.(map[string]any); ok {
+					if role, _ := item["role"].(string); strings.EqualFold(strings.TrimSpace(role), "assistant") {
+						return "cold_resume"
+					}
+				}
+			}
+		}
+	}
+	return "new"
 }
 
 // codexOfficialTurnMetadata 按官方 Codex CLI 0.180.0 抓包结构生成每轮
-// x-codex-turn-metadata 的 JSON 字符串。
+// x-codex-turn-metadata 的 JSON 字符串（首轮 history_initialization=new）。
 func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort string) string {
+	return codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, "new")
+}
+
+func codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, historyInit string) string {
 	if strings.TrimSpace(sessionUUID) == "" {
 		return ""
 	}
@@ -187,9 +212,12 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 		installationID = codexOfficialInstallationID(0)
 	}
 	model, effort = codexOfficialTurnMetadataModelAndEffort(model, effort)
-	// root_turn_id 同一会话稳定；turn_id 每轮新生成，避免多轮复用同一 turn_id。
-	rootTurnID := codexOfficialRootTurnID(sessionUUID)
+	// 官方每轮生成新的 turn_id，且 root_turn_id 与该轮 turn_id 相同。
 	turnID := generateSessionUUID("codex-turn:" + sessionUUID + ":" + strconv.FormatInt(time.Now().UnixNano(), 10))
+	rootTurnID := turnID
+	if strings.TrimSpace(historyInit) == "" {
+		historyInit = "new"
+	}
 	windowID := sessionUUID + ":0"
 	contextWindowID := generateSessionUUID("codex-context-window:" + sessionUUID)
 	meta := struct {
@@ -225,7 +253,7 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 		WindowNumber:          0,
 		ContextWindowID:       contextWindowID,
 		RequestKind:           "turn",
-		HistoryInitialization: "new",
+		HistoryInitialization: historyInit,
 		RootTurnID:            rootTurnID,
 		ThreadSource:          "user",
 		TurnTrigger:           "exec",
@@ -263,7 +291,7 @@ func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID,
 		value = strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.x-codex-turn-metadata").String())
 	}
 	if !isValidCodexTurnMetadata(value, sessionUUID, installationID, model, effort) {
-		value = codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
+		value = codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationRaw(rawBody))
 	}
 	if value == "" {
 		return
@@ -359,7 +387,12 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 		modified = true
 	}
 	setIfMissing("x-codex-window-id", sessionUUID+":0")
-	setIfMissing("root_turn_id", codexOfficialRootTurnID(sessionUUID))
+	// 官方抓包中 client_metadata 含 thread_id / turn_id / root_turn_id，
+	// 其中 root_turn_id 与当轮 turn_id 一致。
+	if existing, _ := metadata["thread_id"].(string); strings.TrimSpace(existing) != sessionUUID {
+		metadata["thread_id"] = sessionUUID
+		modified = true
+	}
 	if strings.TrimSpace(originator) != "" {
 		setIfMissing("originator", originator)
 	}
@@ -370,8 +403,19 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 	}
 	existingTurnMeta, _ := metadata["x-codex-turn-metadata"].(string)
 	if !isValidCodexTurnMetadata(existingTurnMeta, sessionUUID, installationID, model, effort) {
-		metadata["x-codex-turn-metadata"] = codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
+		existingTurnMeta = codexOfficialTurnMetadataWithHistory(sessionUUID, installationID, originator, model, effort, codexOfficialHistoryInitializationMap(reqBody))
+		metadata["x-codex-turn-metadata"] = existingTurnMeta
 		modified = true
+	}
+	if turnID := strings.TrimSpace(gjson.Get(existingTurnMeta, "turn_id").String()); turnID != "" {
+		if existing, _ := metadata["turn_id"].(string); strings.TrimSpace(existing) != turnID {
+			metadata["turn_id"] = turnID
+			modified = true
+		}
+		if existing, _ := metadata["root_turn_id"].(string); strings.TrimSpace(existing) != turnID {
+			metadata["root_turn_id"] = turnID
+			modified = true
+		}
 	}
 	if !modified {
 		return false

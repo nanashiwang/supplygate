@@ -370,11 +370,10 @@ func TestApplyCodexOfficialClientMetadata(t *testing.T) {
 	require.Equal(t, "codex_cli_rs", meta["originator"])
 	require.True(t, isUUIDForm(meta["x-codex-installation-id"].(string)))
 	require.Equal(t, codexOfficialInstallationID(42), meta["x-codex-installation-id"])
-	// 与官方抓包一致：client_metadata 不含 thread_id/turn_id 冗余字段
-	_, hasThreadID := meta["thread_id"]
-	_, hasTurnID := meta["turn_id"]
-	require.False(t, hasThreadID)
-	require.False(t, hasTurnID)
+	// 官方完整 body 抓包：client_metadata 含 thread_id / turn_id / root_turn_id
+	require.Equal(t, session, meta["thread_id"])
+	require.True(t, isUUIDForm(meta["turn_id"].(string)))
+	require.Equal(t, meta["turn_id"], meta["root_turn_id"])
 	require.True(t, isUUIDForm(meta["root_turn_id"].(string)))
 	// turn-metadata 与抓包结构对齐
 	raw, ok := meta["x-codex-turn-metadata"].(string)
@@ -386,9 +385,10 @@ func TestApplyCodexOfficialClientMetadata(t *testing.T) {
 	require.Equal(t, session, tm["thread_id"])
 	require.Equal(t, session+":0", tm["window_id"])
 	require.Equal(t, meta["root_turn_id"], tm["root_turn_id"])
-	require.Equal(t, codexOfficialRootTurnID(session), tm["root_turn_id"])
+	require.Equal(t, tm["turn_id"], tm["root_turn_id"])
+	require.Equal(t, meta["turn_id"], tm["turn_id"])
+	require.Equal(t, session, meta["thread_id"])
 	require.True(t, isUUIDForm(tm["turn_id"].(string)))
-	require.NotEqual(t, tm["root_turn_id"], tm["turn_id"])
 	require.Equal(t, "gpt-6.3-astra", tm["model"])
 	require.Equal(t, "high", tm["reasoning_effort"])
 	require.Equal(t, "turn", tm["request_kind"])
@@ -573,7 +573,7 @@ func TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AndReserve(t *testing.T) {
 	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("claude-sonnet-4-5"))
 }
 
-func TestCodexOfficialTurnIDPerTurnAndStableRoot(t *testing.T) {
+func TestCodexOfficialTurnIDPerTurn(t *testing.T) {
 	session := "01a2c672-ba03-7f80-b086-5944509a65cf"
 	install := codexOfficialInstallationID(9)
 	parse := func(raw string) map[string]any {
@@ -583,13 +583,20 @@ func TestCodexOfficialTurnIDPerTurnAndStableRoot(t *testing.T) {
 	}
 	a := parse(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"))
 	b := parse(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"))
-	require.Equal(t, codexOfficialRootTurnID(session), a["root_turn_id"])
-	require.Equal(t, a["root_turn_id"], b["root_turn_id"])
+	// 官方实测：每轮 turn_id 新生成，root_turn_id 与该轮 turn_id 相同
 	require.True(t, isUUIDForm(a["turn_id"].(string)))
+	require.Equal(t, a["turn_id"], a["root_turn_id"])
+	require.Equal(t, b["turn_id"], b["root_turn_id"])
 	require.NotEqual(t, a["turn_id"], b["turn_id"], "each turn must get a fresh turn_id")
-	require.NotEqual(t, a["root_turn_id"], a["turn_id"])
+	require.Equal(t, "new", a["history_initialization"])
 	// 同一份元数据仍通过校验，不会被重复覆盖
 	require.True(t, isValidCodexTurnMetadata(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"), session, install, "gpt-6.3-astra", "high"))
+
+	// 续轮携带 assistant 历史时 history_initialization 为 cold_resume
+	cont := parse(codexOfficialTurnMetadataWithHistory(session, install, "codex_exec", "gpt-6.3-astra", "high", "cold_resume"))
+	require.Equal(t, "cold_resume", cont["history_initialization"])
+	require.Equal(t, "cold_resume", codexOfficialHistoryInitializationRaw([]byte(`{"input":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}`)))
+	require.Equal(t, "new", codexOfficialHistoryInitializationRaw([]byte(`{"input":[{"role":"user","content":"hi"}]}`)))
 }
 
 func TestBuildUpstreamRequest_CodexExecUAMatchesOriginator(t *testing.T) {
