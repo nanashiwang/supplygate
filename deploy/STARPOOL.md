@@ -1,3 +1,8 @@
+## v0.0.112 更新说明
+
+- 修复 `x-codex-turn-metadata` 请求头与请求体 `client_metadata.x-codex-turn-metadata` 分别生成导致时间戳不一致的问题：请求头改为复用 body 中已生成的同一份 JSON，与官方抓包（头与 body 完全一致）对齐，覆盖 HTTP 原生、透传与 WS 路径。
+- 补充请求头与请求体 turn-metadata 一致性的单元测试。
+
 ## v0.0.111 更新说明
 
 - `client_metadata.x-codex-installation-id` 改为按 API Key 稳定派生，同一客户端安装跨会话保持一致，更贴近官方安装级安装标识的统计特征。

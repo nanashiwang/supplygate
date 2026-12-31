@@ -114,7 +114,12 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{"access_token": "tok", "chatgpt_account_id": "acc"},
 	}
-	req, err := svc.buildUpstreamRequest(context.Background(), c, account, []byte(`{"model":"gpt-5.4"}`), "tok", true, "cache-key", false)
+	sessionUUID := isolateOpenAISessionID(0, "cache-key")
+	reqBody := map[string]any{"model": "gpt-5.4"}
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 0))
+	bodyForHeaderTest, err := json.Marshal(reqBody)
+	require.NoError(t, err)
+	req, err := svc.buildUpstreamRequest(context.Background(), c, account, bodyForHeaderTest, "tok", true, "cache-key", false)
 	require.NoError(t, err)
 	require.Equal(t, codexOfficialUserAgent(codexCLIVersion), req.Header.Get("user-agent"))
 	// 官方 HTTP 请求不携带 version / OpenAI-Beta
@@ -139,6 +144,8 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	require.Equal(t, req.Header.Get("session_id")+":0", parsed["window_id"])
 	require.Equal(t, codexOfficialInstallationID(0), parsed["installation_id"])
 	require.Equal(t, "gpt-5.4", parsed["model"])
+	// 请求头与 body.client_metadata 中的 turn-metadata 保持一致
+	require.Equal(t, turnMeta, gjson.GetBytes(bodyForHeaderTest, "client_metadata.x-codex-turn-metadata").String())
 }
 
 func TestBuildOpenAIWSHeaders_OAuthVersionAndOriginator(t *testing.T) {

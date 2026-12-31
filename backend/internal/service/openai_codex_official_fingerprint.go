@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 // 以下常量与官方 Codex CLI 0.180.0 抓包保持一致，用于 OAuth 订阅账号
@@ -181,7 +183,7 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 
 // ensureCodexOAuthTurnMetadataHeader 在 OAuth 出站请求缺少 x-codex-turn-metadata 时
 // 按官方结构补齐，已有客户端值不覆盖。
-func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID, installationID, originator, model, effort string) {
+func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID, installationID, originator, model, effort string, rawBody []byte) {
 	if len(header) == 0 || strings.TrimSpace(sessionUUID) == "" {
 		return
 	}
@@ -190,7 +192,15 @@ func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID,
 			return
 		}
 	}
-	value := codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
+	// 官方请求头与 body.client_metadata 中的 turn-metadata 内容完全一致；
+	// body 已生成时直接复用，避免两处分别生成导致时间戳等字段出现差异。
+	value := ""
+	if len(rawBody) > 0 {
+		value = strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.x-codex-turn-metadata").String())
+	}
+	if value == "" {
+		value = codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
+	}
 	if value == "" {
 		return
 	}

@@ -3385,6 +3385,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 			originator,
 			gjson.GetBytes(body, "model").String(),
 			gjson.GetBytes(body, "reasoning.effort").String(),
+			body,
 		)
 	}
 
@@ -4119,6 +4120,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 			originator,
 			gjson.GetBytes(body, "model").String(),
 			gjson.GetBytes(body, "reasoning.effort").String(),
+			body,
 		)
 	}
 
