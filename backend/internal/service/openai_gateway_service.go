@@ -469,6 +469,11 @@ func NewOpenAIGatewayService(
 
 // resolveOpenAITLSProfile 解析账号的 TLS 指纹模板；未配置时返回 nil（走默认传输）。
 func (s *OpenAIGatewayService) resolveOpenAITLSProfile(account *Account) *tlsfingerprint.Profile {
+	// OpenAI OAuth 账号显式开启 TLS 指纹且未指定模板时，默认使用与官方
+	// Codex CLI（rustls）对齐的模板，而不是 Anthropic 侧的 Node.js 默认模板。
+	if account != nil && account.IsOpenAIOAuth() && account.IsTLSFingerprintEnabled() && account.GetTLSFingerprintProfileID() <= 0 {
+		return tlsfingerprint.CodexCLIRustlsProfile()
+	}
 	if s == nil || s.tlsFPProfileService == nil {
 		return nil
 	}

@@ -1,3 +1,9 @@
+## v0.0.125 更新说明
+
+- 新增与官方 Codex CLI（Rust reqwest + rustls）对齐的 TLS 指纹模板 `Codex CLI (rustls)`（TLS1.3/1.2 套件顺序、X25519/secp256r1/secp384r1、rustls 签名算法、h2/http1.1 ALPN）。
+- 允许 OpenAI OAuth 账号通过 `extra.enable_tls_fingerprint` 显式启用 TLS 指纹；未指定模板时默认使用 Codex CLI 模板，不再误用 Node.js 默认模板。当前线上账号未开启此开关，避免现有 HTTP/1.1 传输与官方 h2 不一致。
+- 补充 TLS 模板解析单元测试。
+
 ## v0.0.124 更新说明
 
 - OpenAI OAuth 订阅账号支持可选的活跃时段限制：账号 extra 配置 `openai_active_hours_start` / `openai_active_hours_end`（HH:MM，支持跨午夜）与 `openai_active_hours_timezone`，时段外请求返回节奏限制错误并交由调度换号；未配置时不受影响。
