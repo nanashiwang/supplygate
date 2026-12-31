@@ -1,3 +1,8 @@
+## v0.0.121 更新说明
+
+- 启用 `codex_cli_only` 的 OpenAI OAuth 订阅账号不再承接 Chat Completions 与 Anthropic Messages 兼容路径（返回 403），只允许 Codex Responses API（含 HTTP 原生、透传与 WS）。
+- 新增对应单元测试；线上账号 99/100 已启用 `codex_cli_only`。
+
 ## v0.0.120 更新说明
 
 - OpenAI OAuth token 刷新改为按账号与过期时间确定性抖动：在过期前 3~15 分钟区间随机刷新，前台上游取 token 与后台刷新任务一致，避免固定整点集中刷新。

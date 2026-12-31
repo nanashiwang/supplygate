@@ -32,6 +32,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
+	if err := rejectCodexOnlyNonResponsesEndpoint(c, account); err != nil {
+		return nil, err
+	}
 	startTime := time.Now()
 
 	// 1. Parse Anthropic request

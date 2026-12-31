@@ -61,6 +61,9 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
+	if err := rejectCodexOnlyNonResponsesEndpoint(c, account); err != nil {
+		return nil, err
+	}
 	// 入口分流：APIKey 账号 + 已探测且确认上游不支持 Responses，走 CC 直转。
 	// 标记缺失（未探测）按"现状即证据"原则继续走下方原 Responses 转换路径。
 	if account.Type == AccountTypeAPIKey && !openai_compat.ShouldUseResponsesAPI(account.Extra) {
@@ -692,4 +695,22 @@ func writeChatCompletionsError(c *gin.Context, statusCode int, errType, message 
 			"message": message,
 		},
 	})
+}
+
+// rejectCodexOnlyNonResponsesEndpoint 阻止 codex_cli_only 的 OAuth 订阅账号
+// 承接 Chat Completions / Anthropic Messages 等非 Codex Responses 流量，
+// 这些路径的请求形状与官方 Codex CLI 差异较大，容易暴露共享账号特征。
+func rejectCodexOnlyNonResponsesEndpoint(c *gin.Context, account *Account) error {
+	if account == nil || account.Type != AccountTypeOAuth || !account.IsCodexCLIOnlyEnabled() {
+		return nil
+	}
+	if c != nil {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": gin.H{
+				"type":    "forbidden_error",
+				"message": "This account only supports the Codex Responses API",
+			},
+		})
+	}
+	return errors.New("codex_cli_only restriction: non-Codex endpoint is not allowed")
 }
