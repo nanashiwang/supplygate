@@ -1799,8 +1799,8 @@ func TestOpenAIBuildUpstreamRequestOpenAIPassthroughPreservesCompactPath(t *test
 	require.Equal(t, chatgptCodexURL+"/compact", req.URL.String())
 	require.Equal(t, "application/json", req.Header.Get("Accept"))
 	require.Empty(t, req.Header.Get("Version"))
-	require.NotEmpty(t, req.Header.Get("Session_Id"))
-	require.Equal(t, req.Header.Get("Session_Id"), req.Header.Get("thread-id"))
+	require.NotEmpty(t, req.Header.Get("session-id"))
+	require.Equal(t, req.Header.Get("session-id"), req.Header.Get("thread-id"))
 }
 
 func TestOpenAIBuildUpstreamRequestCompactForcesJSONAcceptForOAuth(t *testing.T) {
@@ -1820,8 +1820,8 @@ func TestOpenAIBuildUpstreamRequestCompactForcesJSONAcceptForOAuth(t *testing.T)
 	require.Equal(t, chatgptCodexURL+"/compact", req.URL.String())
 	require.Equal(t, "application/json", req.Header.Get("Accept"))
 	require.Empty(t, req.Header.Get("Version"))
-	require.NotEmpty(t, req.Header.Get("Session_Id"))
-	require.Equal(t, req.Header.Get("Session_Id"), req.Header.Get("thread-id"))
+	require.NotEmpty(t, req.Header.Get("session-id"))
+	require.Equal(t, req.Header.Get("session-id"), req.Header.Get("thread-id"))
 }
 
 func TestOpenAIBuildUpstreamRequestOAuthMessagesBridgeUsesSessionOnly(t *testing.T) {
@@ -1841,8 +1841,8 @@ func TestOpenAIBuildUpstreamRequestOAuthMessagesBridgeUsesSessionOnly(t *testing
 
 	req, err := svc.buildUpstreamRequest(c.Request.Context(), c, account, body, "token", true, "anthropic-metadata-session-1", false)
 	require.NoError(t, err)
-	require.NotEmpty(t, req.Header.Get("Session_Id"))
-	require.Empty(t, req.Header.Get("Conversation_Id"))
+	require.NotEmpty(t, req.Header.Get("session-id"))
+	require.Empty(t, req.Header.Get("conversation_id"))
 	require.Empty(t, req.Header.Get("OpenAI-Beta"))
 	require.Empty(t, req.Header.Get("originator"))
 }

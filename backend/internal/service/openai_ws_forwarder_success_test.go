@@ -726,7 +726,9 @@ func TestOpenAIGatewayService_Forward_WSv2_HeaderSessionFallbackFromPromptCacheK
 	// OAuth 账号的 session-id 应被 isolateOpenAISessionID 隔离（apiKeyID=0，未在 context 设置）。
 	normalizedKey := normalizeCodexPromptCacheKeyForOfficial(0, "pcache_123")
 	require.True(t, isUUIDForm(normalizedKey))
-	require.Equal(t, isolateOpenAISessionID(0, normalizedKey), captureDialer.lastHeaders.Get("session-id"))
+	// 官方客户端 prompt_cache_key 与 session-id 一致，不再重复隔离。
+	require.Equal(t, normalizedKey, captureDialer.lastHeaders.Get("session-id"))
+	require.Equal(t, normalizedKey, gjson.Get(requestToJSONString(captureConn.lastWrite), "prompt_cache_key").String())
 	require.Empty(t, captureDialer.lastHeaders.Get("conversation_id"))
 	require.NotNil(t, captureConn.lastWrite)
 	require.True(t, gjson.Get(requestToJSONString(captureConn.lastWrite), "stream").Exists())

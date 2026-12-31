@@ -1,3 +1,11 @@
+## v0.0.114 更新说明
+
+- 自动注入 `prompt_cache_key` 的模型范围扩展到 `gpt-6*`、`gpt-reserve` 等订阅账号可接受模型，并将 `prompt_cache_key` 统一为与网关隔离会话一致的 UUID，原生、透传与 WS 路径均保持 `prompt_cache_key`、`session-id`、`client_metadata.session_id` 与 `turn-metadata` 会话一致。
+- HTTP 出站会话头对齐官方 Codex CLI 0.180.0 抓包：改用 `session-id`（连字符），不再向上游发送官方不携带的 `session_id` 与 `conversation_id`（原生与透传路径同步）。
+- `x-codex-turn-metadata` 与 `client_metadata.x-codex-turn-metadata` 统一校验：客户端自带的头或字段结构/会话/model/effort 不一致时由网关重新生成覆盖，保证请求头与请求体内容一致（覆盖 HTTP 原生、透传与 WS）。
+- 新增调试级别结构化日志 `openai.codex_official_fingerprint`，仅记录是否注入及字段齐全/一致性标记，不记录敏感值。
+- 补充并更新相关单元测试。
+
 ## v0.0.113 更新说明
 
 - 对未携带 `prompt_cache_key`/session 标识的客户端补齐会话与 `turn-metadata`：HTTP 原生路径按会话头或请求内容（模型、工具、instructions、首条用户消息）派生稳定会话 UUID，写入 `client_metadata` 与 `x-codex-turn-metadata`。

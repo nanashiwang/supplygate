@@ -1218,23 +1218,21 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 	if headers == nil || account == nil || account.Type != AccountTypeOAuth {
 		return
 	}
-	if strings.TrimSpace(headers.Get(openAIWSTurnMetadataHeader)) != "" {
-		return
-	}
-	sessionUUID := strings.TrimSpace(headers.Get("session-id"))
+	apiKeyID := getAPIKeyIDFromContext(c)
+	installationID := codexOfficialInstallationID(apiKeyID)
+	// 以 body 中补齐后的会话为准，保证 WS 握手会话头与 body/turn-metadata 一致。
+	sessionUUID := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String())
 	if sessionUUID == "" {
-		// 客户端未带 session/prompt_cache_key 时，复用 body 中补齐的会话，
-		// 没有时按请求内容派生，并补齐官方 WS 握手会话头。
-		sessionUUID = strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String())
-		if sessionUUID == "" {
-			sessionUUID = codexOfficialFallbackSessionUUID(c, getAPIKeyIDFromContext(c), rawBody)
-		}
-		if sessionUUID != "" {
-			headers.Set("session-id", sessionUUID)
-			headers.Set("thread-id", sessionUUID)
-			headers.Set("x-client-request-id", sessionUUID)
-			headers.Set("x-codex-window-id", sessionUUID+":0")
-		}
+		sessionUUID = strings.TrimSpace(headers.Get("session-id"))
+	}
+	if sessionUUID == "" {
+		sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, rawBody)
+	}
+	if sessionUUID != "" {
+		headers.Set("session-id", sessionUUID)
+		headers.Set("thread-id", sessionUUID)
+		headers.Set("x-client-request-id", sessionUUID)
+		headers.Set("x-codex-window-id", sessionUUID+":0")
 	}
 	if sessionUUID == "" {
 		return
@@ -1243,12 +1241,13 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 	effort := strings.TrimSpace(gjson.GetBytes(rawBody, "reasoning.effort").String())
 	originator := strings.TrimSpace(headers.Get("originator"))
 	value := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata."+openAIWSTurnMetadataHeader).String())
-	if value == "" {
-		value = codexOfficialTurnMetadata(sessionUUID, codexOfficialInstallationID(getAPIKeyIDFromContext(c)), originator, model, effort)
+	if !isValidCodexTurnMetadata(value, sessionUUID, installationID, model, effort) {
+		value = codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
 	}
 	if value != "" {
 		headers.Set(openAIWSTurnMetadataHeader, value)
 	}
+	logCodexOfficialFingerprintDebug("ws", account.ID, headers, rawBody)
 }
 
 func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any, account *Account, apiKeyID int64) map[string]any {
@@ -1276,6 +1275,9 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 			sessionUUID = codexOfficialFallbackSessionUUID(nil, apiKeyID, payloadAsJSONBytes(payload))
 		}
 		if sessionUUID != "" {
+			if existing, ok := payload["prompt_cache_key"].(string); !ok || strings.TrimSpace(existing) == "" {
+				payload["prompt_cache_key"] = sessionUUID
+			}
 			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload), apiKeyID)
 		}
 	}

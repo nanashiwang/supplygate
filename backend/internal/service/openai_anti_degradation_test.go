@@ -127,10 +127,13 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	require.Empty(t, req.Header.Get("OpenAI-Beta"))
 	require.Equal(t, "codex_cli_rs", req.Header.Get("originator"))
 	uuidPattern := `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
-	require.Regexp(t, uuidPattern, req.Header.Get("session_id"))
-	require.Equal(t, req.Header.Get("session_id"), req.Header.Get("thread-id"))
-	require.Equal(t, req.Header.Get("session_id"), req.Header.Get("x-client-request-id"))
-	require.Equal(t, req.Header.Get("session_id")+":0", req.Header.Get("x-codex-window-id"))
+	require.Regexp(t, uuidPattern, req.Header.Get("session-id"))
+	require.Equal(t, req.Header.Get("session-id"), req.Header.Get("thread-id"))
+	require.Equal(t, req.Header.Get("session-id"), req.Header.Get("x-client-request-id"))
+	require.Equal(t, req.Header.Get("session-id")+":0", req.Header.Get("x-codex-window-id"))
+	// 官方 HTTP 抓包不携带 session_id / conversation_id
+	require.Empty(t, req.Header.Get("session_id"))
+	require.Empty(t, req.Header.Get("conversation_id"))
 	require.Equal(t, codexOfficialBetaFeatures, req.Header.Get("x-codex-beta-features"))
 	require.Equal(t, codexOfficialExcludeHeaders, req.Header.Get("x-codex-exclude"))
 	require.Equal(t, codexOfficialExcludeStreamFields, req.Header.Get("x-codex-exclude-stream-fields"))
@@ -139,9 +142,9 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	require.NotEmpty(t, turnMeta)
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(turnMeta), &parsed))
-	require.Equal(t, req.Header.Get("session_id"), parsed["session_id"])
-	require.Equal(t, req.Header.Get("session_id"), parsed["thread_id"])
-	require.Equal(t, req.Header.Get("session_id")+":0", parsed["window_id"])
+	require.Equal(t, req.Header.Get("session-id"), parsed["session_id"])
+	require.Equal(t, req.Header.Get("session-id"), parsed["thread_id"])
+	require.Equal(t, req.Header.Get("session-id")+":0", parsed["window_id"])
 	require.Equal(t, codexOfficialInstallationID(0), parsed["installation_id"])
 	require.Equal(t, "gpt-5.4", parsed["model"])
 	// 请求头与 body.client_metadata 中的 turn-metadata 保持一致
@@ -447,7 +450,7 @@ func TestBuildUpstreamRequest_OAuthFallbackSessionWithoutPromptCacheKey(t *testi
 	// 没有任何 prompt_cache_key/session 时按内容派生稳定会话并补齐头
 	req, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", false)
 	require.NoError(t, err)
-	derived := req.Header.Get("session_id")
+	derived := req.Header.Get("session-id")
 	require.True(t, isUUIDForm(derived))
 	require.Equal(t, derived, req.Header.Get("thread-id"))
 	require.Equal(t, derived, req.Header.Get("x-client-request-id"))
@@ -461,7 +464,7 @@ func TestBuildUpstreamRequest_OAuthFallbackSessionWithoutPromptCacheKey(t *testi
 	// 同一内容再次请求得到相同会话
 	req2, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", false)
 	require.NoError(t, err)
-	require.Equal(t, derived, req2.Header.Get("session_id"))
+	require.Equal(t, derived, req2.Header.Get("session-id"))
 
 	// body 已含 client_metadata.session_id 时复用该会话
 	sessionUUID := codexOfficialFallbackSessionUUID(nil, 0, []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`))
@@ -471,8 +474,9 @@ func TestBuildUpstreamRequest_OAuthFallbackSessionWithoutPromptCacheKey(t *testi
 	require.NoError(t, err)
 	req3, err := svc.buildUpstreamRequest(context.Background(), c, account, bodyWithMeta, "tok", true, "", false)
 	require.NoError(t, err)
-	require.Equal(t, sessionUUID, req3.Header.Get("session_id"))
-	require.Equal(t, sessionUUID, req3.Header.Get("conversation_id"))
+	require.Equal(t, sessionUUID, req3.Header.Get("session-id"))
+	require.Empty(t, req3.Header.Get("session_id"))
+	require.Empty(t, req3.Header.Get("conversation_id"))
 	require.Equal(t, sessionUUID, req3.Header.Get("thread-id"))
 	require.Equal(t, sessionUUID+":0", req3.Header.Get("x-codex-window-id"))
 	tm3 := req3.Header.Get("x-codex-turn-metadata")
@@ -515,4 +519,53 @@ func TestBuildOpenAIWSFallbackSessionWithoutPromptCacheKey(t *testing.T) {
 	require.Equal(t, session, headers.Get("x-client-request-id"))
 	require.Equal(t, session+":0", headers.Get("x-codex-window-id"))
 	require.Equal(t, meta["x-codex-turn-metadata"], headers.Get("x-codex-turn-metadata"))
+}
+
+func TestBuildUpstreamRequest_OAuthHeaderIgnoresClientTurnMetadataMismatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+	c.Request.Header.Set("x-codex-turn-metadata", `{"session_id":"bogus"}`)
+
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "tok", "chatgpt_account_id": "acc"}}
+	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"high"},"input":[{"role":"user","content":"hi"}],"client_metadata":{"x-codex-turn-metadata":"{\"session_id\":\"bogus\"}"}}`)
+
+	req, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", false)
+	require.NoError(t, err)
+	headerMeta := req.Header.Get("x-codex-turn-metadata")
+	require.NotEmpty(t, headerMeta)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(headerMeta), &parsed))
+	require.Equal(t, req.Header.Get("session-id"), parsed["session_id"])
+	require.Equal(t, "high", parsed["reasoning_effort"])
+	require.NotEqual(t, "bogus", parsed["session_id"])
+}
+
+func TestApplyCodexOfficialClientMetadata_RegeneratesInvalidTurnMetadata(t *testing.T) {
+	session := "01a2c672-ba03-7f80-b086-5944509a65cf"
+	reqBody := map[string]any{
+		"model":           "gpt-6.3-astra",
+		"reasoning":       map[string]any{"effort": "high"},
+		"client_metadata": map[string]any{"x-codex-turn-metadata": `{"session_id":"bogus","model":"old"}`},
+	}
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs", 42))
+	meta := reqBody["client_metadata"].(map[string]any)
+	var tm map[string]any
+	require.NoError(t, json.Unmarshal([]byte(meta["x-codex-turn-metadata"].(string)), &tm))
+	require.Equal(t, session, tm["session_id"])
+	require.Equal(t, "gpt-6.3-astra", tm["model"])
+	require.Equal(t, "high", tm["reasoning_effort"])
+	// 再次调用保持幂等
+	require.False(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs", 42))
+}
+
+func TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AndReserve(t *testing.T) {
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6.3-astra"))
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-6.2-sol"))
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-reserve"))
+	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("codex-auto-review"))
+	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-4o"))
+	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("claude-sonnet-4-5"))
 }
