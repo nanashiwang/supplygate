@@ -3981,6 +3981,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 
 	usage := &OpenAIUsage{}
 	if ok {
+		s.reportOpenAIResponseModelMismatch("sse_json_passthrough", nil, mappedModel, strings.TrimSpace(gjson.GetBytes(finalResponse, "model").String()))
 		if parsedUsage, parsed := extractOpenAIUsageFromJSONBytes(finalResponse); parsed {
 			*usage = parsedUsage
 		}
@@ -4505,6 +4506,10 @@ type openaiNonStreamingResult struct {
 }
 
 func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel string) (*openaiStreamingResult, error) {
+	observedModel := ""
+	defer func() {
+		s.reportOpenAIResponseModelMismatch("stream", account, mappedModel, observedModel)
+	}()
 	if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	}
@@ -4696,6 +4701,9 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 			dataBytes := []byte(data)
 			if openAIStreamEventIsTerminal(data) {
 				sawTerminalEvent = true
+				if observedModel == "" {
+					observedModel = strings.TrimSpace(gjson.GetBytes(dataBytes, "response.model").String())
+				}
 			}
 			eventType := strings.TrimSpace(gjson.GetBytes(dataBytes, "type").String())
 			forceFlushFailedEvent := false
@@ -4999,6 +5007,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		}
 	}
 
+	s.reportOpenAIResponseModelMismatch("json", account, mappedModel, strings.TrimSpace(gjson.GetBytes(body, "model").String()))
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
 	if !usageOK {
 		return nil, fmt.Errorf("parse response: invalid json response")
@@ -6725,4 +6734,27 @@ func normalizeOpenAIReasoningEffort(raw string) string {
 		// Only store known effort levels for now to keep UI consistent.
 		return ""
 	}
+}
+
+// reportOpenAIResponseModelMismatch 记录上游成功响应中的模型与请求模型不一致的情况，
+// 用于监测订阅账号被降级到更弱模型（降智）的异常。允许上游返回带日期/版本后缀的同名模型。
+func (s *OpenAIGatewayService) reportOpenAIResponseModelMismatch(transport string, account *Account, expectedModel, actualModel string) {
+	if account == nil || !isOpenAIResponseModelMismatch(expectedModel, actualModel) {
+		return
+	}
+	logger.LegacyPrintf("service.openai_gateway", "[openai-monitor] response_model_mismatch transport=%s account=%d account_name=%s expected=%s actual=%s", transport, account.ID, account.Name, strings.TrimSpace(expectedModel), strings.TrimSpace(actualModel))
+}
+
+func isOpenAIResponseModelMismatch(expectedModel, actualModel string) bool {
+	expected := strings.TrimSpace(expectedModel)
+	actual := strings.TrimSpace(actualModel)
+	if expected == "" || actual == "" || strings.EqualFold(expected, actual) {
+		return false
+	}
+	lowerExpected := strings.ToLower(expected)
+	lowerActual := strings.ToLower(actual)
+	if strings.HasPrefix(lowerActual, lowerExpected+"-") || strings.HasPrefix(lowerExpected, lowerActual+"-") {
+		return false
+	}
+	return true
 }

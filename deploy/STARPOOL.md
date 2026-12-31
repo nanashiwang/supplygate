@@ -1,3 +1,9 @@
+## v0.0.122 更新说明
+
+- 新增响应侧降智监测：对成功响应（流式终止事件、非流式 JSON、SSE 转 JSON）比较上游返回 `response.model` 与请求上游模型，不一致时记录 `openai-monitor response_model_mismatch` 告警日志；同模型带日期/版本后缀不误报。
+- 429 冷却继续由既有重置时间解析与兜底回避策略处理。
+- 补充模型不一致判定单元测试。
+
 ## v0.0.121 更新说明
 
 - 启用 `codex_cli_only` 的 OpenAI OAuth 订阅账号不再承接 Chat Completions 与 Anthropic Messages 兼容路径（返回 403），只允许 Codex Responses API（含 HTTP 原生、透传与 WS）。

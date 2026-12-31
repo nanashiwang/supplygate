@@ -24,3 +24,11 @@ func TestRejectCodexOnlyNonResponsesEndpoint(t *testing.T) {
 	assert.NoError(t, rejectCodexOnlyNonResponsesEndpoint(c, &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{"codex_cli_only": true}}))
 	assert.NoError(t, rejectCodexOnlyNonResponsesEndpoint(c, nil))
 }
+
+func TestIsOpenAIResponseModelMismatch(t *testing.T) {
+	assert.False(t, isOpenAIResponseModelMismatch("gpt-5.1-codex", "gpt-5.1-codex"))
+	assert.False(t, isOpenAIResponseModelMismatch("gpt-5.1-codex", "gpt-5.1-codex-2026-09-15"))
+	assert.False(t, isOpenAIResponseModelMismatch("", "gpt-5.1-codex"))
+	assert.False(t, isOpenAIResponseModelMismatch("gpt-5.1-codex", ""))
+	assert.True(t, isOpenAIResponseModelMismatch("gpt-5.1-codex", "gpt-5.1-mini"))
+}
