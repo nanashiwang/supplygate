@@ -4,9 +4,9 @@ package tlsfingerprint
 // 的 ClientHello 模板：TLS1.3/1.2 套件顺序、X25519/secp256r1/secp384r1、
 // 常见签名算法与 h2/http1.1 ALPN。
 //
-// 注意：仓库当前 TLS 指纹传输层只发送 HTTP/1.1，使用时 ALPN 会被
-// HTTP1OnlyProfile 收敛为 http/1.1；该模板用于避免 Chrome/Node.js
-// 指纹与 codex_exec UA 混搭造成更明显的错配。
+// 上游客户端会按 profile 的 ALPN 协商 h2 / http/1.1：服务端支持 h2 时
+// 使用 HTTP/2，否则回退 HTTP/1.1。仅支持 HTTP/1.1 的路径（如 WebSocket）
+// 仍会通过 HTTP1OnlyProfile 收敛 ALPN。
 func CodexCLIRustlsProfile() *Profile {
 	return &Profile{
 		Name:         "Codex CLI (rustls)",

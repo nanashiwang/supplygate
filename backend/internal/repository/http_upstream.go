@@ -782,7 +782,7 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL) (*http.Tra
 }
 
 // buildUpstreamTransportWithTLSFingerprint 构建带 TLS 指纹伪装的 Transport
-// 使用 utls 库模拟 Claude CLI 的 TLS 指纹
+// 使用 utls 库模拟客户端 TLS 指纹，并按 profile ALPN 支持 HTTP/2 与 HTTP/1.1
 //
 // 参数:
 //   - settings: 连接池配置
@@ -797,48 +797,42 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL) (*http.Tra
 //   - nil/空: 直连，使用 TLSFingerprintDialer
 //   - http/https: HTTP 代理，使用 HTTPProxyDialer（CONNECT 隧道 + utls 握手）
 //   - socks5: SOCKS5 代理，使用 SOCKS5ProxyDialer（SOCKS5 隧道 + utls 握手）
-func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
-	// 该 Transport 只发送 HTTP/1.1 请求，ALPN 必须与之一致，避免服务端选中 h2 后协议错配。
-	profile = tlsfingerprint.HTTP1OnlyProfile(profile)
-	transport := &http.Transport{
+func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *url.URL, profile *tlsfingerprint.Profile) (http.RoundTripper, error) {
+	transportSettings := tlsfingerprint.TransportSettings{
 		MaxIdleConns:          settings.maxIdleConns,
 		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
 		MaxConnsPerHost:       settings.maxConnsPerHost,
 		IdleConnTimeout:       settings.idleConnTimeout,
 		ResponseHeaderTimeout: settings.responseHeaderTimeout,
-		// 禁用默认的 TLS，我们使用自定义的 DialTLSContext
-		ForceAttemptHTTP2: false,
 	}
 
 	// 根据代理类型选择合适的 TLS 指纹 Dialer
+	var dial tlsfingerprint.DialTLSFunc
 	if proxyURL == nil {
-		// 直连：使用 TLSFingerprintDialer
 		slog.Debug("tls_fingerprint_transport_direct")
-		dialer := tlsfingerprint.NewDialer(profile, nil)
-		transport.DialTLSContext = dialer.DialTLSContext
+		dial = tlsfingerprint.NewDialer(profile, nil).DialTLSContext
 	} else {
 		scheme := strings.ToLower(proxyURL.Scheme)
 		switch scheme {
 		case "socks5", "socks5h":
-			// SOCKS5 代理：使用 SOCKS5ProxyDialer
 			slog.Debug("tls_fingerprint_transport_socks5", "proxy", proxyURL.Host)
-			socks5Dialer := tlsfingerprint.NewSOCKS5ProxyDialer(profile, proxyURL)
-			transport.DialTLSContext = socks5Dialer.DialTLSContext
+			dial = tlsfingerprint.NewSOCKS5ProxyDialer(profile, proxyURL).DialTLSContext
 		case "http", "https":
-			// HTTP/HTTPS 代理：使用 HTTPProxyDialer（CONNECT 隧道）
 			slog.Debug("tls_fingerprint_transport_http_connect", "proxy", proxyURL.Host)
-			httpDialer := tlsfingerprint.NewHTTPProxyDialer(profile, proxyURL)
-			transport.DialTLSContext = httpDialer.DialTLSContext
+			dial = tlsfingerprint.NewHTTPProxyDialer(profile, proxyURL).DialTLSContext
 		default:
 			// 未知代理类型，回退到普通代理配置（无 TLS 指纹）
 			slog.Debug("tls_fingerprint_transport_unknown_scheme_fallback", "scheme", scheme)
-			if err := proxyutil.ConfigureTransportProxy(transport, proxyURL); err != nil {
+			transport, err := buildUpstreamTransport(settings, proxyURL)
+			if err != nil {
 				return nil, err
 			}
+			return transport, nil
 		}
 	}
 
-	return transport, nil
+	// 按 profile 的 ALPN 协商 h2 / http/1.1，支持 HTTP/2 多路复用。
+	return tlsfingerprint.NewALPNRoundTripper(profile, transportSettings, dial), nil
 }
 
 // trackedBody 带跟踪功能的响应体包装器

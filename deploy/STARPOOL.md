@@ -1,3 +1,10 @@
+## v0.0.126 更新说明
+
+- TLS 指纹传输层新增 HTTP/2 支持：根据 profile 的 ALPN 协商结果自动选择 h2 或 http/1.1，服务端支持 HTTP/2 时使用 HTTP/2 多路复用，否则回退 HTTP/1.1；不再强制将 ALPN 收敛为 http/1.1。
+- 为 uTLS 连接补充 crypto/tls 连接状态暴露，供 x/net/http2 识别协商协议；每个主机仅探测一次并缓存结果，探测连接直接复用于后续请求。
+- WebSocket 与仅支持 HTTP/1.1 的路径继续使用 HTTP1OnlyProfile。
+- 补充 h2 协商、http/1.1 回退与连接状态单元测试；已用真实上游验证 Codex CLI 指纹可协商 HTTP/2。
+
 ## v0.0.125 更新说明
 
 - 新增与官方 Codex CLI（Rust reqwest + rustls）对齐的 TLS 指纹模板 `Codex CLI (rustls)`（TLS1.3/1.2 套件顺序、X25519/secp256r1/secp384r1、rustls 签名算法、h2/http1.1 ALPN）。
