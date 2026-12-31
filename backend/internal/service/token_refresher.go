@@ -52,7 +52,8 @@ func (r *ClaudeTokenRefresher) NeedsRefresh(account *Account, refreshWindow time
 	if expiresAt == nil {
 		return false
 	}
-	return time.Until(*expiresAt) < refreshWindow
+	// 后台刷新同样加入按账号确定性抖动，避免整点集中刷新。
+	return time.Until(*expiresAt) < refreshWindow+openAITokenRefreshJitter(account)
 }
 
 // Refresh 执行token刷新

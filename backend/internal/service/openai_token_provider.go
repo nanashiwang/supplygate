@@ -3,21 +3,26 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 const (
-	openAITokenRefreshSkew    = 3 * time.Minute
-	openAITokenCacheSkew      = 5 * time.Minute
-	openAILockInitialWait     = 20 * time.Millisecond
-	openAILockMaxWait         = 120 * time.Millisecond
-	openAILockMaxAttempts     = 5
-	openAILockJitterRatio     = 0.2
-	openAILockWarnThresholdMs = 250
+	openAITokenRefreshSkew           = 3 * time.Minute
+	openAITokenRefreshJitterMax      = 12 * time.Minute
+	openAITokenRefreshFailureBackoff = 30 * time.Second
+	openAITokenCacheSkew             = 5 * time.Minute
+	openAILockInitialWait            = 20 * time.Millisecond
+	openAILockMaxWait                = 120 * time.Millisecond
+	openAILockMaxAttempts            = 5
+	openAILockJitterRatio            = 0.2
+	openAILockWarnThresholdMs        = 250
 )
 
 // OpenAITokenRuntimeMetrics is a snapshot of refresh and lock contention metrics.
@@ -84,6 +89,74 @@ type OpenAITokenProvider struct {
 	refreshAPI         *OAuthRefreshAPI
 	executor           OAuthRefreshExecutor
 	refreshPolicy      ProviderRefreshPolicy
+	refreshBackoff     sync.Map // key: int64(accountID), value: openAITokenRefreshBackoffEntry
+}
+
+type openAITokenRefreshBackoffEntry struct {
+	until time.Time
+	fails int
+}
+
+// openAITokenRefreshJitter 按账号与过期时间确定性地产生刷新抖动，
+// 让不同账号在过期前 3~15 分钟的随机时刻刷新，避免固定整点集中刷新。
+func openAITokenRefreshJitter(account *Account) time.Duration {
+	if account == nil {
+		return 0
+	}
+	expiresAt := account.GetCredentialAsTime("expires_at")
+	if expiresAt == nil {
+		return 0
+	}
+	maxSeconds := int64(openAITokenRefreshJitterMax / time.Second)
+	if maxSeconds <= 0 {
+		return 0
+	}
+	h := fnv.New32a()
+	_, _ = fmt.Fprintf(h, "%d:%d", account.ID, expiresAt.Unix())
+	return time.Duration(int64(h.Sum32()%uint32(maxSeconds))) * time.Second
+}
+
+func openAITokenRefreshSkewForAccount(account *Account) time.Duration {
+	return openAITokenRefreshSkew + openAITokenRefreshJitter(account)
+}
+
+func (p *OpenAITokenProvider) inRefreshBackoff(accountID int64) bool {
+	if p == nil {
+		return false
+	}
+	v, ok := p.refreshBackoff.Load(accountID)
+	if !ok {
+		return false
+	}
+	entry, ok := v.(openAITokenRefreshBackoffEntry)
+	return ok && time.Now().Before(entry.until)
+}
+
+func (p *OpenAITokenProvider) markRefreshFailure(accountID int64) {
+	if p == nil {
+		return
+	}
+	fails := 1
+	if v, ok := p.refreshBackoff.Load(accountID); ok {
+		if entry, ok := v.(openAITokenRefreshBackoffEntry); ok {
+			fails = entry.fails + 1
+		}
+	}
+	shift := fails - 1
+	if shift > 4 {
+		shift = 4
+	}
+	delay := openAITokenRefreshFailureBackoff << uint(shift)
+	if delay > 8*time.Minute {
+		delay = 8 * time.Minute
+	}
+	p.refreshBackoff.Store(accountID, openAITokenRefreshBackoffEntry{until: time.Now().Add(delay), fails: fails})
+}
+
+func (p *OpenAITokenProvider) clearRefreshBackoff(accountID int64) {
+	if p != nil {
+		p.refreshBackoff.Delete(accountID)
+	}
 }
 
 func NewOpenAITokenProvider(
@@ -149,9 +222,14 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 
 	slog.Debug("openai_token_cache_miss", "account_id", account.ID)
 
-	// 2) Refresh if needed (pre-expiry skew).
+	// 2) Refresh if needed (pre-expiry skew with per-account jitter).
 	expiresAt := account.GetCredentialAsTime("expires_at")
-	needsRefresh := expiresAt == nil || time.Until(*expiresAt) <= openAITokenRefreshSkew
+	refreshSkew := openAITokenRefreshSkewForAccount(account)
+	needsRefresh := expiresAt == nil || time.Until(*expiresAt) <= refreshSkew
+	if needsRefresh && p.inRefreshBackoff(account.ID) && expiresAt != nil && time.Now().Before(*expiresAt) {
+		// 刷新失败后的退避期内，token 尚未真正过期时先继续使用现有 token。
+		needsRefresh = false
+	}
 	if needsRefresh && strings.TrimSpace(account.GetOpenAIRefreshToken()) == "" {
 		if expiresAt != nil && !time.Now().Before(*expiresAt) {
 			return "", errors.New("openai access_token expired and refresh_token is missing")
@@ -164,13 +242,14 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		p.metrics.refreshRequests.Add(1)
 		p.metrics.touchNow()
 
-		result, err := p.refreshAPI.RefreshIfNeeded(ctx, account, p.executor, openAITokenRefreshSkew)
+		result, err := p.refreshAPI.RefreshIfNeeded(ctx, account, p.executor, refreshSkew)
 		if err != nil {
 			if p.refreshPolicy.OnRefreshError == ProviderRefreshErrorReturn {
 				return "", err
 			}
 			slog.Warn("openai_token_refresh_failed", "account_id", account.ID, "error", err)
 			p.metrics.refreshFailure.Add(1)
+			p.markRefreshFailure(account.ID)
 			refreshFailed = true
 		} else if result.LockHeld {
 			if p.refreshPolicy.OnLockHeld == ProviderLockHeldWaitForCache {
@@ -187,6 +266,7 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 			}
 		} else if result.Refreshed {
 			p.metrics.refreshSuccess.Add(1)
+			p.clearRefreshBackoff(account.ID)
 			account = result.Account
 			expiresAt = account.GetCredentialAsTime("expires_at")
 		} else {
