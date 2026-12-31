@@ -30,6 +30,9 @@ const (
 	openAIPacingMaxRPMExtraKey      = "openai_max_rpm"
 	openAIPacingMaxDailyExtraKey    = "openai_max_daily_requests"
 	openAIPacingMaxWaitExtraKey     = "openai_max_wait_ms"
+	openAIPacingActiveStartExtraKey = "openai_active_hours_start"
+	openAIPacingActiveEndExtraKey   = "openai_active_hours_end"
+	openAIPacingActiveTimezoneKey   = "openai_active_hours_timezone"
 	openAIDefaultPacingMaxWait      = 10 * time.Second
 	openAIPacingRetryJitterMaxMilli = 80
 	openAIPacingConcurrencyLeaseTTL = 30 * time.Minute
@@ -143,6 +146,8 @@ func (e *openAIPacingLimitError) Error() string {
 		return "openai account request pacing interval exceeded wait budget"
 	case "concurrency":
 		return "openai account concurrency limit reached"
+	case "active_hours":
+		return "openai account is outside configured active hours"
 	default:
 		return "openai account request pacing limit reached"
 	}
@@ -156,6 +161,9 @@ func (s *OpenAIGatewayService) acquireOpenAIPacing(ctx context.Context, account 
 	settings := s.openAIPacingSettings(account)
 	if !settings.Enabled {
 		return func() {}, nil
+	}
+	if !openAIActiveHoursAllows(account, time.Now()) {
+		return nil, &openAIPacingLimitError{reason: "active_hours"}
 	}
 
 	release := func() {}
@@ -403,4 +411,60 @@ func (s *OpenAIGatewayService) resetOpenAIAnomaly(ctx context.Context, accountID
 	if err := s.pacingCache.ResetAntigravityAnomaly(ctx, accountID); err != nil {
 		logger.LegacyPrintf("service.openai_gateway", "[openai-pacing] anomaly_counter_reset_failed account=%d error=%v", accountID, err)
 	}
+}
+
+// openAIActiveHoursAllows 检查账号 extra 中可选的活跃时段
+// （openai_active_hours_start / openai_active_hours_end，HH:MM；
+// openai_active_hours_timezone 默认使用进程本地时区）。未配置时始终允许；
+// 支持跨午夜时段（如 22:00-06:00）。
+func openAIActiveHoursAllows(account *Account, now time.Time) bool {
+	if account == nil || account.Extra == nil {
+		return true
+	}
+	startRaw, _ := account.Extra[openAIPacingActiveStartExtraKey].(string)
+	endRaw, _ := account.Extra[openAIPacingActiveEndExtraKey].(string)
+	startRaw = strings.TrimSpace(startRaw)
+	endRaw = strings.TrimSpace(endRaw)
+	if startRaw == "" || endRaw == "" {
+		return true
+	}
+	startMin, ok := parseOpenAIHHMM(startRaw)
+	if !ok {
+		return true
+	}
+	endMin, ok := parseOpenAIHHMM(endRaw)
+	if !ok {
+		return true
+	}
+	loc := time.Local
+	if tz, _ := account.Extra[openAIPacingActiveTimezoneKey].(string); strings.TrimSpace(tz) != "" {
+		if parsed, err := time.LoadLocation(strings.TrimSpace(tz)); err == nil {
+			loc = parsed
+		}
+	}
+	local := now.In(loc)
+	current := local.Hour()*60 + local.Minute()
+	if startMin <= endMin {
+		return current >= startMin && current < endMin
+	}
+	return current >= startMin || current < endMin
+}
+
+func parseOpenAIHHMM(raw string) (int, bool) {
+	parts := strings.SplitN(strings.TrimSpace(raw), ":", 2)
+	if len(parts) != 2 {
+		return 0, false
+	}
+	hour, err := strconv.Atoi(parts[0])
+	if err != nil || hour < 0 || hour > 24 {
+		return 0, false
+	}
+	minute, err := strconv.Atoi(parts[1])
+	if err != nil || minute < 0 || minute > 59 {
+		return 0, false
+	}
+	if hour == 24 && minute != 0 {
+		return 0, false
+	}
+	return hour*60 + minute, true
 }

@@ -1,3 +1,9 @@
+## v0.0.124 更新说明
+
+- OpenAI OAuth 订阅账号支持可选的活跃时段限制：账号 extra 配置 `openai_active_hours_start` / `openai_active_hours_end`（HH:MM，支持跨午夜）与 `openai_active_hours_timezone`，时段外请求返回节奏限制错误并交由调度换号；未配置时不受影响。
+- 每日请求上限继续由 `openai_max_daily_requests` 生效；线上账号 99/100 已配置账号级节奏与每日上限。
+- 补充活跃时段单元测试。
+
 ## v0.0.123 更新说明
 
 - 重新生成 `x-codex-turn-metadata` 时保留客户端已有元数据中的可变字段：`agent_name`、`sandbox`、`sandbox_mode`、`thread_source`、`turn_trigger`、`auto_review_enabled`、`node_repl_auto_review_required`、`node_repl_disabled`、`analytics_enabled`；非法枚举值忽略并回退默认值。
