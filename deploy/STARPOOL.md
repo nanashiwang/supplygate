@@ -1,3 +1,9 @@
+## v0.0.113 更新说明
+
+- 对未携带 `prompt_cache_key`/session 标识的客户端补齐会话与 `turn-metadata`：HTTP 原生路径按会话头或请求内容（模型、工具、instructions、首条用户消息）派生稳定会话 UUID，写入 `client_metadata` 与 `x-codex-turn-metadata`。
+- HTTP 透传与 WS 路径同步兜底：缺省会话时复用请求体已补齐的 `client_metadata.session_id` 或按内容派生，并补齐 `session_id`/`conversation_id`/`session-id`/`thread-id`/`x-client-request-id`/`x-codex-window-id` 出站请求头。
+- `client_metadata.session_id` 统一以网关隔离后的会话为准，保证与请求头及 `turn-metadata` 一致；补充相关单元测试。
+
 ## v0.0.112 更新说明
 
 - 修复 `x-codex-turn-metadata` 请求头与请求体 `client_metadata.x-codex-turn-metadata` 分别生成导致时间戳不一致的问题：请求头改为复用 body 中已生成的同一份 JSON，与官方抓包（头与 body 完全一致）对齐，覆盖 HTTP 原生、透传与 WS 路径。

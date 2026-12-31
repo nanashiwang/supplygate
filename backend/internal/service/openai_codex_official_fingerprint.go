@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
@@ -207,6 +208,28 @@ func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID,
 	header[http.CanonicalHeaderKey("x-codex-turn-metadata")] = []string{value}
 }
 
+// codexOfficialFallbackSessionUUID 在客户端未提供 prompt_cache_key/session 标识时，
+// 从会话信号或请求内容派生稳定的会话 UUID，用于补齐 session 与 turn-metadata。
+func codexOfficialFallbackSessionUUID(c *gin.Context, apiKeyID int64, rawBody []byte) string {
+	if c != nil && c.Request != nil {
+		for _, key := range []string{"session_id", "session-id", "conversation_id"} {
+			if v := strings.TrimSpace(c.Request.Header.Get(key)); v != "" {
+				return isolateOpenAISessionID(apiKeyID, v)
+			}
+		}
+	}
+	if len(rawBody) > 0 {
+		if v := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String()); v != "" {
+			return isolateOpenAISessionID(apiKeyID, v)
+		}
+		seed := strings.TrimSpace(deriveOpenAIContentSessionSeed(rawBody))
+		if seed != "" {
+			return normalizeCodexPromptCacheKeyForOfficial(apiKeyID, seed)
+		}
+	}
+	return ""
+}
+
 // applyCodexOfficialClientMetadata 按官方 Codex CLI 抓包结构补齐
 // client_metadata 对象（仅在缺失字段时补齐，不覆盖客户端显式值）。
 func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, originator string, apiKeyID int64) bool {
@@ -234,7 +257,11 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 	}
 	installationID := codexOfficialInstallationID(apiKeyID)
 	setIfMissing("x-codex-installation-id", installationID)
-	setIfMissing("session_id", sessionUUID)
+	// session_id 以网关隔离后的会话为准，保证与请求头及 turn-metadata 一致。
+	if existing, _ := metadata["session_id"].(string); strings.TrimSpace(existing) != sessionUUID {
+		metadata["session_id"] = sessionUUID
+		modified = true
+	}
 	setIfMissing("x-codex-window-id", sessionUUID+":0")
 	setIfMissing("root_turn_id", generateSessionUUID("codex-root-turn:"+sessionUUID))
 	if strings.TrimSpace(originator) != "" {

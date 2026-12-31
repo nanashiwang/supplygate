@@ -1223,6 +1223,20 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 	}
 	sessionUUID := strings.TrimSpace(headers.Get("session-id"))
 	if sessionUUID == "" {
+		// 客户端未带 session/prompt_cache_key 时，复用 body 中补齐的会话，
+		// 没有时按请求内容派生，并补齐官方 WS 握手会话头。
+		sessionUUID = strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String())
+		if sessionUUID == "" {
+			sessionUUID = codexOfficialFallbackSessionUUID(c, getAPIKeyIDFromContext(c), rawBody)
+		}
+		if sessionUUID != "" {
+			headers.Set("session-id", sessionUUID)
+			headers.Set("thread-id", sessionUUID)
+			headers.Set("x-client-request-id", sessionUUID)
+			headers.Set("x-codex-window-id", sessionUUID+":0")
+		}
+	}
+	if sessionUUID == "" {
 		return
 	}
 	model := strings.TrimSpace(gjson.GetBytes(rawBody, "model").String())
@@ -1257,7 +1271,11 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 			payload["store"] = false
 		}
 		applyCodexOAuthResponseDefaults(payload)
-		if sessionUUID := metadataSessionUUID(payload); sessionUUID != "" {
+		sessionUUID := metadataSessionUUID(payload)
+		if sessionUUID == "" {
+			sessionUUID = codexOfficialFallbackSessionUUID(nil, apiKeyID, payloadAsJSONBytes(payload))
+		}
+		if sessionUUID != "" {
 			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload), apiKeyID)
 		}
 	}

@@ -428,3 +428,91 @@ func TestApplyCodexOAuthReasoningDefaults_NoReasoningStillSetsAllTurnsContext(t 
 	require.Equal(t, "low", gjson.GetBytes(updated, "text.verbosity").String())
 	require.True(t, gjson.GetBytes(updated, "parallel_tool_calls").Exists())
 }
+
+func TestBuildUpstreamRequest_OAuthFallbackSessionWithoutPromptCacheKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+
+	svc := &OpenAIGatewayService{}
+	account := &Account{
+		ID:          1,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "tok", "chatgpt_account_id": "acc"},
+	}
+	body := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`)
+
+	// 没有任何 prompt_cache_key/session 时按内容派生稳定会话并补齐头
+	req, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", false)
+	require.NoError(t, err)
+	derived := req.Header.Get("session_id")
+	require.True(t, isUUIDForm(derived))
+	require.Equal(t, derived, req.Header.Get("thread-id"))
+	require.Equal(t, derived, req.Header.Get("x-client-request-id"))
+	require.Equal(t, derived+":0", req.Header.Get("x-codex-window-id"))
+	turnMeta := req.Header.Get("x-codex-turn-metadata")
+	require.NotEmpty(t, turnMeta)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(turnMeta), &parsed))
+	require.Equal(t, derived, parsed["session_id"])
+	require.Equal(t, "gpt-6.3-astra", parsed["model"])
+	// 同一内容再次请求得到相同会话
+	req2, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", false)
+	require.NoError(t, err)
+	require.Equal(t, derived, req2.Header.Get("session_id"))
+
+	// body 已含 client_metadata.session_id 时复用该会话
+	sessionUUID := codexOfficialFallbackSessionUUID(nil, 0, []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`))
+	reqBody := map[string]any{"model": "gpt-6.3-astra", "reasoning": map[string]any{"effort": "high"}}
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, sessionUUID, "codex_cli_rs", 0))
+	bodyWithMeta, err := json.Marshal(reqBody)
+	require.NoError(t, err)
+	req3, err := svc.buildUpstreamRequest(context.Background(), c, account, bodyWithMeta, "tok", true, "", false)
+	require.NoError(t, err)
+	require.Equal(t, sessionUUID, req3.Header.Get("session_id"))
+	require.Equal(t, sessionUUID, req3.Header.Get("conversation_id"))
+	require.Equal(t, sessionUUID, req3.Header.Get("thread-id"))
+	require.Equal(t, sessionUUID+":0", req3.Header.Get("x-codex-window-id"))
+	tm3 := req3.Header.Get("x-codex-turn-metadata")
+	require.Equal(t, tm3, gjson.GetBytes(bodyWithMeta, "client_metadata.x-codex-turn-metadata").String())
+}
+
+func TestCodexOfficialFallbackSessionUUID(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`)
+	a := codexOfficialFallbackSessionUUID(nil, 7, body)
+	b := codexOfficialFallbackSessionUUID(nil, 7, body)
+	require.True(t, isUUIDForm(a))
+	require.Equal(t, a, b)
+	require.NotEqual(t, a, codexOfficialFallbackSessionUUID(nil, 8, body))
+	// 不同内容得到不同会话
+	other := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"other"}]}`)
+	require.NotEqual(t, a, codexOfficialFallbackSessionUUID(nil, 7, other))
+}
+
+func TestBuildOpenAIWSFallbackSessionWithoutPromptCacheKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "acc"}}
+	reqBody := map[string]any{"model": "gpt-6.3-astra", "input": []any{map[string]any{"role": "user", "content": "hello"}}}
+	payload := svc.buildOpenAIWSCreatePayload(reqBody, account, 0)
+	meta, ok := payload["client_metadata"].(map[string]any)
+	require.True(t, ok)
+	session, _ := meta["session_id"].(string)
+	require.True(t, isUUIDForm(session))
+	require.NotEmpty(t, meta["x-codex-turn-metadata"])
+
+	headers, _ := svc.buildOpenAIWSHeaders(c, account, "tok", OpenAIWSProtocolDecision{Transport: OpenAIUpstreamTransportResponsesWebsocketV2}, false, "", "", "")
+	require.Empty(t, headers.Get("session-id"))
+	ensureOpenAIWSTurnMetadataHeader(headers, c, account, payloadAsJSONBytes(payload))
+	require.Equal(t, session, headers.Get("session-id"))
+	require.Equal(t, session, headers.Get("thread-id"))
+	require.Equal(t, session, headers.Get("x-client-request-id"))
+	require.Equal(t, session+":0", headers.Get("x-codex-window-id"))
+	require.Equal(t, meta["x-codex-turn-metadata"], headers.Get("x-codex-turn-metadata"))
+}

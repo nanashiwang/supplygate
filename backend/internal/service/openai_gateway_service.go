@@ -2414,9 +2414,15 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				disablePatch()
 			}
 		}
-		if !isCompactRequest && !compatMessagesBridge && promptCacheKey != "" {
+		if !isCompactRequest && !compatMessagesBridge {
 			originator := resolveOpenAIUpstreamOriginator(c, isCodexCLI)
-			if applyCodexOfficialClientMetadata(reqBody, isolateOpenAISessionID(apiKeyID, promptCacheKey), originator, apiKeyID) {
+			sessionUUID := ""
+			if promptCacheKey != "" {
+				sessionUUID = isolateOpenAISessionID(apiKeyID, promptCacheKey)
+			} else if seedBytes, marshalErr := json.Marshal(reqBody); marshalErr == nil {
+				sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, seedBytes)
+			}
+			if sessionUUID != "" && applyCodexOfficialClientMetadata(reqBody, sessionUUID, originator, apiKeyID) {
 				bodyModified = true
 				disablePatch()
 			}
@@ -3041,12 +3047,18 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				body = nextBody
 				existingKey = normalized
 			}
+			sessionUUID := ""
 			if existingKey != "" {
+				sessionUUID = isolateOpenAISessionID(apiKeyID, existingKey)
+			} else {
+				sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, body)
+			}
+			if sessionUUID != "" {
 				meta := map[string]any{}
 				if gjson.GetBytes(body, "client_metadata").Exists() && gjson.GetBytes(body, "client_metadata").IsObject() {
 					_ = json.Unmarshal([]byte(gjson.GetBytes(body, "client_metadata").Raw), &meta)
 				}
-				if applyCodexOfficialClientMetadata(meta, existingKey, "codex_cli_rs", apiKeyID) {
+				if applyCodexOfficialClientMetadata(meta, sessionUUID, "codex_cli_rs", apiKeyID) {
 					nextBody, setErr := sjson.SetBytes(body, "client_metadata", meta)
 					if setErr != nil {
 						return nil, fmt.Errorf("set passthrough client_metadata: %w", setErr)
@@ -3374,8 +3386,17 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		} else if clientSessionIDHyphen != "" {
 			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
 		}
+		if effectiveSession == "" && !isOpenAIResponsesCompactPath(c) {
+			// 透传客户端无 prompt_cache_key/session 时，复用 body 中补齐的会话。
+			if bodySession := strings.TrimSpace(gjson.GetBytes(body, "client_metadata.session_id").String()); bodySession != "" {
+				effectiveSession = bodySession
+				req.Header.Set("session_id", effectiveSession)
+			}
+		}
 		if clientConversationID != "" {
 			req.Header.Set("conversation_id", isolateOpenAISessionID(apiKeyID, clientConversationID))
+		} else if effectiveSession != "" && !isOpenAIResponsesCompactPath(c) {
+			req.Header.Set("conversation_id", effectiveSession)
 		}
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
 		ensureCodexOAuthTurnMetadataHeader(
@@ -4111,6 +4132,18 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 			}
 		} else if clientSessionIDHyphen != "" {
 			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
+		} else if !compatMessagesBridge {
+			// 客户端未带 prompt_cache_key/session 时，复用 body 中补齐的会话，
+			// 没有时按请求内容派生，确保 session 与 turn-metadata 头完整。
+			if bodySession := strings.TrimSpace(gjson.GetBytes(body, "client_metadata.session_id").String()); bodySession != "" {
+				effectiveSession = bodySession
+			} else {
+				effectiveSession = codexOfficialFallbackSessionUUID(c, apiKeyID, body)
+			}
+			if effectiveSession != "" {
+				req.Header.Set("session_id", effectiveSession)
+				req.Header.Set("conversation_id", effectiveSession)
+			}
 		}
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
 		ensureCodexOAuthTurnMetadataHeader(
