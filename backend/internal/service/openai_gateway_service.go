@@ -2409,17 +2409,17 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			autoInjectCacheKey := promptCacheKey == "" && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
 			sessionUUID := ""
 			if promptCacheKey != "" {
-				sessionUUID = isolateOpenAISessionID(apiKeyID, promptCacheKey)
+				sessionUUID = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, promptCacheKey)
 			} else if seedBytes, marshalErr := json.Marshal(reqBody); marshalErr == nil {
 				// 优先使用客户端显式会话头，其次按请求内容派生稳定会话。
-				sessionUUID = codexOfficialClientHeaderSessionUUID(c, apiKeyID)
+				sessionUUID = codexOfficialClientHeaderSessionUUIDForAccount(c, apiKeyID, account.ID)
 				if sessionUUID == "" && autoInjectCacheKey {
 					if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(seedBytes)); derived != "" {
-						sessionUUID = normalizeCodexPromptCacheKeyForOfficial(apiKeyID, derived)
+						sessionUUID = normalizeCodexPromptCacheKeyForOfficialForAccount(apiKeyID, account.ID, derived)
 					}
 				}
 				if sessionUUID == "" {
-					sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, seedBytes)
+					sessionUUID = codexOfficialFallbackSessionUUIDForAccount(c, apiKeyID, account.ID, seedBytes)
 				}
 			}
 			if sessionUUID != "" {
@@ -3041,13 +3041,13 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			sessionUUID := ""
 			if existingKey == "" {
 				if derived := strings.TrimSpace(deriveOpenAIContentSessionSeed(body)); derived != "" {
-					sessionUUID = normalizeCodexPromptCacheKeyForOfficial(apiKeyID, derived)
+					sessionUUID = normalizeCodexPromptCacheKeyForOfficialForAccount(apiKeyID, account.ID, derived)
 				}
 			} else {
-				sessionUUID = isolateOpenAISessionID(apiKeyID, existingKey)
+				sessionUUID = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, existingKey)
 			}
 			if sessionUUID == "" {
-				sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, body)
+				sessionUUID = codexOfficialFallbackSessionUUIDForAccount(c, apiKeyID, account.ID, body)
 			}
 			if sessionUUID != "" && existingKey != sessionUUID {
 				nextBody, setErr := sjson.SetBytes(body, "prompt_cache_key", sessionUUID)
@@ -3381,14 +3381,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		}
 		effectiveSession := ""
 		if clientSessionID != "" {
-			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionID)
+			effectiveSession = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, clientSessionID)
 			if !isOpenAIResponsesCompactPath(c) {
 				if bodySession := strings.TrimSpace(gjson.GetBytes(body, "client_metadata.session_id").String()); bodySession != "" {
 					effectiveSession = bodySession
 				}
 			}
 		} else if clientSessionIDHyphen != "" {
-			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
+			effectiveSession = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, clientSessionIDHyphen)
 		}
 		if effectiveSession == "" && !isOpenAIResponsesCompactPath(c) {
 			// 透传客户端无 prompt_cache_key/session 时，复用 body 中补齐的会话。
@@ -4120,12 +4120,12 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
 			compactSession := resolveOpenAICompactSessionID(c)
-			effectiveSession = isolateOpenAISessionID(apiKeyID, compactSession)
+			effectiveSession = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, compactSession)
 		} else {
 			req.Header.Set("accept", "text/event-stream")
 		}
 		if promptCacheKey != "" {
-			isolated := isolateOpenAISessionID(apiKeyID, promptCacheKey)
+			isolated := isolateOpenAISessionIDForAccount(apiKeyID, account.ID, promptCacheKey)
 			// 优先使用 body 中已与 prompt_cache_key 对齐的会话 UUID。
 			if !compatMessagesBridge {
 				if bodySession := strings.TrimSpace(gjson.GetBytes(body, "client_metadata.session_id").String()); bodySession != "" {
@@ -4134,14 +4134,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 			}
 			effectiveSession = isolated
 		} else if clientSessionIDHyphen != "" {
-			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
+			effectiveSession = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, clientSessionIDHyphen)
 		} else if !compatMessagesBridge {
 			// 客户端未带 prompt_cache_key/session 时，复用 body 中补齐的会话，
 			// 没有时按请求内容派生，确保 session 与 turn-metadata 头完整。
 			if bodySession := strings.TrimSpace(gjson.GetBytes(body, "client_metadata.session_id").String()); bodySession != "" {
 				effectiveSession = bodySession
 			} else {
-				effectiveSession = codexOfficialFallbackSessionUUID(c, apiKeyID, body)
+				effectiveSession = codexOfficialFallbackSessionUUIDForAccount(c, apiKeyID, account.ID, body)
 			}
 		}
 		// 官方 Codex CLI 0.180.0 HTTP 抓包固定接受 zstd,gzip；仓库层已支持自动解压。

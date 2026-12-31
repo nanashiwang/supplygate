@@ -45,3 +45,28 @@ func TestIsolateOpenAISessionID(t *testing.T) {
 		assert.NotEqual(t, result, other)
 	})
 }
+
+func TestIsolateOpenAISessionIDForAccount(t *testing.T) {
+	t.Run("empty_raw_returns_empty", func(t *testing.T) {
+		assert.Equal(t, "", isolateOpenAISessionIDForAccount(1, 99, ""))
+		assert.Equal(t, "", isolateOpenAISessionIDForAccount(1, 99, "   "))
+	})
+
+	t.Run("same_account_stable", func(t *testing.T) {
+		a := isolateOpenAISessionIDForAccount(42, 99, "sess_abc123")
+		b := isolateOpenAISessionIDForAccount(42, 99, "sess_abc123")
+		assert.Equal(t, a, b)
+	})
+
+	t.Run("different_account_different_result", func(t *testing.T) {
+		a := isolateOpenAISessionIDForAccount(42, 99, "sess_abc123")
+		b := isolateOpenAISessionIDForAccount(42, 100, "sess_abc123")
+		require.NotEqual(t, a, b, "换号重试落到不同账号时应生成不同上游会话标识")
+		assert.Len(t, a, 36)
+		assert.Len(t, b, 36)
+	})
+
+	t.Run("zero_account_falls_back_to_legacy", func(t *testing.T) {
+		assert.Equal(t, isolateOpenAISessionID(42, "sess_abc123"), isolateOpenAISessionIDForAccount(42, 0, "sess_abc123"))
+	})
+}

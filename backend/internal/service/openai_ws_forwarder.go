@@ -1139,14 +1139,14 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		apiKeyID := getAPIKeyIDFromContext(c)
 		isolatedSession := ""
 		if sessionResolution.SessionID != "" {
-			isolatedSession = isolateOpenAISessionID(apiKeyID, sessionResolution.SessionID)
+			isolatedSession = isolateOpenAISessionIDForAccount(apiKeyID, account.ID, sessionResolution.SessionID)
 			headers.Set("session-id", isolatedSession)
 			headers.Set("thread-id", isolatedSession)
 			headers.Set("x-client-request-id", isolatedSession)
 			headers.Set("x-codex-window-id", isolatedSession+":0")
 		}
 		if sessionResolution.ConversationID != "" {
-			isolatedConversation := isolateOpenAISessionID(apiKeyID, sessionResolution.ConversationID)
+			isolatedConversation := isolateOpenAISessionIDForAccount(apiKeyID, account.ID, sessionResolution.ConversationID)
 			headers.Set("conversation_id", isolatedConversation)
 			if isolatedSession == "" {
 				headers.Set("x-client-request-id", isolatedConversation)
@@ -1226,7 +1226,7 @@ func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, accou
 		sessionUUID = strings.TrimSpace(headers.Get("session-id"))
 	}
 	if sessionUUID == "" {
-		sessionUUID = codexOfficialFallbackSessionUUID(c, apiKeyID, rawBody)
+		sessionUUID = codexOfficialFallbackSessionUUIDForAccount(c, apiKeyID, account.ID, rawBody)
 	}
 	if sessionUUID != "" {
 		headers.Set("session-id", sessionUUID)
@@ -1272,7 +1272,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 		applyCodexOAuthResponseDefaults(payload)
 		sessionUUID := metadataSessionUUID(payload)
 		if sessionUUID == "" {
-			sessionUUID = codexOfficialFallbackSessionUUID(nil, apiKeyID, payloadAsJSONBytes(payload))
+			sessionUUID = codexOfficialFallbackSessionUUIDForAccount(nil, apiKeyID, account.ID, payloadAsJSONBytes(payload))
 		}
 		if sessionUUID != "" {
 			if existing, ok := payload["prompt_cache_key"].(string); !ok || strings.TrimSpace(existing) == "" {
@@ -1837,7 +1837,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	payload := s.buildOpenAIWSCreatePayload(reqBody, account, getAPIKeyIDFromContext(c))
 	if account != nil && account.Type == AccountTypeOAuth {
 		if rawKey, ok := payload["prompt_cache_key"].(string); ok && strings.TrimSpace(rawKey) != "" && !isUUIDForm(rawKey) {
-			if normalized := normalizeCodexPromptCacheKeyForOfficial(getAPIKeyIDFromContext(c), rawKey); normalized != "" {
+			if normalized := normalizeCodexPromptCacheKeyForOfficialForAccount(getAPIKeyIDFromContext(c), account.ID, rawKey); normalized != "" {
 				payload["prompt_cache_key"] = normalized
 			}
 		}

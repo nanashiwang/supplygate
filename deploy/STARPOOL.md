@@ -1,3 +1,9 @@
+## v0.0.118 更新说明
+
+- 同一客户端会话的上游会话标识在 API Key 隔离之外再按上游账号隔离：换号重试落到另一个订阅账号时，`prompt_cache_key`、`session-id`、`thread-id`、`x-client-request-id`、`x-codex-window-id`、`client_metadata` 与 `x-codex-turn-metadata` 会派生为只属于新账号的 UUID，避免同一 session 同时出现在多个账号上。
+- 该隔离覆盖 HTTP 原生、透传、WS 与 Anthropic Messages 兼容路径；同一账号内同一会话仍保持稳定。
+- 新增账号作用域会话隔离单元测试并更新相关断言。
+
 ## v0.0.117 更新说明
 
 - `client_metadata.x-codex-installation-id` 与 `x-codex-turn-metadata.installation_id` 改为按上游账号稳定派生，同一订阅账号下所有 API Key/会话共享同一安装标识，避免单个 ChatGPT 账号对应大量不同安装标识的共享特征（HTTP 原生、透传与 WS 路径同步）。

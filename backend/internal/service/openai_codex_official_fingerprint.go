@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -68,14 +69,34 @@ func codexOfficialUserAgentForOriginator(originator, version string) string {
 // normalizeCodexPromptCacheKeyForOfficial 把非 UUID 形式的 prompt_cache_key
 // 归一化为确定性 UUID，避免 compat_cs_/compat_cc_ 等内容派生前缀暴露非官方客户端特征。
 func normalizeCodexPromptCacheKeyForOfficial(apiKeyID int64, raw string) string {
+	return normalizeCodexPromptCacheKeyForOfficialForAccount(apiKeyID, 0, raw)
+}
+
+// isolateOpenAISessionIDForAccount 在 API Key 隔离之外再混入上游账号 ID，
+// 使同一客户端会话在换号重试落到另一个账号时得到不同的上游会话标识，
+// 避免上游看到同一 session 同时出现在多个账号上。
+func isolateOpenAISessionIDForAccount(apiKeyID, accountID int64, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if accountID <= 0 {
+		return isolateOpenAISessionID(apiKeyID, raw)
+	}
+	return generateSessionUUID(fmt.Sprintf("k%d:a%d:%s", apiKeyID, accountID, raw))
+}
+
+// normalizeCodexPromptCacheKeyForOfficialForAccount 按账号作用域归一化
+// prompt_cache_key；accountID<=0 时保持旧行为（UUID 原样返回）。
+func normalizeCodexPromptCacheKeyForOfficialForAccount(apiKeyID, accountID int64, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
-	if isUUIDForm(trimmed) {
+	if accountID <= 0 && isUUIDForm(trimmed) {
 		return trimmed
 	}
-	return isolateOpenAISessionID(apiKeyID, trimmed)
+	return isolateOpenAISessionIDForAccount(apiKeyID, accountID, trimmed)
 }
 
 // ensureCodexOAuthOfficialHeaders 在 OAuth 出站 HTTP 请求上补齐官方 Codex CLI
@@ -328,28 +349,36 @@ func logCodexOfficialFingerprintDebug(transport string, accountID int64, header 
 // codexOfficialFallbackSessionUUID 在客户端未提供 prompt_cache_key/session 标识时，
 // 从会话信号或请求内容派生稳定的会话 UUID，用于补齐 session 与 turn-metadata。
 func codexOfficialClientHeaderSessionUUID(c *gin.Context, apiKeyID int64) string {
+	return codexOfficialClientHeaderSessionUUIDForAccount(c, apiKeyID, 0)
+}
+
+func codexOfficialClientHeaderSessionUUIDForAccount(c *gin.Context, apiKeyID, accountID int64) string {
 	if c == nil || c.Request == nil {
 		return ""
 	}
 	for _, key := range []string{"session_id", "session-id", "conversation_id"} {
 		if v := strings.TrimSpace(c.Request.Header.Get(key)); v != "" {
-			return isolateOpenAISessionID(apiKeyID, v)
+			return isolateOpenAISessionIDForAccount(apiKeyID, accountID, v)
 		}
 	}
 	return ""
 }
 
 func codexOfficialFallbackSessionUUID(c *gin.Context, apiKeyID int64, rawBody []byte) string {
-	if headerSession := codexOfficialClientHeaderSessionUUID(c, apiKeyID); headerSession != "" {
+	return codexOfficialFallbackSessionUUIDForAccount(c, apiKeyID, 0, rawBody)
+}
+
+func codexOfficialFallbackSessionUUIDForAccount(c *gin.Context, apiKeyID, accountID int64, rawBody []byte) string {
+	if headerSession := codexOfficialClientHeaderSessionUUIDForAccount(c, apiKeyID, accountID); headerSession != "" {
 		return headerSession
 	}
 	if len(rawBody) > 0 {
 		if v := strings.TrimSpace(gjson.GetBytes(rawBody, "client_metadata.session_id").String()); v != "" {
-			return isolateOpenAISessionID(apiKeyID, v)
+			return isolateOpenAISessionIDForAccount(apiKeyID, accountID, v)
 		}
 		seed := strings.TrimSpace(deriveOpenAIContentSessionSeed(rawBody))
 		if seed != "" {
-			return normalizeCodexPromptCacheKeyForOfficial(apiKeyID, seed)
+			return normalizeCodexPromptCacheKeyForOfficialForAccount(apiKeyID, accountID, seed)
 		}
 	}
 	return ""

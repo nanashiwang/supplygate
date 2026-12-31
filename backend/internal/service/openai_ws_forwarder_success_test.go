@@ -578,11 +578,11 @@ func TestOpenAIGatewayService_Forward_WSv2_OAuthStoreFalseByDefault(t *testing.T
 	require.Equal(t, openAIWSBetaV2Value, captureDialer.lastHeaders.Get("OpenAI-Beta"))
 	// OAuth 账号的 session-id/thread-id/conversation_id 应被 isolateOpenAISessionID 隔离，
 	// 测试中未设置 api_key 到 context，apiKeyID=0。
-	require.Equal(t, isolateOpenAISessionID(0, "sess-oauth-1"), captureDialer.lastHeaders.Get("session-id"))
-	require.Equal(t, isolateOpenAISessionID(0, "sess-oauth-1"), captureDialer.lastHeaders.Get("thread-id"))
-	require.Equal(t, isolateOpenAISessionID(0, "sess-oauth-1"), captureDialer.lastHeaders.Get("x-client-request-id"))
-	require.Equal(t, isolateOpenAISessionID(0, "sess-oauth-1")+":0", captureDialer.lastHeaders.Get("x-codex-window-id"))
-	require.Equal(t, isolateOpenAISessionID(0, "conv-oauth-1"), captureDialer.lastHeaders.Get("conversation_id"))
+	require.Equal(t, isolateOpenAISessionIDForAccount(0, 29, "sess-oauth-1"), captureDialer.lastHeaders.Get("session-id"))
+	require.Equal(t, isolateOpenAISessionIDForAccount(0, 29, "sess-oauth-1"), captureDialer.lastHeaders.Get("thread-id"))
+	require.Equal(t, isolateOpenAISessionIDForAccount(0, 29, "sess-oauth-1"), captureDialer.lastHeaders.Get("x-client-request-id"))
+	require.Equal(t, isolateOpenAISessionIDForAccount(0, 29, "sess-oauth-1")+":0", captureDialer.lastHeaders.Get("x-codex-window-id"))
+	require.Equal(t, isolateOpenAISessionIDForAccount(0, 29, "conv-oauth-1"), captureDialer.lastHeaders.Get("conversation_id"))
 }
 
 func TestOpenAIGatewayService_Forward_WSv2_OAuthOriginatorCompatibility(t *testing.T) {
@@ -724,7 +724,7 @@ func TestOpenAIGatewayService_Forward_WSv2_HeaderSessionFallbackFromPromptCacheK
 	require.Equal(t, "resp_prompt_cache_key", result.RequestID)
 
 	// OAuth 账号的 session-id 应被 isolateOpenAISessionID 隔离（apiKeyID=0，未在 context 设置）。
-	normalizedKey := normalizeCodexPromptCacheKeyForOfficial(0, "pcache_123")
+	normalizedKey := normalizeCodexPromptCacheKeyForOfficialForAccount(0, 31, "pcache_123")
 	require.True(t, isUUIDForm(normalizedKey))
 	// 官方客户端 prompt_cache_key 与 session-id 一致，不再重复隔离。
 	require.Equal(t, normalizedKey, captureDialer.lastHeaders.Get("session-id"))
