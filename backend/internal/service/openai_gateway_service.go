@@ -393,6 +393,8 @@ type OpenAIGatewayService struct {
 	codexSnapshotThrottle               *accountWriteThrottle
 	openaiCompatSessionResponses        sync.Map
 	openaiCompatAnthropicDigestSessions sync.Map
+	openaiSessionGateOnce               sync.Once
+	openaiSessionGateInst               *openAISessionGate
 }
 
 // NewOpenAIGatewayService creates a new OpenAIGatewayService
@@ -2611,6 +2613,19 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 	// 命中 WS 时仅走 WebSocket Mode；不再自动回退 HTTP。
 	if wsDecision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 {
+		wsGateRelease, wsGateErr := s.acquireOpenAISessionGate(ctx, account, openAIOAuthSessionGateKey(body))
+		if wsGateErr != nil {
+			if c != nil {
+				c.JSON(http.StatusTooManyRequests, gin.H{
+					"error": gin.H{
+						"type":    "rate_limit_error",
+						"message": "A request for this session is already in progress, please retry shortly",
+					},
+				})
+			}
+			return nil, wsGateErr
+		}
+		defer wsGateRelease()
 		wsReqBody := reqBody
 		if len(reqBody) > 0 {
 			wsReqBody = make(map[string]any, len(reqBody))
@@ -2823,6 +2838,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
 		return nil, wsErr
 	}
+
+	sessionGateRelease, sessionGateErr := s.acquireOpenAISessionGate(ctx, account, openAIOAuthSessionGateKey(body))
+	if sessionGateErr != nil {
+		if c != nil {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error": gin.H{
+					"type":    "rate_limit_error",
+					"message": "A request for this session is already in progress, please retry shortly",
+				},
+			})
+		}
+		return nil, sessionGateErr
+	}
+	defer sessionGateRelease()
 
 	httpInvalidEncryptedContentRetryTried := false
 	for {
@@ -3158,6 +3187,20 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	if err != nil {
 		return nil, err
 	}
+
+	sessionGateRelease, sessionGateErr := s.acquireOpenAISessionGate(ctx, account, openAIOAuthSessionGateKey(body))
+	if sessionGateErr != nil {
+		if c != nil {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error": gin.H{
+					"type":    "rate_limit_error",
+					"message": "A request for this session is already in progress, please retry shortly",
+				},
+			})
+		}
+		return nil, sessionGateErr
+	}
+	defer sessionGateRelease()
 
 	upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, reqStream)
 	upstreamReq, err := s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, body, token)

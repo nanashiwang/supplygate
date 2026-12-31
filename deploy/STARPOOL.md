@@ -1,3 +1,9 @@
+## v0.0.119 更新说明
+
+- 新增同一上游会话的并发 turn 闸门：同一 `session-id` 的 OAuth Codex 请求同时只允许一个在途请求，后续请求最多等待 3 秒，超时返回 429 `rate_limit_error`，不再并发打到上游（HTTP 原生、透传与 WS 路径均生效）。
+- 不同会话互不阻塞；等待期间遵循请求上下文取消。
+- 补充会话闸门单元测试（串行化、超时、幂等释放、非 OAuth 放行）。
+
 ## v0.0.118 更新说明
 
 - 同一客户端会话的上游会话标识在 API Key 隔离之外再按上游账号隔离：换号重试落到另一个订阅账号时，`prompt_cache_key`、`session-id`、`thread-id`、`x-client-request-id`、`x-codex-window-id`、`client_metadata` 与 `x-codex-turn-metadata` 会派生为只属于新账号的 UUID，避免同一 session 同时出现在多个账号上。
