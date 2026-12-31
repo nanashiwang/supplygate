@@ -1,3 +1,9 @@
+## v0.0.111 更新说明
+
+- `client_metadata.x-codex-installation-id` 改为按 API Key 稳定派生，同一客户端安装跨会话保持一致，更贴近官方安装级安装标识的统计特征。
+- 补齐 `x-codex-turn-metadata`：HTTP 头与 `client_metadata` 字段在客户端未提供时按官方 Codex CLI 0.180.0 抓包结构生成（含 installation/session/thread/window/context_window/turn 标识、model、reasoning_effort 等），WS 握手同步补齐。
+- `client_metadata` 去掉官方抓包中不存在的 `thread_id`、`turn_id` 冗余字段，与官方结构严格对齐；补充并更新相关单元测试。
+
 ## v0.0.110 更新说明
 
 - 修复 v0.0.109 引入的回归：OAuth 出站请求携带 `x-openai-internal-codex-responses-lite: true` 时，上游要求 `reasoning.context` 必须为 `all_turns`。客户端未传 `reasoning` 时，原生/透传/WS 路径同样补齐 `reasoning: {summary: "auto", context: "all_turns"}`，避免 400 报错。

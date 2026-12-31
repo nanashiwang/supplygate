@@ -24,7 +24,7 @@ func BenchmarkOpenAIWSForwarderHotPath(b *testing.B) {
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
-		payload := svc.buildOpenAIWSCreatePayload(reqBody, account)
+		payload := svc.buildOpenAIWSCreatePayload(reqBody, account, 0)
 		_, _ = applyOpenAIWSRetryPayloadStrategy(payload, 2)
 		setOpenAIWSTurnMetadata(payload, `{"trace":"bench","turn":"1"}`)
 

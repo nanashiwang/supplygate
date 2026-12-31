@@ -2416,7 +2416,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		if !isCompactRequest && !compatMessagesBridge && promptCacheKey != "" {
 			originator := resolveOpenAIUpstreamOriginator(c, isCodexCLI)
-			if applyCodexOfficialClientMetadata(reqBody, isolateOpenAISessionID(apiKeyID, promptCacheKey), originator) {
+			if applyCodexOfficialClientMetadata(reqBody, isolateOpenAISessionID(apiKeyID, promptCacheKey), originator, apiKeyID) {
 				bodyModified = true
 				disablePatch()
 			}
@@ -3046,7 +3046,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				if gjson.GetBytes(body, "client_metadata").Exists() && gjson.GetBytes(body, "client_metadata").IsObject() {
 					_ = json.Unmarshal([]byte(gjson.GetBytes(body, "client_metadata").Raw), &meta)
 				}
-				if applyCodexOfficialClientMetadata(meta, existingKey, "codex_cli_rs") {
+				if applyCodexOfficialClientMetadata(meta, existingKey, "codex_cli_rs", apiKeyID) {
 					nextBody, setErr := sjson.SetBytes(body, "client_metadata", meta)
 					if setErr != nil {
 						return nil, fmt.Errorf("set passthrough client_metadata: %w", setErr)
@@ -3378,6 +3378,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 			req.Header.Set("conversation_id", isolateOpenAISessionID(apiKeyID, clientConversationID))
 		}
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
+		ensureCodexOAuthTurnMetadataHeader(
+			req.Header,
+			effectiveSession,
+			codexOfficialInstallationID(apiKeyID),
+			originator,
+			gjson.GetBytes(body, "model").String(),
+			gjson.GetBytes(body, "reasoning.effort").String(),
+		)
 	}
 
 	// 透传模式也支持账户自定义 User-Agent 与 ForceCodexCLI 兜底。
@@ -4104,6 +4112,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 			effectiveSession = isolateOpenAISessionID(apiKeyID, clientSessionIDHyphen)
 		}
 		ensureCodexOAuthOfficialHeaders(req.Header, effectiveSession, originator)
+		ensureCodexOAuthTurnMetadataHeader(
+			req.Header,
+			effectiveSession,
+			codexOfficialInstallationID(apiKeyID),
+			originator,
+			gjson.GetBytes(body, "model").String(),
+			gjson.GetBytes(body, "reasoning.effort").String(),
+		)
 	}
 
 	// Apply custom User-Agent if configured

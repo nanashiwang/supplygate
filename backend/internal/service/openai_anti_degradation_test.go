@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +130,15 @@ func TestBuildUpstreamRequest_OAuthCodexFingerprintHeaders(t *testing.T) {
 	require.Equal(t, codexOfficialExcludeHeaders, req.Header.Get("x-codex-exclude"))
 	require.Equal(t, codexOfficialExcludeStreamFields, req.Header.Get("x-codex-exclude-stream-fields"))
 	require.Equal(t, "true", req.Header.Get(codexOfficialResponsesLiteHeader))
+	turnMeta := req.Header.Get("x-codex-turn-metadata")
+	require.NotEmpty(t, turnMeta)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(turnMeta), &parsed))
+	require.Equal(t, req.Header.Get("session_id"), parsed["session_id"])
+	require.Equal(t, req.Header.Get("session_id"), parsed["thread_id"])
+	require.Equal(t, req.Header.Get("session_id")+":0", parsed["window_id"])
+	require.Equal(t, codexOfficialInstallationID(0), parsed["installation_id"])
+	require.Equal(t, "gpt-5.4", parsed["model"])
 }
 
 func TestBuildOpenAIWSHeaders_OAuthVersionAndOriginator(t *testing.T) {
@@ -341,18 +351,45 @@ func TestApplyInstructions_SkipsForOfficialCodexWithDeveloperInput(t *testing.T)
 
 func TestApplyCodexOfficialClientMetadata(t *testing.T) {
 	session := "01a2c672-ba03-7f80-b086-5944509a65cf"
-	reqBody := map[string]any{"model": "gpt-6.3-astra", "client_metadata": map[string]any{"session_id": session, "custom": "keep"}}
-	require.True(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs"))
+	reqBody := map[string]any{"model": "gpt-6.3-astra", "reasoning": map[string]any{"effort": "high"}, "client_metadata": map[string]any{"session_id": session, "custom": "keep"}}
+	require.True(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs", 42))
 	meta := reqBody["client_metadata"].(map[string]any)
 	require.Equal(t, session, meta["session_id"])
 	require.Equal(t, session+":0", meta["x-codex-window-id"])
-	require.Equal(t, session, meta["thread_id"])
 	require.Equal(t, "keep", meta["custom"])
 	require.Equal(t, "codex_cli_rs", meta["originator"])
 	require.True(t, isUUIDForm(meta["x-codex-installation-id"].(string)))
-	require.Equal(t, meta["root_turn_id"], meta["turn_id"])
+	require.Equal(t, codexOfficialInstallationID(42), meta["x-codex-installation-id"])
+	// 与官方抓包一致：client_metadata 不含 thread_id/turn_id 冗余字段
+	_, hasThreadID := meta["thread_id"]
+	_, hasTurnID := meta["turn_id"]
+	require.False(t, hasThreadID)
+	require.False(t, hasTurnID)
+	require.True(t, isUUIDForm(meta["root_turn_id"].(string)))
+	// turn-metadata 与抓包结构对齐
+	raw, ok := meta["x-codex-turn-metadata"].(string)
+	require.True(t, ok)
+	var tm map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &tm))
+	require.Equal(t, meta["x-codex-installation-id"], tm["installation_id"])
+	require.Equal(t, session, tm["session_id"])
+	require.Equal(t, session, tm["thread_id"])
+	require.Equal(t, session+":0", tm["window_id"])
+	require.Equal(t, meta["root_turn_id"], tm["turn_id"])
+	require.Equal(t, "gpt-6.3-astra", tm["model"])
+	require.Equal(t, "high", tm["reasoning_effort"])
+	require.Equal(t, "turn", tm["request_kind"])
 	// 幂等
-	require.False(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs"))
+	require.False(t, applyCodexOfficialClientMetadata(reqBody, session, "codex_cli_rs", 42))
+	// 同一 API Key 的不同会话共享稳定 installation id
+	other := map[string]any{"model": "gpt-6.3-astra"}
+	require.True(t, applyCodexOfficialClientMetadata(other, "11111111-2222-4333-8444-555555555555", "codex_cli_rs", 42))
+	otherMeta := other["client_metadata"].(map[string]any)
+	require.Equal(t, meta["x-codex-installation-id"], otherMeta["x-codex-installation-id"])
+	// 不同 API Key 的 installation id 不同
+	third := map[string]any{"model": "gpt-6.3-astra"}
+	require.True(t, applyCodexOfficialClientMetadata(third, "11111111-2222-4333-8444-555555555555", "codex_cli_rs", 43))
+	require.NotEqual(t, meta["x-codex-installation-id"], third["client_metadata"].(map[string]any)["x-codex-installation-id"])
 }
 
 func TestNormalizeCodexPromptCacheKeyForOfficial(t *testing.T) {

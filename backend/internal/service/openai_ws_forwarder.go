@@ -1212,7 +1212,29 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 	return headers, sessionResolution
 }
 
-func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any, account *Account) map[string]any {
+// ensureOpenAIWSTurnMetadataHeader 为 OAuth WS 握手补齐官方 x-codex-turn-metadata 头，
+// 与 body 中 client_metadata.x-codex-turn-metadata 结构保持一致。
+func ensureOpenAIWSTurnMetadataHeader(headers http.Header, c *gin.Context, account *Account, rawBody []byte) {
+	if headers == nil || account == nil || account.Type != AccountTypeOAuth {
+		return
+	}
+	if strings.TrimSpace(headers.Get(openAIWSTurnMetadataHeader)) != "" {
+		return
+	}
+	sessionUUID := strings.TrimSpace(headers.Get("session-id"))
+	if sessionUUID == "" {
+		return
+	}
+	model := strings.TrimSpace(gjson.GetBytes(rawBody, "model").String())
+	effort := strings.TrimSpace(gjson.GetBytes(rawBody, "reasoning.effort").String())
+	originator := strings.TrimSpace(headers.Get("originator"))
+	value := codexOfficialTurnMetadata(sessionUUID, codexOfficialInstallationID(getAPIKeyIDFromContext(c)), originator, model, effort)
+	if value != "" {
+		headers.Set(openAIWSTurnMetadataHeader, value)
+	}
+}
+
+func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any, account *Account, apiKeyID int64) map[string]any {
 	// OpenAI WS Mode 协议：response.create 字段与 HTTP /responses 基本一致。
 	// 保留 stream 字段（与 Codex CLI 一致），仅移除 background。
 	payload := make(map[string]any, len(reqBody)+1)
@@ -1233,7 +1255,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSCreatePayload(reqBody map[string]any
 		}
 		applyCodexOAuthResponseDefaults(payload)
 		if sessionUUID := metadataSessionUUID(payload); sessionUUID != "" {
-			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload))
+			applyCodexOfficialClientMetadata(payload, sessionUUID, resolveOpenAIWSOriginator(payload), apiKeyID)
 		}
 	}
 	return payload
@@ -1789,7 +1811,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		wsPath,
 	)
 
-	payload := s.buildOpenAIWSCreatePayload(reqBody, account)
+	payload := s.buildOpenAIWSCreatePayload(reqBody, account, getAPIKeyIDFromContext(c))
 	if account != nil && account.Type == AccountTypeOAuth {
 		if rawKey, ok := payload["prompt_cache_key"].(string); ok && strings.TrimSpace(rawKey) != "" && !isUUIDForm(rawKey) {
 			if normalized := normalizeCodexPromptCacheKeyForOfficial(getAPIKeyIDFromContext(c), rawKey); normalized != "" {
@@ -1878,6 +1900,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		return nil, proxyErr
 	}
 	wsHeaders, sessionResolution := s.buildOpenAIWSHeaders(c, account, token, decision, isCodexCLI, turnState, turnMetadata, promptCacheKey)
+	ensureOpenAIWSTurnMetadataHeader(wsHeaders, c, account, payloadAsJSONBytes(payload))
 	logOpenAIWSModeDebug(
 		"acquire_start account_id=%d account_type=%s transport=%s preferred_conn_id=%s has_previous_response_id=%v session_hash=%s has_turn_state=%v turn_state_len=%d has_turn_metadata=%v turn_metadata_len=%d store_disabled=%v store_disabled_conn_mode=%s retry_last_reason=%s force_new_conn=%v header_user_agent=%s header_openai_beta=%s header_originator=%s header_accept_language=%s header_session_id=%s header_conversation_id=%s session_id_source=%s conversation_id_source=%s has_prompt_cache_key=%v has_chatgpt_account_id=%v has_authorization=%v has_session_id=%v has_conversation_id=%v proxy_enabled=%v",
 		account.ID,
@@ -2737,6 +2760,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return proxyErr
 	}
 	wsHeaders, _ := s.buildOpenAIWSHeaders(c, account, token, wsDecision, isCodexCLI, turnState, strings.TrimSpace(c.GetHeader(openAIWSTurnMetadataHeader)), firstPayload.promptCacheKey)
+	ensureOpenAIWSTurnMetadataHeader(wsHeaders, c, account, firstPayload.payloadRaw)
 	baseAcquireReq := openAIWSAcquireRequest{
 		Account:      account,
 		WSURL:        wsURL,
@@ -3694,6 +3718,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			// ingress 会话在整个客户端 WS 生命周期内复用同一上游连接；
 			// prompt_cache_key 对握手头的更新仅在未来需要重新建连时生效。
 			updatedHeaders, _ := s.buildOpenAIWSHeaders(c, account, token, wsDecision, isCodexCLI, turnState, strings.TrimSpace(c.GetHeader(openAIWSTurnMetadataHeader)), nextPayload.promptCacheKey)
+			ensureOpenAIWSTurnMetadataHeader(updatedHeaders, c, account, nextPayload.payloadRaw)
 			baseAcquireReq.Headers = updatedHeaders
 		}
 		if nextPayload.previousResponseID != "" {

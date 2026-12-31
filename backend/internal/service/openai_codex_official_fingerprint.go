@@ -1,9 +1,12 @@
 package service
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 以下常量与官方 Codex CLI 0.180.0 抓包保持一致，用于 OAuth 订阅账号
@@ -27,6 +30,7 @@ var codexOfficialHeaderedFingerprintHeaders = []string{
 	codexOfficialResponsesLiteHeader,
 	"thread-id",
 	"x-client-request-id",
+	"x-codex-turn-metadata",
 }
 
 var uuidFormRegexp = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -96,9 +100,106 @@ func headerValueFirst(values []string) string {
 	return values[0]
 }
 
+// codexOfficialInstallationID 返回同一 API Key（客户端安装）稳定的安装标识，
+// 对齐官方安装级 installation id 跨会话不变的统计特征。
+func codexOfficialInstallationID(apiKeyID int64) string {
+	return generateSessionUUID("codex-installation:k" + strconv.FormatInt(apiKeyID, 10))
+}
+
+// codexOfficialTurnMetadata 按官方 Codex CLI 0.180.0 抓包结构生成每轮
+// x-codex-turn-metadata 的 JSON 字符串。
+func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort string) string {
+	if strings.TrimSpace(sessionUUID) == "" {
+		return ""
+	}
+	if strings.TrimSpace(installationID) == "" {
+		installationID = codexOfficialInstallationID(0)
+	}
+	turnID := generateSessionUUID("codex-root-turn:" + sessionUUID)
+	windowID := sessionUUID + ":0"
+	contextWindowID := generateSessionUUID("codex-context-window:" + sessionUUID)
+	meta := struct {
+		InstallationID        string `json:"installation_id"`
+		SessionID             string `json:"session_id"`
+		ThreadID              string `json:"thread_id"`
+		AgentName             string `json:"agent_name"`
+		TurnID                string `json:"turn_id"`
+		WindowID              string `json:"window_id"`
+		WindowNumber          int    `json:"window_number"`
+		ContextWindowID       string `json:"context_window_id"`
+		RequestKind           string `json:"request_kind"`
+		HistoryInitialization string `json:"history_initialization"`
+		RootTurnID            string `json:"root_turn_id"`
+		ThreadSource          string `json:"thread_source"`
+		TurnTrigger           string `json:"turn_trigger"`
+		Sandbox               string `json:"sandbox"`
+		SandboxMode           string `json:"sandbox_mode"`
+		AutoReviewEnabled     bool   `json:"auto_review_enabled"`
+		NodeReplAutoReviewReq bool   `json:"node_repl_auto_review_required"`
+		NodeReplDisabled      bool   `json:"node_repl_disabled"`
+		TurnStartedAtUnixMs   int64  `json:"turn_started_at_unix_ms"`
+		AnalyticsEnabled      bool   `json:"analytics_enabled"`
+		Model                 string `json:"model"`
+		ReasoningEffort       string `json:"reasoning_effort"`
+	}{
+		InstallationID:        installationID,
+		SessionID:             sessionUUID,
+		ThreadID:              sessionUUID,
+		AgentName:             "/root",
+		TurnID:                turnID,
+		WindowID:              windowID,
+		WindowNumber:          0,
+		ContextWindowID:       contextWindowID,
+		RequestKind:           "turn",
+		HistoryInitialization: "new",
+		RootTurnID:            turnID,
+		ThreadSource:          "user",
+		TurnTrigger:           "exec",
+		Sandbox:               "seatbelt",
+		SandboxMode:           "read-only",
+		AutoReviewEnabled:     false,
+		NodeReplAutoReviewReq: true,
+		NodeReplDisabled:      false,
+		TurnStartedAtUnixMs:   time.Now().UnixMilli(),
+		AnalyticsEnabled:      true,
+		Model:                 strings.TrimSpace(model),
+		ReasoningEffort:       strings.TrimSpace(effort),
+	}
+	if strings.TrimSpace(meta.Model) == "" {
+		meta.Model = "gpt-5.1-codex"
+	}
+	if strings.TrimSpace(meta.ReasoningEffort) == "" {
+		meta.ReasoningEffort = "medium"
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return ""
+	}
+	_ = originator
+	return string(raw)
+}
+
+// ensureCodexOAuthTurnMetadataHeader 在 OAuth 出站请求缺少 x-codex-turn-metadata 时
+// 按官方结构补齐，已有客户端值不覆盖。
+func ensureCodexOAuthTurnMetadataHeader(header map[string][]string, sessionUUID, installationID, originator, model, effort string) {
+	if len(header) == 0 || strings.TrimSpace(sessionUUID) == "" {
+		return
+	}
+	for k := range header {
+		if strings.EqualFold(k, "x-codex-turn-metadata") && strings.TrimSpace(headerValueFirst(header[k])) != "" {
+			return
+		}
+	}
+	value := codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort)
+	if value == "" {
+		return
+	}
+	header[http.CanonicalHeaderKey("x-codex-turn-metadata")] = []string{value}
+}
+
 // applyCodexOfficialClientMetadata 按官方 Codex CLI 抓包结构补齐
 // client_metadata 对象（仅在缺失字段时补齐，不覆盖客户端显式值）。
-func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, originator string) bool {
+func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, originator string, apiKeyID int64) bool {
 	if reqBody == nil || strings.TrimSpace(sessionUUID) == "" {
 		return false
 	}
@@ -121,15 +222,20 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 		metadata[key] = value
 		modified = true
 	}
-	setIfMissing("x-codex-installation-id", generateSessionUUID("codex-installation:"+sessionUUID))
+	installationID := codexOfficialInstallationID(apiKeyID)
+	setIfMissing("x-codex-installation-id", installationID)
 	setIfMissing("session_id", sessionUUID)
 	setIfMissing("x-codex-window-id", sessionUUID+":0")
-	setIfMissing("thread_id", sessionUUID)
 	setIfMissing("root_turn_id", generateSessionUUID("codex-root-turn:"+sessionUUID))
-	setIfMissing("turn_id", metadata["root_turn_id"])
 	if strings.TrimSpace(originator) != "" {
 		setIfMissing("originator", originator)
 	}
+	model, _ := reqBody["model"].(string)
+	effort := ""
+	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
+		effort, _ = reasoning["effort"].(string)
+	}
+	setIfMissing("x-codex-turn-metadata", codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, effort))
 	if !modified {
 		return false
 	}
