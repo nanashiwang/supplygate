@@ -47,11 +47,21 @@ func isUUIDForm(s string) bool {
 // codexOfficialUserAgent 返回与官方 Codex CLI 抓包同格式的 "伪装" UA：
 // <app>/<version> (<os>; <arch>) unknown (<app>; <version>)。
 func codexOfficialUserAgent(version string) string {
+	return codexOfficialUserAgentForOriginator("codex_cli_rs", version)
+}
+
+// codexOfficialUserAgentForOriginator 按最终 originator 生成同家族的 UA，
+// 避免出现 originator=codex_exec 但 UA=codex_cli_rs 的混合指纹。
+func codexOfficialUserAgentForOriginator(originator, version string) string {
+	app := "codex_cli_rs"
+	switch strings.ToLower(strings.TrimSpace(originator)) {
+	case "codex_exec":
+		app = "codex_exec"
+	}
 	version = strings.TrimSpace(version)
 	if version == "" {
 		version = codexCLIVersion
 	}
-	app := "codex_cli_rs"
 	return app + "/" + version + " (Mac OS 26.5.0; arm64) unknown (" + app + "; " + version + ")"
 }
 
@@ -149,14 +159,22 @@ func isValidCodexTurnMetadata(raw, sessionUUID, installationID, model, effort st
 		str("reasoning_effort") != effort {
 		return false
 	}
+	// 官方 root_turn_id 是会话首轮 id，后续轮次 turn_id 与 root_turn_id 不同；
+	// 这里只要求二者非空且 root_turn_id 与当前会话的确定性根 id 一致。
 	turnID := str("turn_id")
-	if turnID == "" || str("root_turn_id") != turnID {
+	rootTurnID := str("root_turn_id")
+	if turnID == "" || rootTurnID == "" || rootTurnID != codexOfficialRootTurnID(sessionUUID) {
 		return false
 	}
 	if ts, ok := meta["turn_started_at_unix_ms"].(float64); !ok || ts <= 0 {
 		return false
 	}
 	return true
+}
+
+// codexOfficialRootTurnID 返回会话级稳定的 root_turn_id。
+func codexOfficialRootTurnID(sessionUUID string) string {
+	return generateSessionUUID("codex-root-turn:" + sessionUUID)
 }
 
 // codexOfficialTurnMetadata 按官方 Codex CLI 0.180.0 抓包结构生成每轮
@@ -169,7 +187,9 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 		installationID = codexOfficialInstallationID(0)
 	}
 	model, effort = codexOfficialTurnMetadataModelAndEffort(model, effort)
-	turnID := generateSessionUUID("codex-root-turn:" + sessionUUID)
+	// root_turn_id 同一会话稳定；turn_id 每轮新生成，避免多轮复用同一 turn_id。
+	rootTurnID := codexOfficialRootTurnID(sessionUUID)
+	turnID := generateSessionUUID("codex-turn:" + sessionUUID + ":" + strconv.FormatInt(time.Now().UnixNano(), 10))
 	windowID := sessionUUID + ":0"
 	contextWindowID := generateSessionUUID("codex-context-window:" + sessionUUID)
 	meta := struct {
@@ -206,7 +226,7 @@ func codexOfficialTurnMetadata(sessionUUID, installationID, originator, model, e
 		ContextWindowID:       contextWindowID,
 		RequestKind:           "turn",
 		HistoryInitialization: "new",
-		RootTurnID:            turnID,
+		RootTurnID:            rootTurnID,
 		ThreadSource:          "user",
 		TurnTrigger:           "exec",
 		Sandbox:               "seatbelt",
@@ -339,7 +359,7 @@ func applyCodexOfficialClientMetadata(reqBody map[string]any, sessionUUID, origi
 		modified = true
 	}
 	setIfMissing("x-codex-window-id", sessionUUID+":0")
-	setIfMissing("root_turn_id", generateSessionUUID("codex-root-turn:"+sessionUUID))
+	setIfMissing("root_turn_id", codexOfficialRootTurnID(sessionUUID))
 	if strings.TrimSpace(originator) != "" {
 		setIfMissing("originator", originator)
 	}

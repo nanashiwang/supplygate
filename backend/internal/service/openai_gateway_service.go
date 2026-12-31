@@ -74,6 +74,11 @@ func (s *OpenAIGatewayService) codexCLIUserAgent() string {
 	return codexOfficialUserAgent(s.codexCLIVersion())
 }
 
+// codexCLIUserAgentForOriginator 按出站 originator 生成同家族 UA，保证两者一致。
+func (s *OpenAIGatewayService) codexCLIUserAgentForOriginator(originator string) string {
+	return codexOfficialUserAgentForOriginator(originator, s.codexCLIVersion())
+}
+
 // OpenAI allowed headers whitelist (for non-passthrough).
 var openaiAllowedHeaders = map[string]bool{
 	"accept-language":                        true,
@@ -1294,6 +1299,10 @@ func resolveOpenAIUpstreamOriginator(c *gin.Context, isOfficialClient bool) stri
 			if isOfficialClient || isOpenAIOfficialOriginator(originator) {
 				return originator
 			}
+		}
+		// 客户端仅带 codex_exec UA 时，originator 跟随 UA 家族，避免混合指纹。
+		if strings.Contains(strings.ToLower(strings.TrimSpace(c.GetHeader("User-Agent"))), "codex_exec/") {
+			return "codex_exec"
 		}
 	}
 	// OAuth 订阅账号只向上游呈现官方 Codex originator，避免 opencode 等
@@ -3052,7 +3061,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				if gjson.GetBytes(body, "client_metadata").Exists() && gjson.GetBytes(body, "client_metadata").IsObject() {
 					_ = json.Unmarshal([]byte(gjson.GetBytes(body, "client_metadata").Raw), &meta)
 				}
-				if applyCodexOfficialClientMetadata(meta, sessionUUID, "codex_cli_rs", apiKeyID) {
+				if applyCodexOfficialClientMetadata(meta, sessionUUID, resolveOpenAIUpstreamOriginator(c, false), apiKeyID) {
 					nextBody, setErr := sjson.SetBytes(body, "client_metadata", meta)
 					if setErr != nil {
 						return nil, fmt.Errorf("set passthrough client_metadata: %w", setErr)
@@ -3362,10 +3371,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		} else if req.Header.Get("accept") == "" {
 			req.Header.Set("accept", "text/event-stream")
 		}
-		originator := "codex_cli_rs"
-		if existing := strings.TrimSpace(req.Header.Get("originator")); existing != "" && isOpenAIOfficialOriginator(existing) {
-			originator = existing
-		}
+		originator := resolveOpenAIUpstreamOriginator(c, false)
 		req.Header.Set("originator", originator)
 		// 用隔离后的 session 标识符覆盖客户端透传值，防止跨用户会话碰撞。
 		if clientSessionID == "" {
@@ -3413,7 +3419,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 	}
 	// OAuth 安全透传：对非 Codex UA 统一兜底，降低被上游风控拦截概率。
 	if account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(req.Header.Get("user-agent")) {
-		req.Header.Set("user-agent", s.codexCLIUserAgent())
+		req.Header.Set("user-agent", s.codexCLIUserAgentForOriginator(req.Header.Get("originator")))
 	}
 
 	if req.Header.Get("content-type") == "" {
@@ -4163,7 +4169,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	// OAuth 订阅账号：对非 Codex 官方 UA 统一兜底为官方 Codex UA，
 	// 与透传/WS 路径保持一致，避免第三方客户端 UA 触发降智或风控。
 	if account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(req.Header.Get("user-agent")) {
-		req.Header.Set("user-agent", s.codexCLIUserAgent())
+		req.Header.Set("user-agent", s.codexCLIUserAgentForOriginator(req.Header.Get("originator")))
 	}
 
 	// Ensure required headers exist

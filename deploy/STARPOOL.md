@@ -1,3 +1,10 @@
+## v0.0.115 更新说明
+
+- `x-codex-turn-metadata` 的 `turn_id` 改为每轮新生成，`root_turn_id` 保持会话级稳定，避免同一会话多轮请求复用同一 `turn_id`（此前 `turn_id` 与 `root_turn_id` 恒等）；校验逻辑同步放宽为 `root_turn_id` 与会话根 id 一致、`turn_id` 非空。
+- 支持 `codex_exec/` UA 作为官方 Codex 客户端识别（`IsCodexCLIRequest`），不再被兜底改写为 `codex_cli_rs/`；`originator` 缺省时按客户端 UA 家族推导为 `codex_exec`，并新增按 originator 生成同家族 UA，避免 `originator=codex_exec` 搭配 `codex_cli_rs` UA 的混合指纹。
+- 透传与原生路径 body `client_metadata.originator` 改为使用实际解析出的出站 originator，不再硬编码 `codex_cli_rs`，保证请求头与请求体一致。
+- 补充 `turn_id` 每轮变化与 `codex_exec` 指纹一致性单元测试。
+
 ## v0.0.114 更新说明
 
 - 自动注入 `prompt_cache_key` 的模型范围扩展到 `gpt-6*`、`gpt-reserve` 等订阅账号可接受模型，并将 `prompt_cache_key` 统一为与网关隔离会话一致的 UUID，原生、透传与 WS 路径均保持 `prompt_cache_key`、`session-id`、`client_metadata.session_id` 与 `turn-metadata` 会话一致。

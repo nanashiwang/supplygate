@@ -385,7 +385,10 @@ func TestApplyCodexOfficialClientMetadata(t *testing.T) {
 	require.Equal(t, session, tm["session_id"])
 	require.Equal(t, session, tm["thread_id"])
 	require.Equal(t, session+":0", tm["window_id"])
-	require.Equal(t, meta["root_turn_id"], tm["turn_id"])
+	require.Equal(t, meta["root_turn_id"], tm["root_turn_id"])
+	require.Equal(t, codexOfficialRootTurnID(session), tm["root_turn_id"])
+	require.True(t, isUUIDForm(tm["turn_id"].(string)))
+	require.NotEqual(t, tm["root_turn_id"], tm["turn_id"])
 	require.Equal(t, "gpt-6.3-astra", tm["model"])
 	require.Equal(t, "high", tm["reasoning_effort"])
 	require.Equal(t, "turn", tm["request_kind"])
@@ -568,4 +571,52 @@ func TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AndReserve(t *testing.T) {
 	require.True(t, shouldAutoInjectPromptCacheKeyForCompat("codex-auto-review"))
 	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("gpt-4o"))
 	require.False(t, shouldAutoInjectPromptCacheKeyForCompat("claude-sonnet-4-5"))
+}
+
+func TestCodexOfficialTurnIDPerTurnAndStableRoot(t *testing.T) {
+	session := "01a2c672-ba03-7f80-b086-5944509a65cf"
+	install := codexOfficialInstallationID(9)
+	parse := func(raw string) map[string]any {
+		var m map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &m))
+		return m
+	}
+	a := parse(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"))
+	b := parse(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"))
+	require.Equal(t, codexOfficialRootTurnID(session), a["root_turn_id"])
+	require.Equal(t, a["root_turn_id"], b["root_turn_id"])
+	require.True(t, isUUIDForm(a["turn_id"].(string)))
+	require.NotEqual(t, a["turn_id"], b["turn_id"], "each turn must get a fresh turn_id")
+	require.NotEqual(t, a["root_turn_id"], a["turn_id"])
+	// 同一份元数据仍通过校验，不会被重复覆盖
+	require.True(t, isValidCodexTurnMetadata(codexOfficialTurnMetadata(session, install, "codex_cli_rs", "gpt-6.3-astra", "high"), session, install, "gpt-6.3-astra", "high"))
+}
+
+func TestBuildUpstreamRequest_CodexExecUAMatchesOriginator(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+	c.Request.Header.Set("User-Agent", "codex_exec/0.180.0 (Mac OS 26.5.0; arm64) unknown (codex_exec; 0.180.0)")
+	c.Request.Header.Set("originator", "codex_exec")
+
+	svc := &OpenAIGatewayService{}
+	account := &Account{
+		ID:          1,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "tok", "chatgpt_account_id": "acc"},
+	}
+	body := []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":"hello"}]}`)
+	req, err := svc.buildUpstreamRequest(context.Background(), c, account, body, "tok", true, "", true)
+	require.NoError(t, err)
+	require.Equal(t, "codex_exec", req.Header.Get("originator"))
+	require.True(t, strings.HasPrefix(req.Header.Get("user-agent"), "codex_exec/"))
+
+	// 非官方客户端 UA 兜底时，originator=codex_exec 对应 codex_exec UA 家族
+	require.Equal(t, "codex_exec", resolveOpenAIUpstreamOriginator(c, true))
+	ua := svc.codexCLIUserAgentForOriginator("codex_exec")
+	require.True(t, strings.HasPrefix(ua, "codex_exec/0.180.0 "))
+	require.Contains(t, ua, "unknown (codex_exec; 0.180.0)")
+	require.True(t, strings.HasPrefix(svc.codexCLIUserAgentForOriginator(""), "codex_cli_rs/"))
 }

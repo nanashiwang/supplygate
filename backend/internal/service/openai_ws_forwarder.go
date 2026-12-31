@@ -1206,7 +1206,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		headers.Set("user-agent", s.codexCLIUserAgent())
 	}
 	if account != nil && account.Type == AccountTypeOAuth && !openai.IsCodexCLIRequest(headers.Get("user-agent")) {
-		headers.Set("user-agent", s.codexCLIUserAgent())
+		headers.Set("user-agent", s.codexCLIUserAgentForOriginator(headers.Get("originator")))
 	}
 
 	return headers, sessionResolution
